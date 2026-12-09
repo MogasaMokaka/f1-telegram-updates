@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
+from bot.runner import run_poll
 from bot.simulator import run_simulation
-from bot.state import BotState, prune_old_state
+from bot.state import BotState, load_state, prune_old_state, save_state
 import bot.telegram as tg
 
 
@@ -89,3 +92,89 @@ def test_2027_rollover_simulations() -> None:
     assert "Car 12 (Kimi Antonelli)" in fia_posts[0].text
     assert "Car 99" in fia_posts[0].text
     assert "Car 99 (" not in fia_posts[0].text
+
+
+def test_real_rollover_reads_pinned_id_from_state_file_and_unpins_351(tmp_path: Path) -> None:
+    """Confirm real rollover reads pinned_standings_message_id=351 from state.json and unpins #351."""
+    fixtures = Path(__file__).resolve().parent / "fixtures"
+    base_race = json.loads((fixtures / "last_race_results.json").read_text(encoding="utf-8"))
+    d_st = json.loads((fixtures / "driver_standings.json").read_text(encoding="utf-8"))
+    c_st = json.loads((fixtures / "constructor_standings.json").read_text(encoding="utf-8"))
+
+    # Stamp race & standings as 2027 Round 1 (Bahrain GP)
+    base_race["MRData"]["RaceTable"]["season"] = "2027"
+    base_race["MRData"]["RaceTable"]["round"] = "1"
+    base_race["MRData"]["RaceTable"]["Races"][0]["season"] = "2027"
+    base_race["MRData"]["RaceTable"]["Races"][0]["round"] = "1"
+    base_race["MRData"]["RaceTable"]["Races"][0]["raceName"] = "Bahrain Grand Prix"
+    base_race["MRData"]["RaceTable"]["Races"][0]["date"] = "2027-03-14"
+    d_st["MRData"]["StandingsTable"]["season"] = "2027"
+    d_st["MRData"]["StandingsTable"]["StandingsLists"][0]["season"] = "2027"
+    d_st["MRData"]["StandingsTable"]["StandingsLists"][0]["round"] = "1"
+    c_st["MRData"]["StandingsTable"]["season"] = "2027"
+    c_st["MRData"]["StandingsTable"]["StandingsLists"][0]["season"] = "2027"
+    c_st["MRData"]["StandingsTable"]["StandingsLists"][0]["round"] = "1"
+
+    cal_2027 = {
+        "season": "2027",
+        "events": [
+            {
+                "round": 1,
+                "name": "Bahrain Grand Prix",
+                "start_date": "2027-03-12",
+                "end_date": "2027-03-14",
+                "is_sprint": True,
+                "tbc": False,
+                "sessions": {"gp": "2027-03-14T15:00:00Z"},
+            }
+        ],
+    }
+
+    sp = tmp_path / "state.json"
+    save_state(
+        BotState(
+            active_season="2026",
+            last_race={"season": "2026", "round": 23},
+            pinned_standings_message_id=351,
+        ),
+        sp,
+    )
+
+    msg_counter = iter(range(900, 920))
+    send_rich = MagicMock(side_effect=lambda *a, **kw: tg.SendResult(ok=True, message_id=next(msg_counter), used_rich=True))
+    send_plain = MagicMock(side_effect=lambda *a, **kw: tg.SendResult(ok=True, message_id=next(msg_counter)))
+    pin_fn = MagicMock(return_value=tg.SendResult(ok=True))
+    unpin_fn = MagicMock(return_value=tg.SendResult(ok=True))
+
+    run_poll(
+        state_path=sp,
+        now=datetime(2027, 3, 14, 17, 30, tzinfo=timezone.utc),
+        skip_calendar_change_check=True,
+        respect_source_gates=False,
+        enable_stickers_override=False,
+        fetch_schedule_fn=lambda _: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
+        fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
+        fetch_race_fn=lambda: base_race,
+        fetch_qualifying_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
+        fetch_driver_standings_fn=lambda: d_st,
+        fetch_constructor_standings_fn=lambda: c_st,
+        fetch_fia_docs_fn=lambda **_: [],
+        fetch_youtube_fn=lambda: [],
+        send_rich_fn=send_rich,
+        send_plain_fn=send_plain,
+        pin_fn=pin_fn,
+        unpin_fn=unpin_fn,
+    )
+
+    # New 2027 standings pinned (message_id=901), and REAL 2026 standings #351 unpinned!
+    pin_fn.assert_called_once_with(901, disable_notification=True)
+    unpin_fn.assert_called_once_with(351)
+
+    saved = load_state(sp)
+    assert saved is not None
+    assert saved.active_season == "2027"
+    assert saved.pinned_standings_message_id == 901
+    assert saved.previous_season_pinned_standings_id is None
