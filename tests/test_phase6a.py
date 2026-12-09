@@ -51,6 +51,7 @@ def test_data_export_writes_all_five_json_files(tmp_path: Path) -> None:
         "calendar.json",
         "next.json",
         "season_stats.json",
+        "live.json",
     }
     standings = json.loads((out_dir / "standings.json").read_text(encoding="utf-8"))
     assert standings["updated_at"] == "2026-12-09T12:00:00Z"

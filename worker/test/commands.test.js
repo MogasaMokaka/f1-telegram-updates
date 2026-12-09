@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import test from "node:test";
 
+import { validateTelegramInitData } from "../src/auth.js";
 import { handleCommand, parseCommand } from "../src/commands.js";
 import {
   RATE_LIMIT_MAX_REQUESTS,
@@ -204,7 +206,18 @@ test("all 9 commands render valid rich HTML payloads without thead/tbody or trun
 
   assert.match(outputs.start.richHtml, /Welcome to F1 Updates Bot/);
   assert.equal(outputs.start.replyMarkup.inline_keyboard[0][0].text, "📊 Open dashboard");
-  assert.ok(outputs.start.replyMarkup.inline_keyboard[0][0].web_app.url.includes("github.io"));
+  assert.equal(
+    outputs.start.replyMarkup.inline_keyboard[0][0].url,
+    "https://t.me/jaqcusf1bot/dashboard?mode=fullscreen"
+  );
+  assert.equal(
+    outputs.standings.replyMarkup.inline_keyboard[0][0].url,
+    "https://t.me/jaqcusf1bot/dashboard?startapp=standings&mode=fullscreen"
+  );
+  assert.equal(
+    outputs.next.replyMarkup.inline_keyboard[0][0].url,
+    "https://t.me/jaqcusf1bot/dashboard?startapp=next&mode=fullscreen"
+  );
   assert.match(outputs.help.richHtml, /\/constructors/);
   assert.match(outputs.standings.richHtml, /Red Bull Racing/);
   assert.match(outputs.standings.richHtml, /<table bordered striped>/);
@@ -329,4 +342,141 @@ test("rate limiter caps each user at 20 commands/min", async () => {
     assert.equal(res.status, 200);
   }
   assert.equal(calls.length, RATE_LIMIT_MAX_REQUESTS);
+});
+
+function signInitData(fields, botToken) {
+  const params = new URLSearchParams(fields);
+  const pairs = Array.from(params.entries()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const checkStr = pairs.map(([k, v]) => `${k}=${v}`).join("\n");
+  const secretKey = crypto.createHmac("sha256", "WebAppData").update(botToken).digest();
+  const hash = crypto.createHmac("sha256", secretKey).update(checkStr).digest("hex");
+  params.set("hash", hash);
+  return params.toString();
+}
+
+test("validateTelegramInitData verifies valid HMAC and rejects tampered/expired data", async () => {
+  const nowSec = 1_700_000_100;
+  const initData = signInitData(
+    {
+      auth_date: String(nowSec - 10),
+      query_id: "AAEAAAE",
+      user: JSON.stringify({ id: 4242, first_name: "Kimi" }),
+    },
+    TEST_ENV.TELEGRAM_BOT_TOKEN
+  );
+  const ok = await validateTelegramInitData(initData, TEST_ENV.TELEGRAM_BOT_TOKEN, {
+    nowSeconds: nowSec,
+  });
+  assert.equal(ok.valid, true);
+  assert.equal(ok.user.id, 4242);
+
+  const tampered = await validateTelegramInitData(`${initData}x`, TEST_ENV.TELEGRAM_BOT_TOKEN, {
+    nowSeconds: nowSec,
+  });
+  assert.equal(tampered.valid, false);
+
+  const expired = await validateTelegramInitData(initData, TEST_ENV.TELEGRAM_BOT_TOKEN, {
+    nowSeconds: nowSec + 100_000,
+  });
+  assert.equal(expired.valid, false);
+});
+
+test("/api/share validates initData and calls savePreparedInlineMessage", async () => {
+  const nowSec = 1_700_000_100;
+  const initData = signInitData(
+    {
+      auth_date: String(nowSec - 5),
+      user: JSON.stringify({ id: 555, first_name: "Max" }),
+    },
+    TEST_ENV.TELEGRAM_BOT_TOKEN
+  );
+
+  // Unauthenticated -> 401
+  const badRes = await handleWebhookRequest(
+    new Request("https://worker.test/api/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "standings" }),
+    }),
+    TEST_ENV,
+    { nowMs: nowSec * 1000 }
+  );
+  assert.equal(badRes.status, 401);
+
+  // Valid -> calls savePreparedInlineMessage and returns id
+  const calls = [];
+  const mockFetch = async (url, init = {}) => {
+    const s = String(url);
+    if (s.endsWith("/savePreparedInlineMessage")) {
+      calls.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true, result: { id: "prep_123" } }), {
+        status: 200,
+      });
+    }
+    return makeMockFetch()(url, init);
+  };
+  const okRes = await handleWebhookRequest(
+    new Request("https://worker.test/api/share", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Telegram-Init-Data": initData,
+      },
+      body: JSON.stringify({ kind: "standings" }),
+    }),
+    TEST_ENV,
+    { fetchImpl: mockFetch, nowMs: nowSec * 1000 }
+  );
+  assert.equal(okRes.status, 200);
+  const body = await okRes.json();
+  assert.deepEqual(body, { ok: true, id: "prep_123" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].user_id, 555);
+});
+
+test("/api/alerts stores and reads user preference in KV after initData validation", async () => {
+  const store = new Map();
+  const mockKv = {
+    async get(k) {
+      return store.get(k) ?? null;
+    },
+    async put(k, v) {
+      store.set(k, v);
+    },
+    async delete(k) {
+      store.delete(k);
+    },
+  };
+  const envWithKv = { ...TEST_ENV, ALERTS_KV: mockKv };
+  const nowSec = 1_700_000_100;
+  const initData = signInitData(
+    {
+      auth_date: String(nowSec - 5),
+      user: JSON.stringify({ id: 777, first_name: "Lando" }),
+    },
+    TEST_ENV.TELEGRAM_BOT_TOKEN
+  );
+
+  const postRes = await handleWebhookRequest(
+    new Request("https://worker.test/api/alerts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": initData },
+      body: JSON.stringify({ enabled: true, favourite_driver: "ANT" }),
+    }),
+    envWithKv,
+    { nowMs: nowSec * 1000 }
+  );
+  assert.equal(postRes.status, 200);
+  assert.deepEqual(await postRes.json(), { ok: true, enabled: true, favourite_driver: "ANT" });
+
+  const getRes = await handleWebhookRequest(
+    new Request("https://worker.test/api/alerts", {
+      method: "GET",
+      headers: { "X-Telegram-Init-Data": initData },
+    }),
+    envWithKv,
+    { nowMs: nowSec * 1000 }
+  );
+  assert.equal(getRes.status, 200);
+  assert.deepEqual(await getRes.json(), { ok: true, enabled: true, favourite_driver: "ANT" });
 });

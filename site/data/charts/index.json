@@ -1,0 +1,17 @@
+{
+  "charts": [
+    {
+      "id": "constructors_progression",
+      "title": "2026 Constructors' Championship Progression",
+      "file": "data/charts/constructors_progression.png",
+      "updated_at": "2026-12-09T21:38:58Z"
+    },
+    {
+      "id": "drivers_progression",
+      "title": "2026 Drivers' Championship Progression (Top 10)",
+      "file": "data/charts/drivers_progression.png",
+      "updated_at": "2026-12-09T21:38:58Z"
+    }
+  ],
+  "updated_at": "2026-12-09T21:38:58Z"
+}

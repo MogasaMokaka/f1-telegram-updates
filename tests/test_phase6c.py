@@ -10,8 +10,14 @@ from bot.calendar_diff import (
     format_schedule_change_post,
     format_session_times_confirmed_post,
 )
-from bot.data_export import build_calendar_and_next_exports
+from bot.data_export import (
+    build_calendar_and_next_exports,
+    build_fia_export,
+    build_live_export,
+    export_chart_png,
+)
 from bot.f1_data import merge_season_calendars
+from bot.fia_documents import FIADocument
 
 
 def test_merge_season_calendars_prefers_real_times_and_jolpica_on_conflict(caplog) -> None:
@@ -177,3 +183,54 @@ def test_calendar_export_includes_winner_for_past_rounds() -> None:
     assert cal_out is not None
     assert cal_out["events"][0]["winner"] == "Max Verstappen"
     assert cal_out["events"][0]["winner_team"] == "Red Bull Racing"
+
+
+def test_fia_live_and_chart_exports(tmp_path) -> None:
+    docs = [
+        FIADocument(
+            title="Infringement - Car 12 - Track Limits",
+            grand_prix="2026 Abu Dhabi Grand Prix",
+            doc_number="42",
+            published="06.12.26 19:00 CET",
+            pdf_url="https://www.fia.com/doc42.pdf",
+        )
+    ]
+    fia_out = build_fia_export(docs, "2026-12-09T20:00:00Z")
+    assert fia_out is not None
+    assert fia_out["grand_prix"] == "2026 Abu Dhabi Grand Prix"
+    assert fia_out["documents"][0]["category"] == "Stewards' Decision"
+
+    cal = {
+        "season": "2027",
+        "events": [
+            {
+                "round": 1,
+                "name": "Bahrain Grand Prix",
+                "start_date": "2027-03-12",
+                "end_date": "2027-03-14",
+                "tbc": False,
+                "sessions": {"gp": "2027-03-14T15:00:00Z"},
+            }
+        ],
+    }
+    live_active = build_live_export(
+        cal,
+        datetime(2027, 3, 14, 15, 30, tzinfo=UTC),
+        "2027-03-14T15:30:00Z",
+        est_lap=18,
+        total_laps=57,
+    )
+    assert live_active["active"] is True
+    assert live_active["weekend_active"] is True
+    assert live_active["status"] == "live"
+    assert live_active["est_lap"] == 18
+
+    chart_path = export_chart_png(
+        "drivers_progression",
+        "2026 Drivers' Progression",
+        b"\x89PNG\r\n\x1a\n",
+        output_dir=tmp_path,
+        updated_at="2026-12-09T20:00:00Z",
+    )
+    assert chart_path.exists()
+    assert (tmp_path / "charts" / "index.json").exists()

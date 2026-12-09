@@ -155,7 +155,24 @@ export function parseCommand(text, botUsername = "jaqcusf1bot") {
   return { command, args };
 }
 
-function handleStartOrHelp(isStart, env, chatType = "private") {
+function buildDashboardUrl(env, tab = null) {
+  const base = (env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard").replace(
+    /\?.*$/,
+    ""
+  );
+  if (tab) {
+    return `${base}?startapp=${encodeURIComponent(tab)}&mode=fullscreen`;
+  }
+  return `${base}?mode=fullscreen`;
+}
+
+function dashboardButtonMarkup(env, tab = null, label = "📊 Open in dashboard") {
+  return {
+    inline_keyboard: [[{ text: label, url: buildDashboardUrl(env, tab) }]],
+  };
+}
+
+function handleStartOrHelp(isStart, env) {
   const intro = isStart
     ? "🏎 <b>Welcome to F1 Updates Bot!</b>\nAsk me for live-updated standings, results, schedules, and driver stats.\n\n"
     : "🏎 <b>F1 Updates Bot — Commands</b>\n\n";
@@ -174,22 +191,10 @@ function handleStartOrHelp(isStart, env, chatType = "private") {
     ? "<h1>🏎 Welcome to F1 Updates Bot!</h1>\n<p>Ask me for live-updated standings, results, schedules, and driver stats.</p>"
     : "<h1>🏎 F1 Updates Bot — Commands</h1>";
 
-  let replyMarkup = null;
-  if (isStart) {
-    const dashboardUrl =
-      env?.DASHBOARD_URL || "https://mogasamokaka.github.io/f1-telegram-updates/";
-    const directLink = env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard";
-    const button =
-      chatType === "private"
-        ? { text: "📊 Open dashboard", web_app: { url: dashboardUrl } }
-        : { text: "📊 Open dashboard", url: directLink };
-    replyMarkup = { inline_keyboard: [[button]] };
-  }
-
   return {
     text: `${intro}${lines.join("\n")}`,
     richHtml: `${richTitle}\n${renderRichTable(["Command", "Description"], cmdRows)}`,
-    replyMarkup,
+    replyMarkup: isStart ? dashboardButtonMarkup(env, null, "📊 Open dashboard") : null,
   };
 }
 
@@ -468,6 +473,16 @@ async function handleDriver(env, args, fetchImpl) {
   };
 }
 
+const COMMAND_TAB_MAP = {
+  standings: "standings",
+  constructors: "standings",
+  next: "next",
+  results: "results",
+  quali: "results",
+  calendar: "calendar",
+  driver: "stats",
+};
+
 /**
  * Route a parsed command to its handler. Returns null for unknown commands.
  */
@@ -477,26 +492,41 @@ export async function handleCommand(
   env,
   { fetchImpl = fetch, nowMs = Date.now(), chatType = "private" } = {}
 ) {
+  let reply = null;
   switch (command) {
     case "start":
-      return handleStartOrHelp(true, env, chatType);
+      return handleStartOrHelp(true, env);
     case "help":
-      return handleStartOrHelp(false, env, chatType);
+      reply = handleStartOrHelp(false, env);
+      break;
     case "standings":
-      return handleStandings(env, fetchImpl);
+      reply = await handleStandings(env, fetchImpl);
+      break;
     case "constructors":
-      return handleConstructors(env, fetchImpl);
+      reply = await handleConstructors(env, fetchImpl);
+      break;
     case "next":
-      return handleNext(env, fetchImpl, nowMs);
+      reply = await handleNext(env, fetchImpl, nowMs);
+      break;
     case "results":
-      return handleResults(env, fetchImpl);
+      reply = await handleResults(env, fetchImpl);
+      break;
     case "quali":
-      return handleQuali(env, fetchImpl);
+      reply = await handleQuali(env, fetchImpl);
+      break;
     case "calendar":
-      return handleCalendar(env, fetchImpl, nowMs);
+      reply = await handleCalendar(env, fetchImpl, nowMs);
+      break;
     case "driver":
-      return handleDriver(env, args, fetchImpl);
+      reply = await handleDriver(env, args, fetchImpl);
+      break;
     default:
       return null;
   }
+
+  if (reply && chatType === "private" && !reply.replyMarkup) {
+    const tab = COMMAND_TAB_MAP[command] || null;
+    reply.replyMarkup = dashboardButtonMarkup(env, tab, "📊 Open in dashboard");
+  }
+  return reply;
 }

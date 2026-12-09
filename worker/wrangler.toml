@@ -7,6 +7,11 @@ DATA_BASE_URL = "https://raw.githubusercontent.com/MogasaMokaka/f1-telegram-upda
 BOT_USERNAME = "jaqcusf1bot"
 DASHBOARD_URL = "https://mogasamokaka.github.io/f1-telegram-updates/"
 MINI_APP_DIRECT_LINK = "https://t.me/jaqcusf1bot/dashboard"
+ALLOWED_ORIGIN = "https://mogasamokaka.github.io"
+
+[[kv_namespaces]]
+binding = "ALERTS_KV"
+id = "c3cafa9baa09475096c56f4d0aa43dba"
 
 # Secrets (set via `npx wrangler secret put <NAME>`, never committed):
 # - TELEGRAM_BOT_TOKEN

@@ -305,6 +305,27 @@ def _run_export_data_cli() -> int:
     max_round = int(races_list[0]["round"]) if races_list else len(cal.get("events", []))
     s_races, s_qualis = fetch_season_all_races_and_qualis(season_str, max_round)
 
+    try:
+        fia_docs = fetch_f1_documents(limit=25)
+    except FIADocumentsError:
+        fia_docs = []
+
+    charts_map: dict[str, tuple[str, bytes]] = {}
+    per_d = fetch_per_round_driver_standings(season_str, max_round)
+    d_png = render_championship_progression_chart(season_str, per_d) if per_d else None
+    if d_png:
+        charts_map["drivers_progression"] = (
+            f"{season_str} Drivers' Championship Progression (Top 10)",
+            d_png,
+        )
+    per_c = fetch_per_round_constructor_standings(season_str, max_round)
+    c_png = render_constructors_progression_chart(season_str, per_c) if per_c else None
+    if c_png:
+        charts_map["constructors_progression"] = (
+            f"{season_str} Constructors' Championship Progression",
+            c_png,
+        )
+
     written = export_site_data(
         output_dir=DEFAULT_SITE_DATA_DIR,
         driver_standings_data=d_stand,
@@ -316,6 +337,8 @@ def _run_export_data_cli() -> int:
         season_races=s_races,
         season_qualis=s_qualis,
         season_label=season_str,
+        fia_docs=fia_docs or None,
+        charts=charts_map or None,
     )
     print(f"Exported {len(written)} files to {DEFAULT_SITE_DATA_DIR}: {', '.join(written)}")
     return 0

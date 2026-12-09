@@ -1,8 +1,12 @@
+import { cloudGet, cloudSet, deviceGet, deviceSet } from "./storage.js";
+
 const tg = window.Telegram?.WebApp;
-if (tg) {
-  tg.ready();
-  tg.expand();
-}
+const WORKER_API_BASE = "https://f1-telegram-bot-worker.f1-telegram-bot-worker.workers.dev";
+const MINI_APP_LINK = "https://t.me/jaqcusf1bot/dashboard?mode=fullscreen";
+const SETTINGS_KEY = "f1_settings_v1";
+const CACHE_KEY = "f1_data_cache_v1";
+const VISITS_KEY = "f1_visits_v1";
+const HOME_DISMISSED_KEY = "f1_home_dismissed_v1";
 
 const TEAM_COLORS = {
   Mercedes: "#27F4D2",
@@ -30,14 +34,37 @@ const SESSION_ORDER = [
   ["gp", "Grand Prix"],
 ];
 
+const VALID_TABS = new Set([
+  "standings",
+  "next",
+  "results",
+  "calendar",
+  "stats",
+  "fia",
+  "charts",
+  "live",
+  "settings",
+]);
+
 const state = {
   tab: "standings",
   standingsView: "drivers",
   resultsView: "race",
   statsView: "drivers",
   statsSort: { col: "wins", dir: "desc" },
+  selectedChartIdx: 0,
   data: {},
+  fetchedAtMs: 0,
+  isFullscreen: false,
+  alertsEnabled: false,
+  settings: {
+    favDriver: "",
+    favTeam: "",
+    timeFormat: "24h",
+    timezone: "device",
+  },
   countdownTimer: null,
+  livePollTimer: null,
 };
 
 function esc(val) {
@@ -56,11 +83,133 @@ function teamColor(name) {
   return TEAM_COLORS[name] || "#58A6FF";
 }
 
-function localTimeZoneName() {
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 2400);
+}
+
+// --- HapticFeedback helpers ---
+function hapticSelect() {
+  if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) {
+    tg.HapticFeedback.selectionChanged();
+  }
+}
+function hapticImpact(style = "light") {
+  if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) {
+    tg.HapticFeedback.impactOccurred(style);
+  }
+}
+function hapticSuccess() {
+  if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) {
+    tg.HapticFeedback.notificationOccurred("success");
+  }
+}
+
+// --- Safe Area Insets & Fullscreen ---
+function applySafeAreas() {
+  const sa = tg?.safeAreaInset || { top: 0, bottom: 0, left: 0, right: 0 };
+  const csa = tg?.contentSafeAreaInset || { top: 0, bottom: 0, left: 0, right: 0 };
+  const top = (sa.top || 0) + (csa.top || 0);
+  const bottom = (sa.bottom || 0) + (csa.bottom || 0);
+  const left = (sa.left || 0) + (csa.left || 0);
+  const right = (sa.right || 0) + (csa.right || 0);
+  const root = document.documentElement.style;
+  root.setProperty("--safe-top", `${top}px`);
+  root.setProperty("--safe-bottom", `${bottom}px`);
+  root.setProperty("--safe-left", `${left}px`);
+  root.setProperty("--safe-right", `${right}px`);
+}
+
+function updateFullscreenButton() {
+  const btn = document.getElementById("btn-fullscreen");
+  if (!btn) return;
+  if (!tg || !tg.isVersionAtLeast?.("8.0")) {
+    btn.classList.add("hidden");
+    return;
+  }
+  state.isFullscreen = Boolean(tg.isFullscreen);
+  btn.textContent = state.isFullscreen ? "↙" : "⛶";
+  btn.title = state.isFullscreen ? "Exit fullscreen" : "Enter fullscreen";
+}
+
+function applyThemeHeaderAndBottomBar() {
+  if (!tg) return;
+  if (tg.isVersionAtLeast?.("6.1")) {
+    const favTeamHex = TEAM_COLORS[state.settings.favTeam];
+    try {
+      tg.setHeaderColor(favTeamHex || "bg_color");
+    } catch {
+      // ignore unsupported custom color on older clients
+    }
+  }
+  if (tg.isVersionAtLeast?.("7.10") && typeof tg.setBottomBarColor === "function") {
+    try {
+      tg.setBottomBarColor(tg.themeParams?.secondary_bg_color || "secondary_bg_color");
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function initTelegramSdk() {
+  if (!tg) {
+    updateFullscreenButton();
+    return;
+  }
+  tg.ready();
+  tg.expand();
+
+  if (tg.isVersionAtLeast?.("7.7") && typeof tg.disableVerticalSwipes === "function") {
+    tg.disableVerticalSwipes();
+  }
+  if (tg.isVersionAtLeast?.("8.0")) {
+    if (typeof tg.unlockOrientation === "function") {
+      tg.unlockOrientation();
+    }
+    if (typeof tg.requestFullscreen === "function" && !tg.isFullscreen) {
+      try {
+        tg.requestFullscreen();
+      } catch {
+        // stay expanded
+      }
+    }
+    tg.onEvent?.("fullscreenChanged", () => {
+      updateFullscreenButton();
+      applySafeAreas();
+    });
+    tg.onEvent?.("fullscreenFailed", () => {
+      tg.expand();
+      updateFullscreenButton();
+    });
+    tg.onEvent?.("safeAreaChanged", applySafeAreas);
+    tg.onEvent?.("contentSafeAreaChanged", applySafeAreas);
+  }
+  if (tg.isVersionAtLeast?.("7.0") && tg.SettingsButton) {
+    tg.SettingsButton.show();
+    tg.SettingsButton.onClick(() => setTab("settings"));
+  }
+  if (tg.BackButton) {
+    tg.BackButton.onClick(() => setTab("standings"));
+  }
+
+  applySafeAreas();
+  updateFullscreenButton();
+  applyThemeHeaderAndBottomBar();
+}
+
+// --- Timezone & Time formatting ---
+function activeTimeZone() {
+  if (state.settings.timezone && state.settings.timezone !== "device") {
+    return state.settings.timezone;
+  }
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local";
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   } catch {
-    return "Local";
+    return "UTC";
   }
 }
 
@@ -75,7 +224,8 @@ function formatLocalSession(utcIso) {
       month: "short",
       hour: "2-digit",
       minute: "2-digit",
-      hour12: false,
+      hour12: state.settings.timeFormat === "12h",
+      timeZone: activeTimeZone(),
     }).format(dt);
   } catch {
     return dt.toLocaleString();
@@ -96,33 +246,162 @@ function formatDateRange(startYmd, endYmd) {
   return `${fmt(startYmd)} – ${fmt(endYmd)}`;
 }
 
-async function loadJson(name) {
-  const res = await fetch(`./data/${name}?t=${Math.floor(Date.now() / 60000)}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+function formatAgeLabel() {
+  const lbl = document.getElementById("updated-label");
+  if (!lbl) return;
+  const iso = state.data.standings?.updated_at || state.data.next?.updated_at;
+  if (!iso) return;
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000));
+  if (mins < 1) lbl.textContent = "Updated just now";
+  else if (mins < 60) lbl.textContent = `Updated ${mins} min ago`;
+  else if (mins < 1440) lbl.textContent = `Updated ${Math.floor(mins / 60)}h ago`;
+  else lbl.textContent = `Updated ${formatLocalSession(iso)}`;
 }
 
-function setTab(tabName) {
-  state.tab = tabName;
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    const active = btn.dataset.tab === tabName;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", active ? "true" : "false");
-  });
-  if (tg?.BackButton) {
-    if (tabName === "standings") {
-      tg.BackButton.hide();
+// --- Sharing & Downloads ---
+async function shareCurrentTab(kind) {
+  if (!tg?.initData) {
+    showToast("Open inside Telegram to share.");
+    return;
+  }
+  const btn = tg.MainButton;
+  btn?.showProgress?.();
+  try {
+    const res = await fetch(`${WORKER_API_BASE}/api/share`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Telegram-Init-Data": tg.initData,
+      },
+      body: JSON.stringify({ kind }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok || !json.id) {
+      showToast(json.error || "Could not prepare share.");
+      return;
+    }
+    if (tg.isVersionAtLeast?.("8.0") && typeof tg.shareMessage === "function") {
+      tg.shareMessage(json.id, (sent) => {
+        if (sent) hapticSuccess();
+      });
     } else {
-      tg.BackButton.show();
+      showToast("Update Telegram to share prepared cards.");
+    }
+  } catch {
+    showToast("Network error preparing share.");
+  } finally {
+    btn?.hideProgress?.();
+  }
+}
+
+function downloadResource(url, fileName) {
+  const absUrl = new URL(url, window.location.href).href;
+  if (tg?.isVersionAtLeast?.("8.0") && typeof tg.downloadFile === "function") {
+    tg.downloadFile({ url: absUrl, file_name: fileName }, (accepted) => {
+      if (accepted) hapticSuccess();
+    });
+    return;
+  }
+  if (tg?.openLink) {
+    tg.openLink(absUrl);
+  } else {
+    window.open(absUrl, "_blank", "noopener");
+  }
+}
+
+function shareChartToStory(chart) {
+  if (!chart) return;
+  const absUrl = new URL(`./${chart.file}`, window.location.href).href;
+  if (tg?.isVersionAtLeast?.("7.8") && typeof tg.shareToStory === "function") {
+    const params = { text: `🏎 ${chart.title}` };
+    if (tg.initDataUnsafe?.user?.is_premium) {
+      params.widget_link = { url: MINI_APP_LINK, name: "F1 Dashboard" };
+    }
+    tg.shareToStory(absUrl, params);
+    hapticSuccess();
+  } else {
+    showToast("Story sharing requires Telegram 7.8+.");
+  }
+}
+
+// --- BottomButton / SecondaryButton wiring ---
+let mainBtnHandler = null;
+let secBtnHandler = null;
+
+function updateBottomButtons() {
+  if (!tg?.MainButton) return;
+  if (mainBtnHandler) {
+    tg.MainButton.offClick(mainBtnHandler);
+    mainBtnHandler = null;
+  }
+  if (secBtnHandler && tg.SecondaryButton) {
+    tg.SecondaryButton.offClick(secBtnHandler);
+    secBtnHandler = null;
+  }
+
+  tg.MainButton.hide();
+  tg.SecondaryButton?.hide();
+
+  if (state.tab === "standings") {
+    const kind = state.standingsView === "drivers" ? "standings" : "constructors";
+    mainBtnHandler = () => shareCurrentTab(kind);
+    tg.MainButton.setText(kind === "standings" ? "📤 Share Standings" : "📤 Share Constructors");
+    tg.MainButton.onClick(mainBtnHandler);
+    tg.MainButton.show();
+  } else if (state.tab === "results") {
+    mainBtnHandler = () => shareCurrentTab("results");
+    tg.MainButton.setText("📤 Share Race Results");
+    tg.MainButton.onClick(mainBtnHandler);
+    tg.MainButton.show();
+  } else if (state.tab === "charts") {
+    const charts = state.data.charts?.charts || [];
+    const current = charts[state.selectedChartIdx] || charts[0];
+    if (current) {
+      mainBtnHandler = () => downloadResource(`./${current.file}`, `${current.id}.png`);
+      tg.MainButton.setText("⬇️ Download Chart");
+      tg.MainButton.onClick(mainBtnHandler);
+      tg.MainButton.show();
+
+      if (tg.isVersionAtLeast?.("7.10") && tg.SecondaryButton) {
+        secBtnHandler = () => shareChartToStory(current);
+        tg.SecondaryButton.setText("📖 Share to Story");
+        tg.SecondaryButton.onClick(secBtnHandler);
+        tg.SecondaryButton.show();
+      }
     }
   }
-  render();
 }
 
-if (tg?.BackButton) {
-  tg.BackButton.onClick(() => setTab("standings"));
+// --- Home Screen prompt (2nd visit, once) ---
+async function maybePromptHomeScreen() {
+  if (!tg?.isVersionAtLeast?.("8.0") || typeof tg.checkHomeScreenStatus !== "function") return;
+  const dismissed = await deviceGet(HOME_DISMISSED_KEY);
+  if (dismissed === "1") return;
+  const visits = Number((await deviceGet(VISITS_KEY)) || "0") + 1;
+  deviceSet(VISITS_KEY, String(visits));
+  if (visits !== 2) return;
+
+  tg.checkHomeScreenStatus((status) => {
+    if (status === "missed" || status === "unknown") {
+      document.getElementById("homescreen-banner")?.classList.remove("hidden");
+    }
+  });
 }
 
+// --- Favourite highlight helper ---
+function isFavRow(driverCodeOrName, teamName) {
+  const fd = state.settings.favDriver;
+  const ft = state.settings.favTeam;
+  if (fd && driverCodeOrName && (driverCodeOrName === fd || driverCodeOrName.includes(fd))) {
+    return true;
+  }
+  if (ft && teamName && teamName === ft) {
+    return true;
+  }
+  return false;
+}
+
+// --- Tab renderers ---
 function renderStandings() {
   const d = state.data.standings;
   if (!d) return `<div class="card">Standings data unavailable.</div>`;
@@ -132,7 +411,7 @@ function renderStandings() {
     ? (d.drivers || [])
         .map(
           (r) => `
-        <tr>
+        <tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}">
           <td class="num">${esc(r.position)}</td>
           <td>
             <div class="driver-cell">
@@ -150,7 +429,7 @@ function renderStandings() {
     : (d.constructors || [])
         .map(
           (r) => `
-        <tr>
+        <tr class="${isFavRow("", r.name) ? "fav-row" : ""}">
           <td class="num">${esc(r.position)}</td>
           <td>
             <span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong>
@@ -171,14 +450,7 @@ function renderStandings() {
       </div>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th class="num">#</th>
-              <th>${isDrivers ? "Driver / Team" : "Constructor"}</th>
-              <th class="num">Pts</th>
-              <th class="num">Wins</th>
-            </tr>
-          </thead>
+          <thead><tr><th class="num">#</th><th>${isDrivers ? "Driver / Team" : "Constructor"}</th><th class="num">Pts</th><th class="num">Wins</th></tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>
       </div>
@@ -191,7 +463,7 @@ function renderNext() {
   const ev = d?.event;
   if (!ev) return `<div class="card">No upcoming event scheduled yet.</div>`;
 
-  const tz = localTimeZoneName();
+  const tz = activeTimeZone();
   const sprintBadge = ev.is_sprint ? `<span class="badge badge-sprint">⚡ Sprint</span>` : "";
   const tbcBadge = ev.tbc ? `<span class="badge badge-tbc">Times TBC</span>` : "";
 
@@ -224,7 +496,7 @@ function renderNext() {
         ${esc(formatDateRange(ev.start_date, ev.end_date))}${ev.venue ? ` • ${esc(ev.venue)}` : ""}
         ${sprintBadge} ${tbcBadge}
       </div>
-      <div class="card-meta" id="cd-label">Countdown to ${esc(nextTargetLabel)}</div>
+      <div class="card-meta">Countdown to ${esc(nextTargetLabel)}</div>
       <div class="countdown-box" data-target="${esc(nextTargetUtc || "")}">
         <div class="cd-cell"><div class="cd-val" id="cd-d">--</div><div class="cd-lbl">Days</div></div>
         <div class="cd-cell"><div class="cd-val" id="cd-h">--</div><div class="cd-lbl">Hrs</div></div>
@@ -235,35 +507,6 @@ function renderNext() {
       <div>${sessRows.length ? sessRows.join("") : `<div class="card-meta">Session times TBC.</div>`}</div>
     </section>
   `;
-}
-
-function startCountdownTick() {
-  if (state.countdownTimer) {
-    clearInterval(state.countdownTimer);
-    state.countdownTimer = null;
-  }
-  const box = document.querySelector(".countdown-box");
-  if (!box) return;
-  const targetMs = Date.parse(box.dataset.target || "");
-  if (Number.isNaN(targetMs)) return;
-
-  const update = () => {
-    const diff = Math.max(0, Math.floor((targetMs - Date.now()) / 1000));
-    const d = Math.floor(diff / 86400);
-    const h = Math.floor((diff % 86400) / 3600);
-    const m = Math.floor((diff % 3600) / 60);
-    const s = diff % 60;
-    const set = (id, v) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = String(v).padStart(2, "0");
-    };
-    set("cd-d", d);
-    set("cd-h", h);
-    set("cd-m", m);
-    set("cd-s", s);
-  };
-  update();
-  state.countdownTimer = setInterval(update, 1000);
 }
 
 function renderResults() {
@@ -277,7 +520,7 @@ function renderResults() {
     const rows = (d.results || [])
       .map(
         (r) => `
-      <tr>
+      <tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}">
         <td class="num">${esc(r.position)}</td>
         <td>
           <div class="driver-cell">
@@ -298,7 +541,7 @@ function renderResults() {
     const rows = (d.qualifying || [])
       .map(
         (q) => `
-      <tr>
+      <tr class="${isFavRow(q.code, q.team) ? "fav-row" : ""}">
         <td class="num">${esc(q.position)}</td>
         <td>
           <div class="driver-cell">
@@ -306,18 +549,20 @@ function renderResults() {
             <span class="driver-sub">${esc(q.team)}</span>
           </div>
         </td>
-        <td class="num">${esc(q.q3 || q.q2 || q.q1 || "—")}</td>
+        <td class="num">${esc(q.q1 || "—")}</td>
+        <td class="num">${esc(q.q2 || "—")}</td>
+        <td class="num">${esc(q.q3 || "—")}</td>
       </tr>`
       )
       .join("");
     tableHtml = rows
-      ? `<table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Best</th></tr></thead><tbody>${rows}</tbody></table>`
+      ? `<table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Q1</th><th class="num">Q2</th><th class="num">Q3</th></tr></thead><tbody>${rows}</tbody></table>`
       : `<div class="card-meta">No qualifying results recorded for this round.</div>`;
   } else {
     const rows = (d.sprint || [])
       .map(
         (s) => `
-      <tr>
+      <tr class="${isFavRow(s.code, s.team) ? "fav-row" : ""}">
         <td class="num">${esc(s.position)}</td>
         <td>
           <div class="driver-cell">
@@ -392,16 +637,14 @@ function renderStats() {
   const mult = dir === "asc" ? 1 : -1;
 
   const list = [...(isDrivers ? d.drivers || [] : d.teams || [])].sort((a, b) => {
-    const av = Number(a[col] ?? 0);
-    const bv = Number(b[col] ?? 0);
-    return (av - bv) * mult;
+    return (Number(a[col] ?? 0) - Number(b[col] ?? 0)) * mult;
   });
 
   const rows = list
     .map((r) =>
       isDrivers
         ? `
-        <tr>
+        <tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}">
           <td>
             <div class="driver-cell">
               <span class="driver-name"><span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}</span>
@@ -414,7 +657,7 @@ function renderStats() {
           <td class="num">${esc(r.dnfs)}</td>
         </tr>`
         : `
-        <tr>
+        <tr class="${isFavRow("", r.name) ? "fav-row" : ""}">
           <td><span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong></td>
           <td class="num">${esc(r.wins)}</td>
           <td class="num">${esc(r.podiums)}</td>
@@ -427,7 +670,7 @@ function renderStats() {
   return `
     <section class="card">
       <div class="card-title">📊 ${esc(d.season)} Season Stats</div>
-      <div class="card-meta">${esc(d.rounds_completed)} rounds completed • Tap a column to sort</div>
+      <div class="card-meta">${esc(d.rounds_completed)} rounds • Tap column headers to sort</div>
       <div class="sub-tabs">
         <button class="sub-tab-btn ${isDrivers ? "active" : ""}" data-stats-view="drivers">Drivers</button>
         <button class="sub-tab-btn ${!isDrivers ? "active" : ""}" data-stats-view="teams">Teams</button>
@@ -450,80 +693,512 @@ function renderStats() {
   `;
 }
 
+function renderFia() {
+  const d = state.data.fia;
+  const docs = d?.documents || [];
+  if (!docs.length) {
+    return `<section class="card"><div class="card-title">📄 FIA Documents</div><div class="card-meta">No recent FIA documents exported yet.</div></section>`;
+  }
+  const items = docs
+    .map(
+      (doc, idx) => `
+    <div class="fia-item">
+      <div style="min-width:0;">
+        <div><span class="badge">${esc(doc.category || "FIA")}</span> ${doc.doc_number ? `<span class="driver-sub">Doc ${esc(doc.doc_number)}</span>` : ""}</div>
+        <div class="driver-name" style="margin-top:4px;white-space:normal;">${esc(doc.title)}</div>
+        <div class="driver-sub">${esc(doc.published || "")}</div>
+      </div>
+      <button class="btn-small" data-download-fia="${idx}">PDF</button>
+    </div>`
+    )
+    .join("");
+
+  return `
+    <section class="card">
+      <div class="card-title">📄 FIA Documents — ${esc(d.grand_prix)}</div>
+      <div class="card-meta">${docs.length} official documents</div>
+      <div>${items}</div>
+    </section>
+  `;
+}
+
+function renderCharts() {
+  const charts = state.data.charts?.charts || [];
+  if (!charts.length) {
+    return `<section class="card"><div class="card-title">📈 Charts</div><div class="card-meta">No charts exported yet.</div></section>`;
+  }
+  const cards = charts
+    .map(
+      (c, idx) => `
+    <div class="chart-card ${idx === state.selectedChartIdx ? "selected" : ""}" data-select-chart="${idx}">
+      <img src="./${esc(c.file)}" alt="${esc(c.title)}" loading="lazy" data-open-lightbox="${idx}" />
+      <div class="chart-footer">
+        <span class="chart-title">${esc(c.title)}</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn-ghost" data-dl-chart="${idx}">⬇️</button>
+          <button class="btn-ghost" data-story-chart="${idx}">📖</button>
+        </div>
+      </div>
+    </div>`
+    )
+    .join("");
+
+  return `
+    <section class="card">
+      <div class="card-title">📈 Season &amp; Race Charts</div>
+      <div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div>
+      <div class="charts-grid">${cards}</div>
+    </section>
+  `;
+}
+
+function renderLive() {
+  const lv = state.data.live;
+  if (!lv || (!lv.weekend_active && lv.status === "idle")) {
+    return `<section class="card"><div class="card-title">🟢 Live Session</div><div class="card-meta">No active race weekend right now. Check the Next tab for the upcoming schedule.</div></section>`;
+  }
+  const badge =
+    lv.status === "live"
+      ? `<span class="badge badge-live">🟢 LIVE</span>`
+      : `<span class="badge">${esc(lv.status || "Upcoming")}</span>`;
+  const lapRow =
+    lv.est_lap && lv.total_laps
+      ? `<div class="session-row"><strong>Estimated Lap</strong><span>~Lap ${esc(lv.est_lap)} / ${esc(lv.total_laps)}</span></div>`
+      : "";
+  const timeRow =
+    lv.status === "live"
+      ? `<div class="session-row"><strong>Elapsed / Remaining</strong><span>${esc(lv.minutes_in ?? 0)} min in • ~${esc(lv.minutes_left ?? 0)} min left</span></div>`
+      : lv.start_utc
+        ? `<div class="session-row"><strong>Starts</strong><span>${esc(formatLocalSession(lv.start_utc))}</span></div>`
+        : "";
+
+  return `
+    <section class="card">
+      <div class="card-title">🏁 ${esc(lv.gp_name || "Race Weekend")} — ${esc(lv.session_label || "Session")} ${badge}</div>
+      <div class="card-meta">Auto-refreshes every 30 seconds</div>
+      ${timeRow}
+      ${lapRow}
+    </section>
+  `;
+}
+
+function renderSettings() {
+  const drivers = state.data.standings?.drivers || [];
+  const teams = state.data.standings?.constructors || [];
+  const tzOptions = [
+    ["device", `Device (${Intl.DateTimeFormat().resolvedOptions().timeZone || "Local"})`],
+    ["Africa/Dar_es_Salaam", "EAT (Africa/Dar_es_Salaam)"],
+    ["UTC", "UTC"],
+    ["Europe/London", "Europe/London"],
+    ["Europe/Berlin", "Europe/Berlin"],
+    ["America/New_York", "America/New_York"],
+    ["Asia/Tokyo", "Asia/Tokyo"],
+  ];
+
+  return `
+    <section class="card">
+      <div class="card-title">⚙️ Dashboard Settings</div>
+      <div class="card-meta">Synced across your Telegram devices via CloudStorage</div>
+
+      <div class="form-group">
+        <label for="set-driver">Favourite Driver</label>
+        <select id="set-driver">
+          <option value="">None</option>
+          ${drivers.map((d) => `<option value="${esc(d.code)}" ${state.settings.favDriver === d.code ? "selected" : ""}>${esc(d.name)} (${esc(d.code)})</option>`).join("")}
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="set-team">Favourite Team (sets header accent)</label>
+        <select id="set-team">
+          <option value="">None (Telegram theme)</option>
+          ${teams.map((t) => `<option value="${esc(t.name)}" ${state.settings.favTeam === t.name ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="set-timefmt">Time Format</label>
+        <select id="set-timefmt">
+          <option value="24h" ${state.settings.timeFormat === "24h" ? "selected" : ""}>24-hour (18:00)</option>
+          <option value="12h" ${state.settings.timeFormat === "12h" ? "selected" : ""}>12-hour (6:00 PM)</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="set-tz">Timezone</label>
+        <select id="set-tz">
+          ${tzOptions.map(([v, l]) => `<option value="${esc(v)}" ${state.settings.timezone === v ? "selected" : ""}>${esc(l)}</option>`).join("")}
+        </select>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div class="driver-name">🔔 Get alerts for my driver</div>
+          <div class="driver-sub" id="alerts-status-text">${state.alertsEnabled ? `Alerts: on (${esc(state.settings.favDriver || "any")})` : "Alerts: off (stores preference for future alerts)"}</div>
+        </div>
+        <button id="btn-toggle-alerts" class="${state.alertsEnabled ? "btn-ghost" : "btn-small"}">${state.alertsEnabled ? "Turn Off" : "Enable"}</button>
+      </div>
+    </section>
+  `;
+}
+
+// --- Countdown & Live polling ---
+function startCountdownTick() {
+  if (state.countdownTimer) {
+    clearInterval(state.countdownTimer);
+    state.countdownTimer = null;
+  }
+  const box = document.querySelector(".countdown-box");
+  if (!box) return;
+  const targetMs = Date.parse(box.dataset.target || "");
+  if (Number.isNaN(targetMs)) return;
+
+  const update = () => {
+    const diff = Math.max(0, Math.floor((targetMs - Date.now()) / 1000));
+    const vals = [
+      ["cd-d", Math.floor(diff / 86400)],
+      ["cd-h", Math.floor((diff % 86400) / 3600)],
+      ["cd-m", Math.floor((diff % 3600) / 60)],
+      ["cd-s", diff % 60],
+    ];
+    for (const [id, v] of vals) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(v).padStart(2, "0");
+    }
+  };
+  update();
+  state.countdownTimer = setInterval(update, 1000);
+}
+
+function manageLivePolling() {
+  if (state.livePollTimer) {
+    clearInterval(state.livePollTimer);
+    state.livePollTimer = null;
+  }
+  if (state.tab === "live") {
+    state.livePollTimer = setInterval(async () => {
+      try {
+        const res = await fetch(`./data/live.json?t=${Date.now()}`);
+        if (res.ok) {
+          state.data.live = await res.json();
+          if (state.tab === "live") render();
+        }
+      } catch {
+        // ignore transient offline poll
+      }
+    }, 30_000);
+  }
+}
+
+// --- Alerts toggle (requestWriteAccess + Worker KV) ---
+async function toggleDriverAlerts() {
+  if (!tg?.initData) {
+    showToast("Open inside Telegram to configure alerts.");
+    return;
+  }
+  const wantEnable = !state.alertsEnabled;
+  const saveToWorker = async (enabled) => {
+    try {
+      const res = await fetch(`${WORKER_API_BASE}/api/alerts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": tg.initData,
+        },
+        body: JSON.stringify({
+          enabled,
+          favourite_driver: state.settings.favDriver || null,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.ok) {
+        state.alertsEnabled = Boolean(json.enabled);
+        hapticSuccess();
+        showToast(state.alertsEnabled ? "Alerts: on" : "Alerts: off");
+        render();
+      } else {
+        showToast(json.error || "Could not update alerts.");
+      }
+    } catch {
+      showToast("Network error saving alerts.");
+    }
+  };
+
+  if (wantEnable && tg.isVersionAtLeast?.("6.9") && typeof tg.requestWriteAccess === "function") {
+    tg.requestWriteAccess((granted) => {
+      if (granted) saveToWorker(true);
+      else showToast("Write access declined.");
+    });
+  } else {
+    await saveToWorker(wantEnable);
+  }
+}
+
+// --- Main render & navigation ---
+function setTab(tabName) {
+  if (!VALID_TABS.has(tabName)) tabName = "standings";
+  if (state.tab !== tabName) hapticSelect();
+  state.tab = tabName;
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  if (tg?.BackButton) {
+    if (tabName === "standings") tg.BackButton.hide();
+    else tg.BackButton.show();
+  }
+  manageLivePolling();
+  render();
+}
+
 function render() {
   const root = document.getElementById("app-content");
   if (!root) return;
 
-  if (state.tab === "standings") root.innerHTML = renderStandings();
-  else if (state.tab === "next") root.innerHTML = renderNext();
-  else if (state.tab === "results") root.innerHTML = renderResults();
-  else if (state.tab === "calendar") root.innerHTML = renderCalendar();
-  else if (state.tab === "stats") root.innerHTML = renderStats();
+  const liveBtn = document.getElementById("tab-live-btn");
+  if (liveBtn) {
+    const showLive = Boolean(state.data.live?.weekend_active || state.tab === "live");
+    liveBtn.classList.toggle("hidden", !showLive);
+  }
 
-  if (state.tab === "next") {
-    startCountdownTick();
-  } else if (state.countdownTimer) {
+  const renderers = {
+    standings: renderStandings,
+    next: renderNext,
+    results: renderResults,
+    calendar: renderCalendar,
+    stats: renderStats,
+    fia: renderFia,
+    charts: renderCharts,
+    live: renderLive,
+    settings: renderSettings,
+  };
+  root.innerHTML = (renderers[state.tab] || renderStandings)();
+
+  if (state.tab === "next") startCountdownTick();
+  else if (state.countdownTimer) {
     clearInterval(state.countdownTimer);
     state.countdownTimer = null;
   }
 
+  updateBottomButtons();
+
   root.querySelectorAll("[data-standings-view]").forEach((b) =>
     b.addEventListener("click", () => {
+      hapticSelect();
       state.standingsView = b.dataset.standingsView;
       render();
     })
   );
   root.querySelectorAll("[data-results-view]").forEach((b) =>
     b.addEventListener("click", () => {
+      hapticSelect();
       state.resultsView = b.dataset.resultsView;
       render();
     })
   );
   root.querySelectorAll("[data-stats-view]").forEach((b) =>
     b.addEventListener("click", () => {
+      hapticSelect();
       state.statsView = b.dataset.statsView;
       render();
     })
   );
   root.querySelectorAll("[data-sort]").forEach((th) =>
     th.addEventListener("click", () => {
+      hapticSelect();
       const c = th.dataset.sort;
-      if (state.statsSort.col === c) {
-        state.statsSort.dir = state.statsSort.dir === "desc" ? "asc" : "desc";
-      } else {
-        state.statsSort = { col: c, dir: "desc" };
-      }
+      state.statsSort =
+        state.statsSort.col === c
+          ? { col: c, dir: state.statsSort.dir === "desc" ? "asc" : "desc" }
+          : { col: c, dir: "desc" };
       render();
     })
   );
+  root.querySelectorAll("[data-download-fia]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const doc = state.data.fia?.documents?.[Number(b.dataset.downloadFia)];
+      if (doc?.pdf_url) {
+        const fname = `FIA_Doc_${doc.doc_number || "file"}.pdf`;
+        downloadResource(doc.pdf_url, fname);
+      }
+    })
+  );
+  root.querySelectorAll("[data-select-chart]").forEach((el) =>
+    el.addEventListener("click", () => {
+      state.selectedChartIdx = Number(el.dataset.selectChart);
+      render();
+    })
+  );
+  root.querySelectorAll("[data-open-lightbox]").forEach((img) =>
+    img.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const c = state.data.charts?.charts?.[Number(img.dataset.openLightbox)];
+      if (!c) return;
+      document.getElementById("lightbox-img").src = `./${c.file}`;
+      document.getElementById("lightbox-caption").textContent = c.title;
+      document.getElementById("lightbox").classList.remove("hidden");
+    })
+  );
+  root.querySelectorAll("[data-dl-chart]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const c = state.data.charts?.charts?.[Number(b.dataset.dlChart)];
+      if (c) downloadResource(`./${c.file}`, `${c.id}.png`);
+    })
+  );
+  root.querySelectorAll("[data-story-chart]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const c = state.data.charts?.charts?.[Number(b.dataset.storyChart)];
+      if (c) shareChartToStory(c);
+    })
+  );
+
+  // Settings form bindings
+  const saveSettings = () => {
+    cloudSet(SETTINGS_KEY, JSON.stringify(state.settings));
+    applyThemeHeaderAndBottomBar();
+    hapticSuccess();
+    showToast("Settings saved");
+  };
+  document.getElementById("set-driver")?.addEventListener("change", (e) => {
+    state.settings.favDriver = e.target.value;
+    saveSettings();
+  });
+  document.getElementById("set-team")?.addEventListener("change", (e) => {
+    state.settings.favTeam = e.target.value;
+    saveSettings();
+  });
+  document.getElementById("set-timefmt")?.addEventListener("change", (e) => {
+    state.settings.timeFormat = e.target.value;
+    saveSettings();
+  });
+  document.getElementById("set-tz")?.addEventListener("change", (e) => {
+    state.settings.timezone = e.target.value;
+    saveSettings();
+  });
+  document.getElementById("btn-toggle-alerts")?.addEventListener("click", toggleDriverAlerts);
 }
 
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => setTab(btn.dataset.tab));
+// --- Data loading with instant offline cache ---
+async function fetchJsonOptional(path) {
+  try {
+    const res = await fetch(`./data/${path}?t=${Math.floor(Date.now() / 60000)}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+async function refreshAllData(isManual = false) {
+  if (isManual) hapticImpact("light");
+  const [standings, next, last_race, calendar, season_stats, fia, charts, live] = await Promise.all([
+    fetchJsonOptional("standings.json"),
+    fetchJsonOptional("next.json"),
+    fetchJsonOptional("last_race.json"),
+    fetchJsonOptional("calendar.json"),
+    fetchJsonOptional("season_stats.json"),
+    fetchJsonOptional("fia.json"),
+    fetchJsonOptional("charts/index.json"),
+    fetchJsonOptional("live.json"),
+  ]);
+
+  const fresh = { standings, next, last_race, calendar, season_stats, fia, charts, live };
+  if (standings || next || last_race) {
+    state.data = { ...state.data, ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v)) };
+    state.fetchedAtMs = Date.now();
+    deviceSet(CACHE_KEY, JSON.stringify(state.data));
+    formatAgeLabel();
+    render();
+    if (isManual) {
+      hapticSuccess();
+      showToast("Data refreshed");
+    }
+  }
+}
+
+async function loadInitialAlertsStatus() {
+  if (!tg?.initData) return;
+  try {
+    const res = await fetch(`${WORKER_API_BASE}/api/alerts`, {
+      headers: { "X-Telegram-Init-Data": tg.initData },
+    });
+    const json = await res.json();
+    if (res.ok && json.ok) {
+      state.alertsEnabled = Boolean(json.enabled);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function resolveStartTab() {
+  const sp = tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get("startapp");
+  if (sp && VALID_TABS.has(sp.toLowerCase())) {
+    return sp.toLowerCase();
+  }
+  return "standings";
+}
+
+// --- Wire static chrome listeners ---
+document.querySelectorAll(".tab-btn").forEach((btn) =>
+  btn.addEventListener("click", () => setTab(btn.dataset.tab))
+);
+document.getElementById("btn-refresh")?.addEventListener("click", () => refreshAllData(true));
+document.getElementById("btn-settings")?.addEventListener("click", () => setTab("settings"));
+document.getElementById("btn-fullscreen")?.addEventListener("click", () => {
+  if (!tg?.isVersionAtLeast?.("8.0")) return;
+  hapticImpact("light");
+  if (tg.isFullscreen) tg.exitFullscreen?.();
+  else tg.requestFullscreen?.();
+});
+document.getElementById("lightbox-close")?.addEventListener("click", () =>
+  document.getElementById("lightbox")?.classList.add("hidden")
+);
+document.getElementById("lightbox")?.addEventListener("click", (e) => {
+  if (e.target.id === "lightbox") e.target.classList.add("hidden");
+});
+document.getElementById("btn-add-home")?.addEventListener("click", () => {
+  tg?.addToHomeScreen?.();
+  deviceSet(HOME_DISMISSED_KEY, "1");
+  document.getElementById("homescreen-banner")?.classList.add("hidden");
+});
+document.getElementById("btn-dismiss-home")?.addEventListener("click", () => {
+  deviceSet(HOME_DISMISSED_KEY, "1");
+  document.getElementById("homescreen-banner")?.classList.add("hidden");
 });
 
 async function init() {
-  try {
-    const [standings, next, last_race, calendar, season_stats] = await Promise.all([
-      loadJson("standings.json"),
-      loadJson("next.json"),
-      loadJson("last_race.json"),
-      loadJson("calendar.json"),
-      loadJson("season_stats.json"),
-    ]);
-    state.data = { standings, next, last_race, calendar, season_stats };
-    const updated = standings?.updated_at || next?.updated_at || "";
-    const lbl = document.getElementById("updated-label");
-    if (lbl && updated) {
-      lbl.textContent = `Updated ${formatLocalSession(updated)}`;
-    }
-    render();
-  } catch (err) {
-    const root = document.getElementById("app-content");
-    if (root) {
-      root.innerHTML = `<div class="card">Could not load F1 data: ${esc(err.message)}</div>`;
+  initTelegramSdk();
+
+  // 1. Load synced settings
+  const savedSettings = await cloudGet(SETTINGS_KEY);
+  if (savedSettings) {
+    try {
+      state.settings = { ...state.settings, ...JSON.parse(savedSettings) };
+      applyThemeHeaderAndBottomBar();
+    } catch {
+      // ignore corrupt settings
     }
   }
+
+  // 2. Render cached JSON immediately (instant launch + offline support)
+  const cachedRaw = await deviceGet(CACHE_KEY);
+  if (cachedRaw) {
+    try {
+      state.data = JSON.parse(cachedRaw);
+      formatAgeLabel();
+    } catch {
+      // ignore
+    }
+  }
+
+  setTab(resolveStartTab());
+  await Promise.all([refreshAllData(false), loadInitialAlertsStatus(), maybePromptHomeScreen()]);
 }
 
 init();

@@ -1,0 +1,15 @@
+{
+  "active": false,
+  "weekend_active": false,
+  "gp_name": null,
+  "session_key": null,
+  "session_label": null,
+  "status": "idle",
+  "start_utc": null,
+  "countdown_seconds": null,
+  "minutes_in": null,
+  "minutes_left": null,
+  "est_lap": null,
+  "total_laps": null,
+  "updated_at": "2026-12-09T21:38:58Z"
+}

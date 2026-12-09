@@ -1,7 +1,11 @@
 /**
- * Cloudflare Worker entrypoint for @jaqcusf1bot Telegram webhook commands.
+ * Cloudflare Worker entrypoint for @jaqcusf1bot:
+ * - POST /             -> Telegram webhook commands (secret_token validated)
+ * - POST /api/share    -> savePreparedInlineMessage (initData HMAC validated)
+ * - GET/POST /api/alerts -> user favourite driver alert prefs in KV (initData HMAC validated)
  */
 
+import { validateTelegramInitData } from "./auth.js";
 import { handleCommand, parseCommand } from "./commands.js";
 import { sendRichOrHtml } from "./telegram.js";
 
@@ -15,9 +19,6 @@ export function resetRateLimiter() {
   userTimestamps.clear();
 }
 
-/**
- * Constant-time string equality check for webhook secret validation.
- */
 export function timingSafeEqualStr(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
   const enc = new TextEncoder();
@@ -31,9 +32,6 @@ export function timingSafeEqualStr(a, b) {
   return diff === 0;
 }
 
-/**
- * Allow up to RATE_LIMIT_MAX_REQUESTS commands per user per 60s window.
- */
 export function checkRateLimit(userId, nowMs = Date.now()) {
   const key = String(userId);
   const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
@@ -45,7 +43,6 @@ export function checkRateLimit(userId, nowMs = Date.now()) {
   prev.push(nowMs);
   userTimestamps.set(key, prev);
 
-  // Prevent unbounded isolate memory growth
   if (userTimestamps.size > 2000) {
     for (const [k, list] of userTimestamps.entries()) {
       const fresh = list.filter((ts) => ts > cutoff);
@@ -55,14 +52,184 @@ export function checkRateLimit(userId, nowMs = Date.now()) {
   return true;
 }
 
+function corsHeaders(env, request) {
+  const allowed = env?.ALLOWED_ORIGIN || "https://mogasamokaka.github.io";
+  const reqOrigin = request.headers.get("Origin") || "";
+  const origin = reqOrigin === allowed || reqOrigin.startsWith("http://localhost")
+    ? reqOrigin
+    : allowed;
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+}
+
+function jsonResponse(payload, status, headers = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...headers },
+  });
+}
+
+async function handleApiShare(request, env, { fetchImpl = fetch, nowMs = Date.now() } = {}) {
+  const cors = corsHeaders(env, request);
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: cors });
+  }
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "Method Not Allowed" }, 405, cors);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "Invalid JSON" }, 400, cors);
+  }
+
+  const initData = request.headers.get("X-Telegram-Init-Data") || body?.initData || "";
+  const auth = await validateTelegramInitData(initData, env?.TELEGRAM_BOT_TOKEN || "", {
+    nowSeconds: Math.floor(nowMs / 1000),
+  });
+  if (!auth.valid || !auth.user?.id) {
+    return jsonResponse({ ok: false, error: auth.error || "Unauthorized" }, 401, cors);
+  }
+
+  const kind = String(body?.kind || "standings").toLowerCase();
+  const cmdMap = { standings: "standings", constructors: "constructors", results: "results" };
+  const cmd = cmdMap[kind] || "standings";
+
+  let messageText = typeof body?.html === "string" && body.html.trim() ? body.html.trim() : "";
+  let title = typeof body?.title === "string" && body.title.trim() ? body.title.trim() : "";
+
+  if (!messageText) {
+    const rendered = await handleCommand(cmd, "", env, { fetchImpl, nowMs, chatType: "group" });
+    messageText = rendered?.text || "🏎 F1 Updates";
+    title = title || `F1 ${cmd[0].toUpperCase()}${cmd.slice(1)}`;
+  }
+
+  const directLink = `${(env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard").replace(/\?.*$/, "")}?startapp=${encodeURIComponent(kind)}&mode=fullscreen`;
+  const preparedPayload = {
+    user_id: auth.user.id,
+    result: {
+      type: "article",
+      id: `f1-${cmd}-${nowMs}`,
+      title: title || "F1 Updates",
+      input_message_content: {
+        message_text: messageText.slice(0, 4090),
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+      },
+      reply_markup: {
+        inline_keyboard: [[{ text: "📊 Open F1 Dashboard", url: directLink }]],
+      },
+    },
+    allow_user_chats: true,
+    allow_bot_chats: false,
+    allow_group_chats: true,
+    allow_channel_chats: true,
+  };
+
+  const res = await fetchImpl(
+    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/savePreparedInlineMessage`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(preparedPayload),
+    }
+  );
+  const tgJson = await res.json().catch(() => ({}));
+  if (!res.ok || !tgJson.ok || !tgJson.result?.id) {
+    return jsonResponse(
+      { ok: false, error: tgJson.description || `Telegram HTTP ${res.status}` },
+      502,
+      cors
+    );
+  }
+  return jsonResponse({ ok: true, id: tgJson.result.id }, 200, cors);
+}
+
+async function handleApiAlerts(request, env, { nowMs = Date.now() } = {}) {
+  const cors = corsHeaders(env, request);
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: cors });
+  }
+
+  let body = null;
+  if (request.method === "POST") {
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid JSON" }, 400, cors);
+    }
+  } else if (request.method !== "GET") {
+    return jsonResponse({ ok: false, error: "Method Not Allowed" }, 405, cors);
+  }
+
+  const initData = request.headers.get("X-Telegram-Init-Data") || body?.initData || "";
+  const auth = await validateTelegramInitData(initData, env?.TELEGRAM_BOT_TOKEN || "", {
+    nowSeconds: Math.floor(nowMs / 1000),
+  });
+  if (!auth.valid || !auth.user?.id) {
+    return jsonResponse({ ok: false, error: auth.error || "Unauthorized" }, 401, cors);
+  }
+
+  const kv = env?.ALERTS_KV;
+  if (!kv) {
+    return jsonResponse({ ok: false, error: "Alerts storage not configured" }, 503, cors);
+  }
+
+  const kvKey = `user:${auth.user.id}`;
+  if (request.method === "GET") {
+    const raw = await kv.get(kvKey);
+    const parsed = raw ? JSON.parse(raw) : { enabled: false, favourite_driver: null };
+    return jsonResponse(
+      {
+        ok: true,
+        enabled: Boolean(parsed.enabled),
+        favourite_driver: parsed.favourite_driver || null,
+      },
+      200,
+      cors
+    );
+  }
+
+  const enabled = Boolean(body?.enabled);
+  const favDriver = typeof body?.favourite_driver === "string" ? body.favourite_driver.trim() : null;
+  if (!enabled) {
+    await kv.delete(kvKey);
+    return jsonResponse({ ok: true, enabled: false, favourite_driver: favDriver }, 200, cors);
+  }
+
+  const record = {
+    user_id: auth.user.id,
+    enabled: true,
+    favourite_driver: favDriver,
+    updated_at: new Date(nowMs).toISOString(),
+  };
+  await kv.put(kvKey, JSON.stringify(record));
+  return jsonResponse({ ok: true, enabled: true, favourite_driver: favDriver }, 200, cors);
+}
+
 /**
- * Core request handler (injectable fetchImpl & nowMs for unit tests).
+ * Core request router (injectable fetchImpl & nowMs for unit tests).
  */
 export async function handleWebhookRequest(
   request,
   env,
   { fetchImpl = fetch, nowMs = Date.now() } = {}
 ) {
+  const url = new URL(request.url);
+  if (url.pathname === "/api/share") {
+    return handleApiShare(request, env, { fetchImpl, nowMs });
+  }
+  if (url.pathname === "/api/alerts") {
+    return handleApiAlerts(request, env, { nowMs });
+  }
+
   if (request.method !== "POST") {
     return new Response("Method Not Allowed", { status: 405 });
   }

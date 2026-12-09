@@ -70,6 +70,10 @@ f1-telegram-updates/
 - **Cloudflare Worker Secrets (`worker/`, set via `npx wrangler secret put <NAME>`):**
   - `TELEGRAM_BOT_TOKEN` — Telegram Bot API token
   - `TELEGRAM_WEBHOOK_SECRET` — Random secret token matching `setWebhook`'s `secret_token` (`X-Telegram-Bot-Api-Secret-Token` header)
+- **Cloudflare KV Namespace:** `ALERTS_KV` (stores opted-in user IDs + favourite driver preferences via `/api/alerts`).
+- **Mini App Deep Links (`startapp`):**
+  - `https://t.me/jaqcusf1bot/dashboard?mode=fullscreen`
+  - `https://t.me/jaqcusf1bot/dashboard?startapp=<tab>&mode=fullscreen` where `<tab>` is `standings`, `next`, `results`, `calendar`, `stats`, `fia`, `charts`, or `live`.
 
 ## 5. Common CLI Commands
 

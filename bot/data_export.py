@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from bot.fia_documents import FIADocument
 from bot.formatter import (
     DNF_POSITION_CODES,
     EAT_TZ,
+    SESSION_FULL_LABELS,
     _as_normalized_calendar,
     _event_end_utc,
     _format_driver_code,
@@ -415,6 +417,210 @@ def build_calendar_and_next_exports(
     return cal_payload, next_payload
 
 
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".chart_", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        if tmp_path.exists():
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        raise
+
+
+def build_fia_export(
+    fia_docs: list[FIADocument] | None,
+    updated_at: str,
+    *,
+    limit: int = 25,
+) -> dict[str, Any] | None:
+    """Build site/data/fia.json for the latest weekend's FIA documents."""
+    if not fia_docs:
+        return None
+    latest_gp = fia_docs[0].grand_prix
+    filtered = [d for d in fia_docs if d.grand_prix == latest_gp][:limit]
+    items = []
+    for d in filtered:
+        tl = d.title.lower()
+        if "summons" in tl:
+            category = "Summons"
+        elif any(k in tl for k in ("infringement", "decision", "penalty")):
+            category = "Stewards' Decision"
+        elif "classification" in tl or "starting grid" in tl:
+            category = "Classification"
+        elif "race director" in tl:
+            category = "Race Director"
+        else:
+            category = "Official Document"
+        items.append(
+            {
+                "title": d.title,
+                "grand_prix": d.grand_prix,
+                "doc_number": d.doc_number,
+                "published": d.published,
+                "pdf_url": d.pdf_url,
+                "category": category,
+            }
+        )
+    return {
+        "grand_prix": latest_gp,
+        "documents": items,
+        "updated_at": updated_at,
+    }
+
+
+def build_live_export(
+    calendar_data: dict[str, Any] | None,
+    now_utc: datetime,
+    updated_at: str,
+    *,
+    session_durations: dict[str, int] | None = None,
+    est_lap: int | None = None,
+    total_laps: int | None = None,
+) -> dict[str, Any]:
+    """Build site/data/live.json reflecting current session weekend status."""
+    durations = session_durations or {
+        "fp1": 60,
+        "fp2": 60,
+        "fp3": 60,
+        "sprintQualifying": 45,
+        "sprint": 45,
+        "qualifying": 60,
+        "gp": 120,
+    }
+    base: dict[str, Any] = {
+        "active": False,
+        "weekend_active": False,
+        "gp_name": None,
+        "session_key": None,
+        "session_label": None,
+        "status": "idle",
+        "start_utc": None,
+        "countdown_seconds": None,
+        "minutes_in": None,
+        "minutes_left": None,
+        "est_lap": None,
+        "total_laps": None,
+        "updated_at": updated_at,
+    }
+    if not calendar_data:
+        return base
+
+    cal = _as_normalized_calendar(calendar_data)
+    today_d = now_utc.date()
+    for ev in cal.get("events", []):
+        if ev.get("tbc"):
+            continue
+        sd_str = ev.get("start_date")
+        ed_str = ev.get("end_date") or sd_str
+        if not sd_str or not ed_str:
+            continue
+        try:
+            sd = datetime.strptime(sd_str, "%Y-%m-%d").date()
+            ed = datetime.strptime(ed_str, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if (
+            not (sd <= today_d <= ed)
+            and abs((sd - today_d).days) > 1
+            and abs((ed - today_d).days) > 1
+        ):
+            continue
+
+        base["weekend_active"] = True
+        base["gp_name"] = str(ev.get("name") or "")
+        sessions = ev.get("sessions") or {}
+        best_upcoming: tuple[float, str, datetime] | None = None
+
+        for sk, iso_val in sessions.items():
+            start_dt, has_t = _parse_iso_utc(str(iso_val))
+            if not start_dt or not has_t:
+                continue
+            dur = durations.get(sk, 60)
+            delta_sec = (start_dt - now_utc).total_seconds()
+            if -dur * 60 <= delta_sec <= 0:
+                mins_in = max(0, int(round(-delta_sec / 60)))
+                mins_left = max(0, dur - mins_in)
+                base.update(
+                    {
+                        "active": True,
+                        "session_key": sk,
+                        "session_label": SESSION_FULL_LABELS.get(sk, sk),
+                        "status": "live",
+                        "start_utc": start_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "countdown_seconds": 0,
+                        "minutes_in": mins_in,
+                        "minutes_left": mins_left,
+                        "est_lap": est_lap if sk in ("gp", "sprint") else None,
+                        "total_laps": total_laps if sk in ("gp", "sprint") else None,
+                    }
+                )
+                return base
+            if delta_sec > 0 and (best_upcoming is None or delta_sec < best_upcoming[0]):
+                best_upcoming = (delta_sec, sk, start_dt)
+
+        if best_upcoming is not None:
+            delta_sec, sk, start_dt = best_upcoming
+            base.update(
+                {
+                    "active": delta_sec <= 3600,
+                    "session_key": sk,
+                    "session_label": SESSION_FULL_LABELS.get(sk, sk),
+                    "status": "upcoming",
+                    "start_utc": start_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "countdown_seconds": int(delta_sec),
+                }
+            )
+            return base
+    return base
+
+
+def export_chart_png(
+    chart_id: str,
+    title: str,
+    png_bytes: bytes,
+    *,
+    output_dir: Path = DEFAULT_SITE_DATA_DIR,
+    updated_at: str | None = None,
+) -> Path:
+    """Save a chart PNG to site/data/charts/<chart_id>.png and update charts/index.json."""
+    charts_dir = output_dir / "charts"
+    charts_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{chart_id}.png"
+    target = charts_dir / filename
+    _write_bytes_atomic(target, png_bytes)
+
+    now_iso = updated_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    index_path = charts_dir / "index.json"
+    existing_items: list[dict[str, Any]] = []
+    if index_path.exists():
+        with contextlib.suppress(Exception):
+            loaded = json.loads(index_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("charts"), list):
+                existing_items = [c for c in loaded["charts"] if c.get("id") != chart_id]
+
+    existing_items.insert(
+        0,
+        {
+            "id": chart_id,
+            "title": title,
+            "file": f"data/charts/{filename}",
+            "updated_at": now_iso,
+        },
+    )
+    _write_json_atomic(
+        index_path,
+        {"charts": existing_items[:12], "updated_at": now_iso},
+    )
+    return target
+
+
 def export_site_data(
     *,
     output_dir: Path = DEFAULT_SITE_DATA_DIR,
@@ -428,6 +634,8 @@ def export_site_data(
     season_races: list[dict[str, Any]] | None = None,
     season_qualis: list[dict[str, Any]] | None = None,
     season_label: str | int | None = None,
+    fia_docs: list[FIADocument] | None = None,
+    charts: dict[str, tuple[str, bytes]] | None = None,
 ) -> list[str]:
     """Write updated site/data/*.json files atomically; return list of filenames written."""
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
@@ -475,5 +683,19 @@ def export_site_data(
         }
         _write_json_atomic(output_dir / "season_stats.json", stats_payload)
         written.append("season_stats.json")
+
+    fia_payload = build_fia_export(fia_docs, updated_at)
+    if fia_payload is not None:
+        _write_json_atomic(output_dir / "fia.json", fia_payload)
+        written.append("fia.json")
+
+    live_payload = build_live_export(calendar_data, now, updated_at)
+    _write_json_atomic(output_dir / "live.json", live_payload)
+    written.append("live.json")
+
+    if charts:
+        for cid, (ctitle, cbytes) in charts.items():
+            export_chart_png(cid, ctitle, cbytes, output_dir=output_dir, updated_at=updated_at)
+            written.append(f"charts/{cid}.png")
 
     return written
