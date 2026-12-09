@@ -3,3 +3,4 @@
 __pycache__
 *.db
 state_replay.json
+.run_cache.json

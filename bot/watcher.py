@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from bot.f1_data import F1DataError, fetch_season_schedule, normalize_jolpica_schedule
+from bot.f1_data import F1DataError, estimate_current_lap, fetch_season_schedule, normalize_jolpica_schedule
 from bot.formatter import (
     _parse_iso_utc,
     format_session_finished_post,
@@ -18,7 +18,7 @@ from bot.formatter import (
 from bot.openf1_hook import SESSION_DURATION_MIN, make_openf1_hook
 from bot.runner import run_poll
 from bot.state import DEFAULT_STATE_PATH
-from bot.telegram import edit_message_text, send_message
+from bot.telegram import edit_message_text, pin_and_try_delete_service_message, send_message, unpin_chat_message
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,7 @@ def run_with_watcher(
         kwargs = {
             "state_path": state_path,
             "dry_run": False,
+            "max_runtime_seconds": None,
             "openf1_hook_fn": openf1_hook,
         }
         if fetch_fia is not None:
@@ -122,31 +123,39 @@ def run_with_watcher(
 def run_countdown_demo(
     *,
     lead_minutes: int = 5,
-    duration_minutes: int = 3,
+    duration_minutes: int = 5,
+    total_laps: int = 10,
+    avg_lap_seconds: float = 30.0,
     tick_seconds: int = 60,
-) -> tuple[int | None, int]:
+) -> tuple[int | None, int, bool]:
     """Run a live countdown demo in the channel prefixed '🔁 DEMO · '.
 
-    Returns (message_id, edit_count).
+    Fake 10-lap race (30s/lap) starting in 5m and lasting 5m: pins, ticks countdown,
+    shows estimated laps while LIVE, edits to finished, and unpins.
+    Returns (message_id, edit_count, pin_service_deleted).
     """
     prefix = "🔁 DEMO · "
+    session_name = "Demo Race"
     now_utc = datetime.now(timezone.utc)
     start_utc = now_utc + timedelta(minutes=lead_minutes)
 
-    first_text = prefix + format_session_reminder_post("", "Demo Session", start_utc, lead_minutes).text
+    first_text = prefix + format_session_reminder_post("", session_name, start_utc, lead_minutes).text
     res = send_message(first_text, disable_notification=True)
     if not res.ok or res.message_id is None:
         raise RuntimeError(f"Failed sending demo countdown message: {res.error}")
 
     msg_id = res.message_id
+    pin_res, service_deleted = pin_and_try_delete_service_message(msg_id, disable_notification=True)
+    print(f"[T-{lead_minutes}m] SENT message_id={msg_id} | pinned={pin_res.ok} | pin_service_msg_deleted={service_deleted}")
+    print(f"  {first_text}")
+
     last_text = first_text
     edits = 0
-    print(f"[T-{lead_minutes}m] SENT message_id={msg_id}: {first_text}")
 
     # Countdown ticks: lead-1 down to 1
     for mins_left in range(lead_minutes - 1, 0, -1):
         time.sleep(tick_seconds)
-        new_text = prefix + format_session_reminder_post("", "Demo Session", start_utc, mins_left).text
+        new_text = prefix + format_session_reminder_post("", session_name, start_utc, mins_left).text
         if new_text != last_text:
             er = edit_message_text(msg_id, new_text)
             if er.ok:
@@ -156,11 +165,19 @@ def run_countdown_demo(
             else:
                 print(f"[T-{mins_left}m] EDIT ERROR: {er.error}")
 
-    # LIVE ticks: 0 in .. duration-1 in
+    # LIVE ticks: 0 in .. duration-1 in (with estimated laps!)
     for mins_in in range(0, duration_minutes):
         time.sleep(tick_seconds)
         rem = duration_minutes - mins_in
-        new_text = prefix + format_session_live_post("", "Demo Session", minutes_in=mins_in, minutes_left=rem).text
+        est_lap = estimate_current_lap(mins_in * 60.0, total_laps, avg_lap_seconds)
+        new_text = prefix + format_session_live_post(
+            "",
+            session_name,
+            minutes_in=mins_in,
+            minutes_left=rem,
+            est_lap=est_lap,
+            total_laps=total_laps,
+        ).text
         if new_text != last_text:
             er = edit_message_text(msg_id, new_text)
             if er.ok:
@@ -170,9 +187,9 @@ def run_countdown_demo(
             else:
                 print(f"[T+{mins_in}m] EDIT ERROR: {er.error}")
 
-    # Finished tick
+    # Finished tick + unpin
     time.sleep(tick_seconds)
-    fin_text = prefix + format_session_finished_post("", "Demo Session").text
+    fin_text = prefix + format_session_finished_post("", session_name).text
     if fin_text != last_text:
         er = edit_message_text(msg_id, fin_text)
         if er.ok:
@@ -181,4 +198,7 @@ def run_countdown_demo(
         else:
             print(f"[END] EDIT ERROR: {er.error}")
 
-    return msg_id, edits
+    unpin_res = unpin_chat_message(msg_id)
+    print(f"[END] UNPINNED message_id={msg_id}: ok={unpin_res.ok}")
+
+    return msg_id, edits, service_deleted

@@ -1,17 +1,18 @@
-"""Official Formula 1 YouTube RSS feed fetcher, Shorts detector, and loudness rules."""
+"""Official Formula 1 YouTube RSS feed fetcher and F1 session highlights filter."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import html
+import re
 import xml.etree.ElementTree as ET
 
 import requests
 
 F1_YOUTUBE_CHANNEL_ID = "UCB_qr75-ydFVKSF9Dmo6izg"
 F1_YOUTUBE_RSS_URL = f"https://www.youtube.com/feeds/videos.xml?channel_id={F1_YOUTUBE_CHANNEL_ID}"
-DEFAULT_TIMEOUT = 15
+DEFAULT_TIMEOUT = 10
 MAX_YOUTUBE_POSTS_PER_RUN = 4
 
 _ATOM_NS = {
@@ -19,7 +20,25 @@ _ATOM_NS = {
     "yt": "http://www.youtube.com/xml/schemas/2015",
 }
 
-_EXCLUDED_LOUD_SERIES = ("f2 ", "formula 2", "f3 ", "formula 3", "f1 academy", "porsche")
+_YOUTUBE_SESSION = requests.Session()
+_YOUTUBE_SESSION.headers.update({"User-Agent": "f1-telegram-updates/1.0"})
+
+_EXCLUDED_SERIES_RE = re.compile(
+    r"\b(?:f2|formula\s*2|f3|formula\s*3|f1\s*academy|f1\s*sim\s*racing|sim\s*racing|"
+    r"esports|porsche\s*supercup|porsche|w\s*series|formula\s*e|f4|formula\s*4)\b",
+    re.IGNORECASE,
+)
+
+# Match ONLY the 4 F1 competitive sessions + "Highlights"
+_SPRINT_QUALI_RE = re.compile(r"\bsprint\s+(?:qualifying|shootout)\b", re.IGNORECASE)
+_SPRINT_RE = re.compile(r"\bsprint\b", re.IGNORECASE)
+_QUALI_RE = re.compile(r"\bqualifying\b", re.IGNORECASE)
+_RACE_RE = re.compile(r"\brace\b", re.IGNORECASE)
+_HIGHLIGHTS_RE = re.compile(r"\bhighlights\b", re.IGNORECASE)
+_NON_SESSION_RE = re.compile(
+    r"\b(?:practice|fp1|fp2|fp3|testing|podcast|radio\s+rewind|onboard|shorts?)\b",
+    re.IGNORECASE,
+)
 
 
 class YouTubeError(RuntimeError):
@@ -71,13 +90,9 @@ def fetch_f1_youtube_videos(
     session: requests.Session | None = None,
 ) -> list[YouTubeVideo]:
     """Fetch the latest videos from the official Formula 1 YouTube RSS feed."""
-    client = session or requests
+    client = session or _YOUTUBE_SESSION
     try:
-        resp = client.get(
-            F1_YOUTUBE_RSS_URL,
-            timeout=timeout,
-            headers={"User-Agent": "f1-telegram-updates/1.0"},
-        )
+        resp = client.get(F1_YOUTUBE_RSS_URL, timeout=timeout)
         resp.raise_for_status()
     except requests.RequestException as exc:
         raise YouTubeError(f"Failed to fetch Formula 1 YouTube RSS: {exc}") from exc
@@ -85,61 +100,50 @@ def fetch_f1_youtube_videos(
     return parse_youtube_rss(resp.text)
 
 
-def check_is_youtube_short(
-    video_id: str,
-    *,
-    timeout: int = 8,
-    session: requests.Session | None = None,
-) -> bool:
-    """Return True if https://www.youtube.com/shorts/<id> returns 200 without redirecting."""
-    if not video_id:
-        return False
-    url = f"https://www.youtube.com/shorts/{video_id}"
-    client = session or requests
-    try:
-        resp = client.head(
-            url,
-            allow_redirects=False,
-            timeout=timeout,
-            headers={"User-Agent": "Mozilla/5.0 f1-telegram-updates/1.0"},
-        )
-        return resp.status_code == 200
-    except requests.RequestException:
-        return False
+def classify_f1_highlight_session(video: YouTubeVideo) -> str | None:
+    """Classify an F1 session highlight video into one of 4 types, or None to skip.
+
+    Returns one of: 'race', 'qualifying', 'sprint', 'sprint_qualifying', or None.
+    """
+    title = video.title or ""
+    if "/shorts/" in (video.url or "").lower():
+        return None
+    if not _HIGHLIGHTS_RE.search(title):
+        return None
+    if _EXCLUDED_SERIES_RE.search(title):
+        return None
+    if _NON_SESSION_RE.search(title):
+        return None
+
+    if _SPRINT_QUALI_RE.search(title):
+        return "sprint_qualifying"
+    if _SPRINT_RE.search(title):
+        return "sprint"
+    if _QUALI_RE.search(title):
+        return "qualifying"
+    if _RACE_RE.search(title):
+        return "race"
+    return None
 
 
 def is_f1_highlight_video(video: YouTubeVideo) -> bool:
-    """Return True if the video is an F1 Highlights video (excluding F2/F3/F1 Academy)."""
-    low = video.title.lower()
-    if "highlights" not in low:
-        return False
-    if any(series in low for series in _EXCLUDED_LOUD_SERIES):
-        return False
-    return True
+    """Return True ONLY for F1 Race, Qualifying, Sprint, or Sprint Qualifying highlights."""
+    return classify_f1_highlight_session(video) is not None
 
 
 def is_race_highlight_video(video: YouTubeVideo) -> bool:
     """Return True for main GP Race Highlights."""
-    low = video.title.lower()
-    return "race highlights" in low and "sprint" not in low and not any(s in low for s in _EXCLUDED_LOUD_SERIES)
+    return classify_f1_highlight_session(video) == "race"
 
 
-def is_loud_youtube_video(video: YouTubeVideo, *, is_short: bool = False) -> bool:
-    """LOUD: F1 race, sprint, and qualifying highlights (outside quiet hours). SILENT: everything else & all Shorts."""
-    if is_short:
-        return False
-    low = video.title.lower()
-    if "highlights" not in low:
-        return False
-    if any(series in low for series in _EXCLUDED_LOUD_SERIES):
-        return False
-    return any(kw in low for kw in ("race", "sprint", "qualifying"))
+def is_loud_youtube_video(video: YouTubeVideo) -> bool:
+    """LOUD: F1 Race and Qualifying highlights (outside quiet hours). SILENT: Sprint & Sprint Qualifying."""
+    kind = classify_f1_highlight_session(video)
+    return kind in ("race", "qualifying")
 
 
-def format_highlight_html(video: YouTubeVideo, *, is_short: bool = False) -> str:
-    """Format a YouTube post (regular or Short) with link preview enabled."""
+def format_highlight_html(video: YouTubeVideo) -> str:
+    """Format an F1 highlight YouTube post with link preview enabled."""
     safe_title = html.escape(video.title, quote=False)
     safe_url = html.escape(video.url, quote=False)
-    if is_short:
-        return f"📱 <b>Short: {safe_title}</b>\n{safe_url}"
     return f"🎥 <b>{safe_title}</b>\n{safe_url}"

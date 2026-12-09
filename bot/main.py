@@ -114,6 +114,9 @@ def _print_run_report(report: RunReport) -> None:
             print(f"{prefix}No new updates. Weekly Monday keepalive updated last_run in state.json.")
         else:
             print(f"{prefix}No new updates. Nothing posted; state.json unchanged.")
+        if report.step_timings:
+            t_str = " | ".join(f"{k}={v}" for k, v in report.step_timings.items())
+            print(f"Timings: {t_str}")
         return
 
     if report.posts_sent:
@@ -130,6 +133,9 @@ def _print_run_report(report: RunReport) -> None:
         print(f"{prefix}FIA documents deferred to next run: {report.fia_docs_deferred}")
     if report.state_written:
         print("state.json updated.")
+    if report.step_timings:
+        t_str = " | ".join(f"{k}={v}" for k, v in report.step_timings.items())
+        print(f"Timings: {t_str}")
 
     if report.dry_run and report.planned_posts:
         divider = "=" * 72
@@ -307,8 +313,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.demo_countdown:
-        msg_id, edits = run_countdown_demo(lead_minutes=5, duration_minutes=3, tick_seconds=60)
-        print(f"Countdown demo complete: message_id={msg_id}, total_edits={edits}")
+        msg_id, edits, svc_deleted = run_countdown_demo(
+            lead_minutes=5, duration_minutes=5, total_laps=10, avg_lap_seconds=30.0, tick_seconds=60
+        )
+        print(
+            f"Countdown demo complete: message_id={msg_id}, total_edits={edits}, "
+            f"pin_service_msg_deleted={svc_deleted}"
+        )
         return 0
 
     if args.test_status_alert:

@@ -1108,10 +1108,15 @@ def format_session_live_post(
     *,
     minutes_in: int | None = None,
     minutes_left: int | None = None,
+    est_lap: int | None = None,
+    total_laps: int | None = None,
 ) -> TelegramPost:
-    """Format a silent live-countdown session status message while LIVE."""
+    """Format a silent live-countdown session status message while LIVE (with est. laps for race/sprint)."""
     sess_label = SESSION_FULL_LABELS.get(session_key, session_key)
-    if minutes_in is not None and minutes_left is not None:
+    if est_lap is not None and total_laps is not None and minutes_in is not None:
+        m_in = max(0, int(minutes_in))
+        line1 = f"🟢 <b>{_esc(sess_label)} LIVE</b> · ~Lap {int(est_lap)}/{int(total_laps)} (est.) · {m_in} min in"
+    elif minutes_in is not None and minutes_left is not None:
         m_in = max(0, int(minutes_in))
         m_left = max(0, int(minutes_left))
         line1 = f"🟢 <b>{_esc(sess_label)} LIVE</b> · {m_in} min in · ~{m_left} min left"

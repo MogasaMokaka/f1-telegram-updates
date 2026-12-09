@@ -9,10 +9,12 @@ from typing import Any
 import requests
 
 OPENF1_BASE_URL = "https://api.openf1.org/v1"
-DEFAULT_TIMEOUT = 15
+DEFAULT_TIMEOUT = 10
 DEFAULT_RETRIES = 2
 MIN_REQUEST_INTERVAL_SECONDS = 2.1  # <= 28 req/min (stays safely under 30 req/min)
 
+_OPENF1_SESSION = requests.Session()
+_OPENF1_SESSION.headers.update({"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"})
 _last_request_ts: float = 0.0
 
 
@@ -38,7 +40,7 @@ def _get_json(
     session: requests.Session | None = None,
 ) -> list[dict[str, Any]]:
     url = f"{OPENF1_BASE_URL}/{endpoint.lstrip('/')}"
-    client = session or requests
+    client = session or _OPENF1_SESSION
     total_attempts = max(1, retries + 1)
     last_error: Exception | None = None
 

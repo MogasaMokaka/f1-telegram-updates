@@ -15,12 +15,14 @@ import requests
 FIA_BASE_URL = "https://www.fia.com"
 FIA_CHAMPIONSHIP_DOCS_URL = "https://www.fia.com/documents/championship"
 FIA_F1_FALLBACK_PATH = "/documents/championship/championships/fia-formula-one-world-championship-14"
-SCRAPE_TIMEOUT_SECONDS = 30
+SCRAPE_TIMEOUT_SECONDS = 10
 PDF_DOWNLOAD_TIMEOUT_SECONDS = 30
 MAX_CAPTION_LENGTH = 1024
 UNAVAILABLE_SUMMARY = "Summary unavailable, see the document above."
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) f1-telegram-updates/1.0"
+_FIA_SESSION = requests.Session()
+_FIA_SESSION.headers.update({"User-Agent": USER_AGENT})
 
 _DOC_NUM_RE = re.compile(r"^Doc(?:ument)?\s+(\d+)\s*[-–:]\s*(.+)$", re.IGNORECASE)
 _CAR_MENTION_RE = re.compile(r"\bCar\s+(\d{1,3})\b(?!\s*\()", re.IGNORECASE)
@@ -514,7 +516,7 @@ def fetch_f1_documents(
     session: requests.Session | None = None,
 ) -> list[FIADocument]:
     """Fetch the latest Formula One official documents from fia.com (F1 only)."""
-    client = session or requests
+    client = session or _FIA_SESSION
     headers = {"User-Agent": USER_AGENT}
 
     f1_url = urljoin(FIA_BASE_URL, FIA_F1_FALLBACK_PATH)
@@ -544,7 +546,7 @@ def download_pdf(
     session: requests.Session | None = None,
 ) -> tuple[bytes, str]:
     """Download a PDF file from fia.com and return (pdf_bytes, filename)."""
-    client = session or requests
+    client = session or _FIA_SESSION
     try:
         resp = client.get(pdf_url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
         resp.raise_for_status()

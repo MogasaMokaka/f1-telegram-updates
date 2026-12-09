@@ -152,35 +152,35 @@ def test_edit_message_text_handles_telegram_429_retry_after(monkeypatch) -> None
         assert session.post.call_count == 2
 
 
-def test_youtube_all_videos_shorts_loudness_and_cap_4(tmp_path: Path) -> None:
+def test_youtube_f1_session_highlights_only_and_loudness(tmp_path: Path) -> None:
     sp = tmp_path / "state.json"
     schedule = json.loads((FIXTURES_DIR / "current_schedule.json").read_text(encoding="utf-8"))
     save_state(BotState(active_season="2026", last_race={"season": "2026", "round": 23}), sp)
 
-    # 6 unseen videos (listed newest-first like RSS): includes Race HL, Quali HL, Short, Podcast, etc.
+    # Mix of real-world F1 YouTube titles (newest-first like RSS)
     videos = [
-        YouTubeVideo("v6", "FP1 Highlights | Abu Dhabi GP", "https://youtu.be/v6", datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v5", "Behind the Scenes", "https://youtu.be/v5", datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v4", "Quick Pit Stop!", "https://youtu.be/v4", datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v3", "Qualifying Highlights | Abu Dhabi GP", "https://youtu.be/v3", datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v2", "F1 Nation Podcast", "https://youtu.be/v2", datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v1", "Race Highlights | Abu Dhabi GP", "https://youtu.be/v1", datetime(2026, 12, 9, 7, 0, tzinfo=timezone.utc)),
+        YouTubeVideo("v9", "F2 Feature Race Highlights | 2026 Abu Dhabi Grand Prix", "https://youtu.be/v9", datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)),
+        YouTubeVideo("v8", "An EPIC Fight For P1! 😮‍💨", "https://www.youtube.com/shorts/v8", datetime(2026, 12, 9, 11, 30, tzinfo=timezone.utc)),
+        YouTubeVideo("v7", "FP1 Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v7", datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc)),
+        YouTubeVideo("v6", "F1 Academy Race Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v6", datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)),
+        YouTubeVideo("v5", "F1 Sim Racing Highlights | Round 5", "https://youtu.be/v5", datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)),
+        YouTubeVideo("v4", "Sprint Qualifying Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v4", datetime(2026, 12, 9, 9, 30, tzinfo=timezone.utc)),
+        YouTubeVideo("v3", "Sprint Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v3", datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc)),
+        YouTubeVideo("v2", "Qualifying Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v2", datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)),
+        YouTubeVideo("v1", "Race Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v1", datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc)),
     ]
 
-    assert is_loud_youtube_video(videos[5], is_short=False) is True   # Race Highlights -> LOUD
-    assert is_loud_youtube_video(videos[3], is_short=False) is True   # Qualifying Highlights -> LOUD
-    assert is_loud_youtube_video(videos[0], is_short=False) is False  # FP1 Highlights -> SILENT
-    assert is_loud_youtube_video(videos[2], is_short=True) is False   # Short -> SILENT
-    assert "📱 <b>Short:" in format_highlight_html(videos[2], is_short=True)
+    assert is_loud_youtube_video(videos[8]) is True   # F1 Race Highlights -> LOUD
+    assert is_loud_youtube_video(videos[7]) is True   # F1 Qualifying Highlights -> LOUD
+    assert is_loud_youtube_video(videos[6]) is False  # F1 Sprint Highlights -> SILENT
+    assert is_loud_youtube_video(videos[5]) is False  # F1 Sprint Qualifying Highlights -> SILENT
 
     send_plain = MagicMock(return_value=SendResult(ok=True, message_id=777))
-    # Mark v4 as a Short
     run_poll(
         state_path=sp,
         now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),  # 15:00 EAT (outside quiet hours)
         skip_calendar_change_check=True,
         enable_stickers_override=False,
-        include_shorts_override=True,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: {"season": "2027", "events": []},
         fetch_drivers_fn=lambda _: {},
@@ -191,23 +191,17 @@ def test_youtube_all_videos_shorts_loudness_and_cap_4(tmp_path: Path) -> None:
         fetch_sprint_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
         fetch_fia_docs_fn=lambda **_: [],
         fetch_youtube_fn=lambda: videos,
-        check_short_fn=lambda vid: vid == "v4",
         send_plain_fn=send_plain,
     )
 
     assert send_plain.call_count == MAX_YOUTUBE_POSTS_PER_RUN == 4
-    # v1 (LOUD), v2 (SILENT), v3 (LOUD), v4 (Short -> SILENT)
     calls = send_plain.call_args_list
-    assert calls[0].kwargs["disable_notification"] is False  # v1 Race HL
-    assert calls[0].kwargs["enable_link_preview"] is True
-    assert calls[1].kwargs["disable_notification"] is True   # v2 Podcast
-    assert calls[2].kwargs["disable_notification"] is False  # v3 Quali HL
-    assert calls[3].kwargs["disable_notification"] is True   # v4 Short
-    assert "📱 <b>Short:" in calls[3].args[0]
+    assert "Race Highlights" in calls[0].args[0] and calls[0].kwargs["disable_notification"] is False
+    assert "Qualifying Highlights" in calls[1].args[0] and calls[1].kwargs["disable_notification"] is False
+    assert "Sprint Highlights" in calls[2].args[0] and calls[2].kwargs["disable_notification"] is True
+    assert "Sprint Qualifying Highlights" in calls[3].args[0] and calls[3].kwargs["disable_notification"] is True
+    assert all(c.kwargs.get("enable_link_preview") is True for c in calls)
 
     saved = load_state(sp)
     assert saved is not None
-    assert len(saved.posted_youtube_videos) == 4
-    assert "v5" not in saved.posted_youtube_videos  # waits for next run!
-    assert "v6" not in saved.posted_youtube_videos
-    assert saved.youtube_shorts_cache["v4"] is True
+    assert len(saved.posted_youtube_videos) == 9

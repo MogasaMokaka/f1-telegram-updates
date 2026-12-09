@@ -300,6 +300,39 @@ def build_track_map_png(
     return None
 
 
+def has_openf1_window_active(
+    active_cal: dict[str, Any] | None,
+    now_utc: datetime,
+) -> bool:
+    """Return True ONLY if a GP session or testing day ended within the last 6 hours."""
+    if not active_cal:
+        return False
+    for ev in active_cal.get("events", []):
+        if ev.get("tbc"):
+            continue
+        # Testing events (date-only range)
+        if "testing" in str(ev.get("name") or "").lower():
+            sd_raw = str(ev.get("start_date") or "")
+            ed_raw = str(ev.get("end_date") or sd_raw)
+            try:
+                sd = datetime.strptime(sd_raw[:10], "%Y-%m-%d").date()
+                ed = datetime.strptime(ed_raw[:10], "%Y-%m-%d").date()
+                if sd <= now_utc.date() <= ed + timedelta(days=1):
+                    return True
+            except ValueError:
+                pass
+        for sess_key, iso_val in (ev.get("sessions") or {}).items():
+            start_utc, has_time = _parse_iso_utc(iso_val)
+            if not start_utc or not has_time:
+                continue
+            dur_min = SESSION_DURATION_MIN.get(sess_key, 60)
+            ready_after = start_utc + timedelta(minutes=dur_min + 5)
+            give_up_after = ready_after + timedelta(hours=OPENF1_GIVE_UP_HOURS)
+            if ready_after <= now_utc <= give_up_after:
+                return True
+    return False
+
+
 def make_openf1_hook(
     *,
     send_rich_fn: Callable[..., SendResult] = send_rich_message,
@@ -375,6 +408,9 @@ def make_openf1_hook(
         car_map: dict[str, str] | None = None,
     ) -> bool:
         if not active_cal:
+            return False
+        # Part B #5: OpenF1 ONLY runs within 6 hours after a session's scheduled end
+        if not has_openf1_window_active(active_cal, now_utc):
             return False
         season_str = str(active_cal.get("season") or now_utc.year)
         if not season_str.isdigit():

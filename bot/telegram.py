@@ -11,8 +11,10 @@ from dotenv import load_dotenv
 import requests
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
-SEND_TIMEOUT_SECONDS = 20
+SEND_TIMEOUT_SECONDS = 10
 DOCUMENT_TIMEOUT_SECONDS = 30
+
+_TELEGRAM_SESSION = requests.Session()
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +102,7 @@ def send_message(
     if reply_to_message_id is not None:
         payload["reply_parameters"] = {"message_id": reply_to_message_id}
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -137,7 +139,7 @@ def send_rich_message(
     if reply_to_message_id is not None:
         payload["reply_parameters"] = {"message_id": reply_to_message_id}
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -200,7 +202,7 @@ def edit_rich_message(
     """Edit an existing Telegram message in place via editMessageText (rich_message, fallback HTML)."""
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/editMessageText"
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
 
     # Try editing with rich_message first
     rich_payload: dict[str, Any] = {
@@ -272,7 +274,7 @@ def pin_chat_message(
         "disable_notification": bool(disable_notification),
     }
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -303,7 +305,7 @@ def unpin_chat_message(
         "message_id": message_id,
     }
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -346,7 +348,7 @@ def send_document(
         "document": (filename, pdf_bytes, "application/pdf"),
     }
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, data=data, files=files, timeout=timeout)
     except requests.Timeout:
@@ -381,7 +383,7 @@ def edit_message_text(
         "parse_mode": "HTML",
         "link_preview_options": {"is_disabled": True},
     }
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     for attempt in range(2):
         try:
             resp = client.post(url, json=payload, timeout=timeout)
@@ -458,7 +460,7 @@ def send_media_group(
     if reply_to_message_id is not None:
         data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, data=data, files=files, timeout=timeout)
     except requests.Timeout:
@@ -491,7 +493,7 @@ def send_sticker(
         "disable_notification": bool(disable_notification),
     }
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -522,7 +524,7 @@ def delete_message(
         "message_id": message_id,
     }
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -565,7 +567,7 @@ def send_photo(
         data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
 
     files = {"photo": (filename, photo_bytes, "image/png")}
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, data=data, files=files, timeout=timeout)
     except requests.Timeout:
@@ -607,7 +609,7 @@ def send_poll(
         "is_anonymous": True,
         "disable_notification": bool(disable_notification),
     }
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -634,7 +636,7 @@ def stop_poll(
     url = f"{TELEGRAM_API_BASE}/bot{token}/stopPoll"
     payload = {"chat_id": channel_id, "message_id": message_id}
 
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -669,7 +671,7 @@ def set_chat_description(
         "chat_id": channel_id,
         "description": description[:255],
     }
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
@@ -689,7 +691,7 @@ def get_chat_description(
     """Fetch the current channel description via getChat (used to restore after replay)."""
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/getChat"
-    client = session or requests
+    client = session or _TELEGRAM_SESSION
     try:
         response = client.get(url, params={"chat_id": channel_id}, timeout=timeout)
         if not response.ok:
@@ -708,8 +710,19 @@ def stickers_enabled() -> bool:
     return os.getenv("ENABLE_STICKERS", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def include_shorts_enabled() -> bool:
-    """Return True if INCLUDE_SHORTS=true in environment or .env (default True)."""
-    load_dotenv()
-    raw = os.getenv("INCLUDE_SHORTS", "true").strip().lower()
-    return raw in {"1", "true", "yes", "on"}
+def pin_and_try_delete_service_message(
+    message_id: int,
+    *,
+    disable_notification: bool = True,
+    pin_fn: Any = None,
+    delete_fn: Any = None,
+) -> tuple[SendResult, bool]:
+    """Pin message_id silently and try deleting Telegram's 'pinned a message' service msg (id+1)."""
+    p_fn = pin_fn or pin_chat_message
+    d_fn = delete_fn or delete_message
+    pin_res = p_fn(message_id, disable_notification=disable_notification)
+    service_deleted = False
+    if pin_res.ok:
+        del_res = d_fn(message_id + 1)
+        service_deleted = bool(del_res.ok)
+    return pin_res, service_deleted

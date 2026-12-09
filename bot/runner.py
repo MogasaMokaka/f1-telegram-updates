@@ -27,6 +27,8 @@ from bot.extras import (
 )
 from bot.f1_data import (
     F1DataError,
+    estimate_current_lap,
+    fetch_circuit_lap_stats,
     fetch_circuit_last_year_history,
     fetch_constructor_standings,
     fetch_driver_standings,
@@ -98,6 +100,7 @@ from bot.state import (
     BotState,
     compute_calendar_hashes,
     is_newer_round,
+    is_source_due,
     load_state,
     make_round_ref,
     record_source_health,
@@ -107,9 +110,10 @@ from bot.state import (
 )
 from bot.telegram import (
     SendResult,
+    delete_message,
     edit_message_text,
     edit_rich_message,
-    include_shorts_enabled,
+    pin_and_try_delete_service_message,
     pin_chat_message,
     send_document,
     send_media_group,
@@ -127,9 +131,9 @@ from bot.youtube import (
     MAX_YOUTUBE_POSTS_PER_RUN,
     YouTubeError,
     YouTubeVideo,
-    check_is_youtube_short,
     fetch_f1_youtube_videos,
     format_highlight_html,
+    is_f1_highlight_video,
     is_loud_youtube_video,
 )
 
@@ -152,6 +156,8 @@ class RunReport:
     fia_docs_deferred: int = 0
     keepalive_updated: bool = False
     state_written: bool = False
+    timed_out: bool = False
+    step_timings: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
 
@@ -446,9 +452,11 @@ def run_poll(
     fia_max_remaining: int | None = None,
     quali_split_delay: float = 5.0,
     enable_stickers_override: bool | None = None,
-    include_shorts_override: bool | None = None,
     skip_calendar_change_check: bool = False,
     skip_intermediate_countdown_edits: bool = False,
+    countdown_edit_interval_min: int = 1,
+    respect_source_gates: bool = True,
+    max_runtime_seconds: float | None = 90.0,
     enable_phase5_extras: bool | None = None,
     # Injectable hooks for testing, simulation, and replay
     fetch_schedule_fn: Callable[[str | int], dict[str, Any]] = fetch_season_schedule,
@@ -462,10 +470,10 @@ def run_poll(
     fetch_driver_standings_fn: Callable[[], dict[str, Any]] = fetch_driver_standings,
     fetch_constructor_standings_fn: Callable[[], dict[str, Any]] = fetch_constructor_standings,
     fetch_history_fn: Callable[[str, int], dict[str, Any] | None] = fetch_circuit_last_year_history,
+    fetch_lap_stats_fn: Callable[..., tuple[int, float] | None] | None = None,
     fetch_weather_fn: Callable[[float, float, str, str], dict[str, Any]] = fetch_open_meteo_weather,
     fetch_fia_docs_fn: Callable[..., list[FIADocument]] = fetch_f1_documents,
     fetch_youtube_fn: Callable[[], list[YouTubeVideo]] = fetch_f1_youtube_videos,
-    check_short_fn: Callable[[str], bool] = check_is_youtube_short,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] = download_pdf,
     send_rich_fn: Callable[..., SendResult] = send_rich_message,
     send_plain_fn: Callable[..., SendResult] = send_message,
@@ -473,6 +481,7 @@ def run_poll(
     edit_rich_fn: Callable[..., SendResult] = edit_rich_message,
     pin_fn: Callable[..., SendResult] = pin_chat_message,
     unpin_fn: Callable[..., SendResult] = unpin_chat_message,
+    delete_msg_fn: Callable[..., SendResult] = delete_message,
     send_doc_fn: Callable[..., SendResult] = send_document,
     send_media_group_fn: Callable[..., SendResult] = send_media_group,
     send_sticker_fn: Callable[..., SendResult] = send_sticker,
@@ -488,11 +497,11 @@ def run_poll(
     openf1_hook_fn: Callable[..., bool] | None = None,
 ) -> RunReport:
     """Execute one polling pass (or baseline initialization if state.json is missing)."""
+    run_started_mono = time.monotonic()
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     now_eat = now_utc.astimezone(EAT_TZ)
     now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     use_stickers = stickers_enabled() if enable_stickers_override is None else enable_stickers_override
-    use_shorts = include_shorts_enabled() if include_shorts_override is None else include_shorts_override
     use_phase5 = (
         enable_phase5_extras
         if enable_phase5_extras is not None
@@ -523,6 +532,7 @@ def run_poll(
     _build_track_map = build_track_map_fn or build_track_map_png
     _fetch_per_round_st = fetch_per_round_standings_fn or fetch_per_round_driver_standings
     _fetch_season_rq = fetch_season_races_qualis_fn or fetch_season_all_races_and_qualis
+    _fetch_lap_stats = fetch_lap_stats_fn or (fetch_circuit_lap_stats if use_phase5 else (lambda *a, **kw: None))
     report = RunReport(dry_run=dry_run)
 
     if initial_state_override is not None:
@@ -532,7 +542,37 @@ def run_poll(
     is_baseline = force_baseline or existing_state is None
     report.is_baseline = is_baseline
 
-    # Source-isolated fetches (if one source fails, skip only that source and carry on)
+    def _budget_exceeded() -> bool:
+        if max_runtime_seconds is None:
+            return False
+        if (time.monotonic() - run_started_mono) >= max_runtime_seconds:
+            if not report.timed_out:
+                report.timed_out = True
+                logger.warning("Reached hard runtime limit (%.0fs); stopping remaining steps.", max_runtime_seconds)
+            return True
+        return False
+
+    # Load optional local fast-run cache (.run_cache.json) for real runs so off-season runs stay < 15s
+    run_cache_path = state_path.parent / ".run_cache.json"
+    local_cache: dict[str, Any] = {}
+    if not is_baseline and respect_source_gates and initial_state_override is None and state_path == DEFAULT_STATE_PATH:
+        if run_cache_path.exists():
+            try:
+                import json as _json
+
+                local_cache = _json.loads(run_cache_path.read_text(encoding="utf-8"))
+            except Exception:
+                local_cache = {}
+
+    gate_state = BotState.from_dict(existing_state.to_dict()) if existing_state is not None else BotState()
+    if local_cache:
+        for k, v in (local_cache.get("source_last_checked") or {}).items():
+            if k not in gate_state.source_last_checked:
+                gate_state.source_last_checked[k] = str(v)
+        if gate_state.cached_active_calendar is None and local_cache.get("cached_active_calendar"):
+            gate_state.cached_active_calendar = local_cache["cached_active_calendar"]
+
+    # Source-isolated fetches with Part B fast-run gating and per-step timing
     current_schedule = None
     next_season_calendar = None
     last_race_data = None
@@ -544,66 +584,137 @@ def run_poll(
     jolpica_ok = True
     fia_ok = True
     youtube_ok = True
+    checked_sources_now: list[str] = []
 
-    try:
-        current_schedule = fetch_schedule_fn("current")
-    except F1DataError as exc:
-        jolpica_ok = False
-        logger.warning("Could not fetch current schedule: %s", exc)
-        report.errors.append(str(exc))
-
-    season_str = str(
-        (current_schedule or {}).get("MRData", {}).get("RaceTable", {}).get("season") or ""
+    # 1. Calendar (once every 6h; always on baseline or if no cached calendar)
+    t0 = time.monotonic()
+    cal_due = (
+        is_baseline
+        or not respect_source_gates
+        or gate_state.cached_active_calendar is None
+        or is_source_due(gate_state, "calendar", now_utc, 360)
     )
-    next_season = int(season_str) + 1 if season_str.isdigit() else now_utc.year + 1
+    if cal_due and not _budget_exceeded():
+        try:
+            current_schedule = fetch_schedule_fn("current")
+        except F1DataError as exc:
+            jolpica_ok = False
+            logger.warning("Could not fetch current schedule: %s", exc)
+            report.errors.append(str(exc))
 
-    try:
-        next_season_calendar = fetch_calendar_fn(next_season)
-    except F1DataError as exc:
-        logger.warning("Could not fetch %s calendar: %s", next_season, exc)
+        season_str = str(
+            (current_schedule or {}).get("MRData", {}).get("RaceTable", {}).get("season") or ""
+        )
+        next_season = int(season_str) + 1 if season_str.isdigit() else now_utc.year + 1
 
-    try:
-        last_race_data = fetch_race_fn()
-    except F1DataError as exc:
-        jolpica_ok = False
-        logger.warning("Could not fetch last race results: %s", exc)
-        report.errors.append(str(exc))
+        try:
+            next_season_calendar = fetch_calendar_fn(next_season)
+        except F1DataError as exc:
+            logger.warning("Could not fetch %s calendar: %s", next_season, exc)
 
-    try:
-        last_quali_data = fetch_qualifying_fn()
-    except F1DataError as exc:
-        logger.warning("Could not fetch last qualifying results: %s", exc)
+        active_cal = _resolve_active_calendar(current_schedule, next_season_calendar, now_utc)
+        if active_cal:
+            checked_sources_now.append("calendar")
+        report.step_timings["calendar"] = f"{time.monotonic() - t0:.2f}s"
+    else:
+        active_cal = gate_state.cached_active_calendar
+        season_str = str((active_cal or {}).get("season") or "")
+        report.step_timings["calendar"] = "0.00s(cached)"
 
-    try:
-        last_sq_data = fetch_sprint_qualifying_fn()
-    except F1DataError as exc:
-        logger.warning("Could not fetch last sprint qualifying results: %s", exc)
+    # Determine if we are on a race weekend (event overlaps [today - 3d, today + 4d])
+    today_d = now_eat.date()
+    has_nearby_event = False
+    for ev in (active_cal or {}).get("events", []):
+        sd = _parse_ymd(ev.get("start_date"))
+        ed = _parse_ymd(ev.get("end_date") or ev.get("start_date"))
+        if sd and ed and sd <= today_d + timedelta(days=4) and ed >= today_d - timedelta(days=3):
+            has_nearby_event = True
+            break
+    is_fri_mon = now_utc.weekday() in (4, 5, 6, 0)
+    is_thu_mon = now_utc.weekday() in (3, 4, 5, 6, 0)
 
-    try:
-        last_sprint_data = fetch_sprint_fn()
-    except F1DataError as exc:
-        logger.warning("Could not fetch last sprint results: %s", exc)
+    # 2. Jolpica results/standings (every run Fri-Mon on race weekends, else every 6h)
+    t0 = time.monotonic()
+    jolpica_interval = 0 if (has_nearby_event and is_fri_mon) else 360
+    jolpica_due = (
+        is_baseline
+        or not respect_source_gates
+        or is_source_due(gate_state, "jolpica", now_utc, jolpica_interval)
+    )
+    if jolpica_due and not _budget_exceeded():
+        try:
+            last_race_data = fetch_race_fn()
+        except F1DataError as exc:
+            jolpica_ok = False
+            logger.warning("Could not fetch last race results: %s", exc)
+            report.errors.append(str(exc))
 
-    try:
-        fia_docs = fetch_fia_docs_fn(limit=None)
-    except FIADocumentsError as exc:
-        fia_ok = False
-        logger.warning("Could not fetch FIA documents: %s", exc)
-        report.errors.append(str(exc))
+        try:
+            last_quali_data = fetch_qualifying_fn()
+        except F1DataError as exc:
+            logger.warning("Could not fetch last qualifying results: %s", exc)
 
-    try:
-        yt_videos = fetch_youtube_fn()
-    except YouTubeError as exc:
-        youtube_ok = False
-        logger.warning("Could not fetch YouTube RSS: %s", exc)
-        report.errors.append(str(exc))
+        try:
+            last_sq_data = fetch_sprint_qualifying_fn()
+        except F1DataError as exc:
+            logger.warning("Could not fetch last sprint qualifying results: %s", exc)
+
+        try:
+            last_sprint_data = fetch_sprint_fn()
+        except F1DataError as exc:
+            logger.warning("Could not fetch last sprint results: %s", exc)
+
+        if jolpica_ok:
+            checked_sources_now.append("jolpica")
+        report.step_timings["jolpica"] = f"{time.monotonic() - t0:.2f}s"
+    else:
+        report.step_timings["jolpica"] = "0.00s(gated)"
+
+    # 3. FIA documents (every run Thu-Mon on race weekends, else every 30 min)
+    t0 = time.monotonic()
+    fia_interval = 0 if (has_nearby_event and is_thu_mon) else 30
+    fia_due = (
+        is_baseline
+        or not respect_source_gates
+        or is_source_due(gate_state, "fia", now_utc, fia_interval)
+    )
+    if fia_due and not _budget_exceeded():
+        try:
+            fia_docs = fetch_fia_docs_fn(limit=None)
+            checked_sources_now.append("fia")
+        except FIADocumentsError as exc:
+            fia_ok = False
+            logger.warning("Could not fetch FIA documents: %s", exc)
+            report.errors.append(str(exc))
+        report.step_timings["fia"] = f"{time.monotonic() - t0:.2f}s"
+    else:
+        report.step_timings["fia"] = "0.00s(gated)"
+
+    # 4. YouTube RSS (every run Fri-Mon on race weekends, else every 60 min)
+    t0 = time.monotonic()
+    yt_interval = 0 if (has_nearby_event and is_fri_mon) else 60
+    yt_due = (
+        is_baseline
+        or not respect_source_gates
+        or is_source_due(gate_state, "youtube", now_utc, yt_interval)
+    )
+    if yt_due and not _budget_exceeded():
+        try:
+            yt_videos = fetch_youtube_fn()
+            checked_sources_now.append("youtube")
+        except YouTubeError as exc:
+            youtube_ok = False
+            logger.warning("Could not fetch YouTube RSS: %s", exc)
+            report.errors.append(str(exc))
+        report.step_timings["youtube"] = f"{time.monotonic() - t0:.2f}s"
+    else:
+        report.step_timings["youtube"] = "0.00s(gated)"
 
     race_ref = _extract_race_ref(last_race_data)
     quali_ref = _extract_race_ref(last_quali_data)
     sq_ref = _extract_race_ref(last_sq_data)
     sprint_ref = _extract_race_ref(last_sprint_data)
 
-    active_cal = _resolve_active_calendar(current_schedule, next_season_calendar, now_utc)
     cal_hash, cal_struct_hash = compute_calendar_hashes(active_cal) if active_cal else (None, None)
     active_season = str((active_cal or {}).get("season") or season_str or now_utc.year)
 
@@ -669,14 +780,16 @@ def run_poll(
                 logger.info("Season rolled over to %s.", active_season)
                 state_changed = True
 
-    # Part B #7: Car number -> driver mapping for active_season ONLY (never previous season!)
+    # Part B #7: Car number -> driver mapping (only fetch if we actually have unseen FIA docs to process!)
     car_map: dict[str, str] = {}
-    try:
-        car_map = fetch_drivers_fn(active_season)
-    except F1DataError:
-        car_map = {}
-    if not car_map and active_season.isdigit():
-        car_map = fetch_openf1_car_map_fn(int(active_season))
+    has_unseen_fia = any(d.pdf_url not in set(state.posted_fia_docs) for d in fia_docs)
+    if has_unseen_fia and not _budget_exceeded():
+        try:
+            car_map = fetch_drivers_fn(active_season)
+        except F1DataError:
+            car_map = {}
+        if not car_map and active_season.isdigit():
+            car_map = fetch_openf1_car_map_fn(int(active_season))
 
     def _emit_sticker(sticker_id: str, label: str) -> None:
         if not use_stickers:
@@ -840,39 +953,57 @@ def run_poll(
             status_key = f"{active_season}-R{ev_round}-{sess_key}"
             status_entry = state.session_status_messages.get(status_key)
 
-            # Stage 1: T-65 min -> send ONE status message (SILENT), then edit every minute when text changes
+            # Stage 1: T-65 min -> send ONE status message (SILENT) & PIN it, then edit on countdown ticks
             if 0 < delta_min <= 65:
+                mins_rem_int = int(round(delta_min))
                 rem_post = _prefix_post(
-                    format_session_reminder_post(gp_name, sess_key, start_utc, int(round(delta_min))),
+                    format_session_reminder_post(gp_name, sess_key, start_utc, mins_rem_int),
                     message_prefix,
                 )
                 if status_entry is None:
                     if dry_run:
-                        report.posts_sent.append(f"[DRY-RUN] session_status(reminder) [SILENT] ({len(rem_post.text)} chars)")
+                        report.posts_sent.append(f"[DRY-RUN] session_status(reminder+PIN) [SILENT] ({len(rem_post.text)} chars)")
                         report.planned_posts.append(rem_post)
                     else:
                         res = send_plain_fn(rem_post.text, disable_notification=True)
                         if res.ok and res.message_id is not None:
                             _record_msg_id(state, res.message_id)
                             _bump_health_post(state, silent=True)
+                            pinned_ok = False
+                            if use_phase5:
+                                p_res, _ = pin_and_try_delete_service_message(
+                                    res.message_id,
+                                    disable_notification=True,
+                                    pin_fn=pin_fn,
+                                    delete_fn=delete_msg_fn,
+                                )
+                                pinned_ok = bool(p_res.ok)
                             state.session_status_messages[status_key] = {
                                 "message_id": res.message_id,
                                 "stage": "reminder",
                                 "last_text": rem_post.text,
+                                "pinned": pinned_ok,
+                                "last_edit_min": mins_rem_int,
                             }
                             state_changed = True
-                            report.posts_sent.append(f"session_status(reminder) [SILENT] (message_id={res.message_id})")
+                            pin_tag = "+PINNED" if pinned_ok else ""
+                            report.posts_sent.append(f"session_status(reminder{pin_tag}) [SILENT] (message_id={res.message_id})")
                         elif res.delivery_uncertain:
                             state.session_status_messages[status_key] = {
                                 "message_id": None,
                                 "stage": "reminder",
                                 "last_text": rem_post.text,
+                                "pinned": False,
                             }
                             state_changed = True
                 elif (
                     not skip_intermediate_countdown_edits
                     and status_entry.get("stage") == "reminder"
                     and status_entry.get("last_text") != rem_post.text
+                    and (
+                        countdown_edit_interval_min <= 1
+                        or abs(int(status_entry.get("last_edit_min", 999)) - mins_rem_int) >= countdown_edit_interval_min
+                    )
                 ):
                     msg_id = status_entry.get("message_id")
                     if dry_run:
@@ -882,15 +1013,42 @@ def run_poll(
                         edit_res = edit_plain_fn(msg_id, rem_post.text)
                         if edit_res.ok or edit_res.delivery_uncertain:
                             status_entry["last_text"] = rem_post.text
+                            status_entry["last_edit_min"] = mins_rem_int
                             state_changed = True
                             report.posts_sent.append(f"session_status(countdown/EDITED) [SILENT] (message_id={msg_id})")
 
-            # Stage 2: During session (0 to dur_min) -> EDIT status message with live elapsed/remaining time
+            # Stage 2: During session (0 to dur_min) -> EDIT status message with live elapsed (+ est. laps for race/sprint)
             elif -dur_min < delta_min <= 0:
+                elapsed_sec = max(0.0, (now_utc - start_utc).total_seconds())
                 mins_in = max(0, int(round(-delta_min)))
                 mins_left = max(0, dur_min - mins_in)
+
+                est_lap: int | None = None
+                total_laps: int | None = None
+                if sess_key in ("gp", "sprint"):
+                    cached_ls = status_entry.get("lap_stats") if status_entry else None
+                    if cached_ls is None:
+                        cid_ev = str(ev.get("circuit_id") or "")
+                        yr_ev = int(active_season) if active_season.isdigit() else now_utc.year
+                        ls = _fetch_lap_stats(cid_ev, yr_ev, is_sprint=(sess_key == "sprint"))
+                        if ls is not None:
+                            cached_ls = [ls[0], ls[1]]
+                            if status_entry is not None:
+                                status_entry["lap_stats"] = cached_ls
+                                state_changed = True
+                    if cached_ls and len(cached_ls) == 2:
+                        total_laps = int(cached_ls[0])
+                        est_lap = estimate_current_lap(elapsed_sec, total_laps, float(cached_ls[1]))
+
                 live_post = _prefix_post(
-                    format_session_live_post(gp_name, sess_key, minutes_in=mins_in, minutes_left=mins_left),
+                    format_session_live_post(
+                        gp_name,
+                        sess_key,
+                        minutes_in=mins_in,
+                        minutes_left=mins_left,
+                        est_lap=est_lap,
+                        total_laps=total_laps,
+                    ),
                     message_prefix,
                 )
                 msg_id = status_entry.get("message_id") if status_entry else None
@@ -898,23 +1056,41 @@ def run_poll(
                     # Only send fresh LIVE message if within 15 min of start
                     if delta_min >= -15:
                         if dry_run:
-                            report.posts_sent.append("[DRY-RUN] session_status(live/SEND) [SILENT]")
+                            report.posts_sent.append("[DRY-RUN] session_status(live/SEND+PIN) [SILENT]")
                             report.planned_posts.append(live_post)
                         else:
                             res = send_plain_fn(live_post.text, disable_notification=True)
                             if res.ok and res.message_id is not None:
                                 _record_msg_id(state, res.message_id)
                                 _bump_health_post(state, silent=True)
+                                pinned_ok = False
+                                if use_phase5:
+                                    p_res, _ = pin_and_try_delete_service_message(
+                                        res.message_id,
+                                        disable_notification=True,
+                                        pin_fn=pin_fn,
+                                        delete_fn=delete_msg_fn,
+                                    )
+                                    pinned_ok = bool(p_res.ok)
                                 state.session_status_messages[status_key] = {
                                     "message_id": res.message_id,
                                     "stage": "live",
                                     "last_text": live_post.text,
+                                    "pinned": pinned_ok,
+                                    "last_edit_min": mins_in,
                                 }
                                 state_changed = True
                                 report.posts_sent.append(f"session_status(live) [SILENT] (message_id={res.message_id})")
                 elif (
                     status_entry.get("stage") != "live"
-                    or (not skip_intermediate_countdown_edits and status_entry.get("last_text") != live_post.text)
+                    or (
+                        not skip_intermediate_countdown_edits
+                        and status_entry.get("last_text") != live_post.text
+                        and (
+                            countdown_edit_interval_min <= 1
+                            or abs(mins_in - int(status_entry.get("last_edit_min", -999))) >= countdown_edit_interval_min
+                        )
+                    )
                 ):
                     if dry_run:
                         report.posts_sent.append(f"[DRY-RUN] session_status(live/EDIT #{msg_id}) [SILENT]")
@@ -924,23 +1100,27 @@ def run_poll(
                         if edit_res.ok or edit_res.delivery_uncertain:
                             status_entry["stage"] = "live"
                             status_entry["last_text"] = live_post.text
+                            status_entry["last_edit_min"] = mins_in
                             state_changed = True
                             report.posts_sent.append(f"session_status(live/EDITED) [SILENT] (message_id={msg_id})")
 
-            # Stage 3: At session end (start + duration) -> EDIT status message to "🏁 <Session> finished"
+            # Stage 3: At session end (start + duration) -> EDIT to "🏁 <Session> finished" & UNPIN status msg
             elif delta_min <= -dur_min and status_entry is not None and status_entry.get("stage") != "finished":
                 msg_id = status_entry.get("message_id")
                 fin_post = _prefix_post(format_session_finished_post(gp_name, sess_key), message_prefix)
                 if dry_run:
-                    report.posts_sent.append(f"[DRY-RUN] session_status(finished/EDIT #{msg_id}) [SILENT]")
+                    report.posts_sent.append(f"[DRY-RUN] session_status(finished/EDIT+UNPIN #{msg_id}) [SILENT]")
                     report.planned_posts.append(fin_post)
                 elif msg_id is not None:
                     edit_res = edit_plain_fn(msg_id, fin_post.text)
                     if edit_res.ok or edit_res.delivery_uncertain:
                         status_entry["stage"] = "finished"
                         status_entry["last_text"] = fin_post.text
+                        if status_entry.get("pinned"):
+                            unpin_fn(msg_id)
+                            status_entry["pinned"] = False
                         state_changed = True
-                        report.posts_sent.append(f"session_status(finished/EDITED) [SILENT] (message_id={msg_id})")
+                        report.posts_sent.append(f"session_status(finished/EDITED+UNPINNED) [SILENT] (message_id={msg_id})")
 
             # Starting Grid: 2 hours before Sprint and Race
             if sess_key in ("sprint", "gp") and 0 < delta_min <= 120:
@@ -1367,12 +1547,22 @@ def run_poll(
 
                 if use_phase5:
                     # 1c: Championship points progression chart (reply to standings update reply)
+                    # Cached in state.cached_per_round_standings so we only fetch per-round standings once per new race!
                     pts_key = f"{r_season}-R{r_round}-points-chart"
                     if pts_key not in state.posted_charts:
-                        try:
-                            per_round = _fetch_per_round_st(r_season, r_round)
-                        except F1DataError:
-                            per_round = []
+                        season_cache = state.cached_per_round_standings.setdefault(str(r_season), {})
+                        per_round: list[tuple[int, list[dict[str, Any]]]] = []
+                        if len(season_cache) >= r_round:
+                            per_round = sorted((int(k), v) for k, v in season_cache.items() if int(k) <= r_round)
+                        else:
+                            try:
+                                per_round = _fetch_per_round_st(r_season, r_round)
+                                for rn_i, d_list in per_round:
+                                    season_cache[str(rn_i)] = d_list
+                                if per_round:
+                                    state_changed = True
+                            except F1DataError:
+                                per_round = []
                         pts_png = render_championship_progression_chart(r_season, per_round) if per_round else None
                         ok_ptc, _ = _emit_photo(
                             pts_png,
@@ -1633,35 +1823,26 @@ def run_poll(
         else:
             report.errors.append(f"FIA doc group failed: {doc_res.error}")
 
-    # Part C #10 + Polish 3 #3: Official F1 YouTube Videos (ALL videos + Shorts, max 4/run, link preview ON)
+    # Part A (Polish 4): Official F1 Session Highlights ONLY (Race/Quali LOUD, Sprint/SQ SILENT)
     seen_vids = set(state.posted_youtube_videos)
     yt_posted_count = 0
     for vid in reversed(yt_videos):
         if vid.video_id in seen_vids:
             continue
-        if yt_posted_count >= MAX_YOUTUBE_POSTS_PER_RUN:
-            # Leave remaining videos unmarked so the next run picks them up
-            break
-
-        if vid.video_id in state.youtube_shorts_cache:
-            is_short = state.youtube_shorts_cache[vid.video_id]
-        else:
-            is_short = check_short_fn(vid.video_id)
-            if not dry_run:
-                state.youtube_shorts_cache[vid.video_id] = is_short
-                state_changed = True
-
-        if is_short and not use_shorts:
+        if not is_f1_highlight_video(vid):
             if not dry_run:
                 state.posted_youtube_videos.append(vid.video_id)
                 seen_vids.add(vid.video_id)
                 state_changed = True
             continue
+        if yt_posted_count >= MAX_YOUTUBE_POSTS_PER_RUN:
+            # Leave remaining highlight videos unmarked so the next run picks them up
+            break
 
-        is_loud_yt = is_loud_youtube_video(vid, is_short=is_short) and not is_quiet_hours_eat(now_utc)
-        yt_html = _apply_prefix_to_html(format_highlight_html(vid, is_short=is_short), message_prefix)
+        is_loud_yt = is_loud_youtube_video(vid) and not is_quiet_hours_eat(now_utc)
+        yt_html = _apply_prefix_to_html(format_highlight_html(vid), message_prefix)
         notif = "LOUD" if is_loud_yt else "SILENT"
-        post_type = "youtube_short" if is_short else "youtube_video"
+        post_type = "youtube_highlight"
 
         if dry_run:
             report.posts_sent.append(f"[DRY-RUN] {post_type} [{notif}] ({vid.title})")
@@ -1698,7 +1879,8 @@ def run_poll(
             report.errors.append(f"Failed sending YouTube video {vid.video_id}: {res.error}")
 
     # Phase 3c OpenF1 hook (Practice, Session Recaps + Deleted Laps, Tyre Strategy, Pre-Season Testing)
-    if openf1_hook_fn is not None:
+    t0_of1 = time.monotonic()
+    if openf1_hook_fn is not None and not _budget_exceeded():
         if openf1_hook_fn(
             state,
             report,
@@ -1710,9 +1892,13 @@ def run_poll(
             car_map=car_map,
         ):
             state_changed = True
+        report.step_timings["openf1"] = f"{time.monotonic() - t0_of1:.2f}s"
+    else:
+        report.step_timings["openf1"] = "0.00s(skipped)"
 
     # Phase 5 #5: Live Channel Description (setChatDescription, max 255 chars)
-    if use_phase5 and not state.description_permission_missing:
+    # Only hit Jolpica for leader if jolpica_due (or a new race/sprint just posted)
+    if use_phase5 and not state.description_permission_missing and not _budget_exceeded() and (jolpica_due or state_changed):
         live_gp_name: str | None = None
         live_sess_lbl: str | None = None
         for ev in active_events:
@@ -1791,6 +1977,27 @@ def run_poll(
     if report.errors:
         state.health_stats["errors"] = int(state.health_stats.get("errors") or 0) + len(report.errors)
 
+    # Update local fast-run cache (.run_cache.json) for real runs (never touches state.json on dry-run)
+    if checked_sources_now:
+        for src in checked_sources_now:
+            state.source_last_checked[src] = now_iso
+        if active_cal and "calendar" in checked_sources_now:
+            state.cached_active_calendar = active_cal
+        if initial_state_override is None and state_path == DEFAULT_STATE_PATH:
+            try:
+                import json as _json
+
+                merged_lc = dict(local_cache)
+                slc = dict(merged_lc.get("source_last_checked") or {})
+                for src in checked_sources_now:
+                    slc[src] = now_iso
+                merged_lc["source_last_checked"] = slc
+                if active_cal and "calendar" in checked_sources_now:
+                    merged_lc["cached_active_calendar"] = active_cal
+                run_cache_path.write_text(_json.dumps(merged_lc, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+
     # Persist state ONLY when something changed OR on Monday weekly keepalive
     if not dry_run:
         if state_changed:
@@ -1804,4 +2011,7 @@ def run_poll(
             report.state_written = True
             logger.info("Weekly Monday keepalive: updated last_run in state.json.")
 
+    report.step_timings["total"] = f"{time.monotonic() - run_started_mono:.2f}s"
+    if not message_prefix:
+        logger.info("Run timings: %s", " | ".join(f"{k}={v}" for k, v in report.step_timings.items()))
     return report

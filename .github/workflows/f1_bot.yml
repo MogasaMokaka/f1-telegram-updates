@@ -39,7 +39,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           ENABLE_STICKERS: ${{ vars.ENABLE_STICKERS }}
-          INCLUDE_SHORTS: ${{ vars.INCLUDE_SHORTS }}
         run: python -m bot.main --run --watch --auto-git-push
 
       - name: Commit state.json if changed

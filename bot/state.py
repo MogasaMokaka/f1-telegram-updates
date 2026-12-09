@@ -62,6 +62,10 @@ class BotState:
     description_permission_missing: bool = False
     penalty_points: dict[str, Any] = field(default_factory=dict)
     last_penalty_summary_month: str | None = None
+    # Polish 4: fast-run source gating & caches
+    source_last_checked: dict[str, str] = field(default_factory=dict)
+    cached_active_calendar: dict[str, Any] | None = None
+    cached_per_round_standings: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -105,6 +109,9 @@ class BotState:
             "description_permission_missing": bool(self.description_permission_missing),
             "penalty_points": dict(self.penalty_points),
             "last_penalty_summary_month": self.last_penalty_summary_month,
+            "source_last_checked": dict(self.source_last_checked),
+            "cached_active_calendar": self.cached_active_calendar,
+            "cached_per_round_standings": dict(self.cached_per_round_standings),
         }
 
     @classmethod
@@ -154,7 +161,31 @@ class BotState:
             description_permission_missing=bool(data.get("description_permission_missing", False)),
             penalty_points=dict(data.get("penalty_points") or {}),
             last_penalty_summary_month=data.get("last_penalty_summary_month"),
+            source_last_checked={
+                str(k): str(v) for k, v in (data.get("source_last_checked") or {}).items()
+            },
+            cached_active_calendar=data.get("cached_active_calendar"),
+            cached_per_round_standings=dict(data.get("cached_per_round_standings") or {}),
         )
+
+
+def is_source_due(
+    state: BotState,
+    source: str,
+    now_utc: datetime,
+    interval_minutes: int,
+) -> bool:
+    """Return True if `source` has never been checked or >= interval_minutes have elapsed."""
+    if interval_minutes <= 0:
+        return True
+    last_iso = state.source_last_checked.get(source)
+    if not last_iso:
+        return True
+    try:
+        last_dt = datetime.fromisoformat(last_iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        return True
+    return (now_utc - last_dt).total_seconds() >= interval_minutes * 60
 
 
 def rollover_season(state: BotState, new_season: str) -> bool:

@@ -18,6 +18,9 @@ RETRY_BACKOFF_SECONDS = 1.0
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 MIN_COMPLETE_SEASON_ROUNDS = 15
 
+_JOLPICA_SESSION = requests.Session()
+_JOLPICA_SESSION.headers.update({"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"})
+
 
 class F1DataError(RuntimeError):
     """Raised when fetching or parsing F1 data fails."""
@@ -33,7 +36,7 @@ def _fetch_json_url(
     require_mrdata: bool = True,
 ) -> dict[str, Any]:
     """Fetch JSON from a URL with timeout, retry handling, and clear errors."""
-    client = session or requests
+    client = session or _JOLPICA_SESSION
     last_error: Exception | None = None
     total_attempts = max(1, retries + 1)
 
@@ -519,3 +522,49 @@ def fetch_season_drivers(
         if num and full:
             mapping[num] = full
     return mapping
+
+
+def fetch_circuit_lap_stats(
+    circuit_id: str,
+    season_hint: int,
+    *,
+    is_sprint: bool = False,
+    session: requests.Session | None = None,
+) -> tuple[int, float] | None:
+    """Return (total_laps, avg_lap_seconds) from the most recent race/sprint at circuit_id."""
+    if not circuit_id:
+        return None
+    endpoint_suffix = "sprint.json" if is_sprint else "results.json"
+    result_key = "SprintResults" if is_sprint else "Results"
+    for yr in (season_hint - 1, season_hint - 2, season_hint - 3):
+        if yr < 2021 and is_sprint:
+            break
+        try:
+            data = _fetch_json(f"{yr}/circuits/{circuit_id}/{endpoint_suffix}", session=session)
+        except F1DataError:
+            continue
+        races = data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        if not races:
+            continue
+        results = races[0].get(result_key) or []
+        if not results:
+            continue
+        winner = results[0]
+        laps_s = str(winner.get("laps") or "")
+        millis_s = str((winner.get("Time") or {}).get("millis") or "")
+        if laps_s.isdigit() and millis_s.isdigit():
+            total_laps = int(laps_s)
+            total_sec = int(millis_s) / 1000.0
+            if total_laps > 0 and total_sec > 0:
+                avg_lap = total_sec / total_laps
+                if avg_lap >= 20.0:
+                    return total_laps, avg_lap
+    return None
+
+
+def estimate_current_lap(elapsed_seconds: float, total_laps: int, avg_lap_seconds: float) -> int:
+    """Estimate current lap from elapsed seconds and average lap time, capped at total_laps."""
+    if total_laps <= 0 or avg_lap_seconds <= 0 or elapsed_seconds <= 0:
+        return 1
+    est = int(elapsed_seconds // avg_lap_seconds) + 1
+    return max(1, min(total_laps, est))
