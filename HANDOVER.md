@@ -24,7 +24,9 @@ f1-telegram-updates/
 │   ├── state.py                # Atomic state.json persistence, season rollover, 13-month pruning, source health
 │   ├── simulator.py            # Fixture-backed --simulate harness (2026 & 2027 rollover)
 │   └── replay.py               # Historical race-week --replay engine (uses gitignored state_replay.json) + --cleanup-replay
-├── site/data/                  # Auto-exported static JSON feeds (standings, last_race, next, calendar, season_stats)
+├── site/                       # Telegram Mini App dashboard (GitHub Pages: https://mogasamokaka.github.io/f1-telegram-updates/)
+│   ├── index.html, styles.css, app.js
+│   └── data/                   # Auto-exported static JSON feeds (standings, last_race, next, calendar, season_stats)
 ├── worker/                     # Cloudflare Worker for @jaqcusf1bot interactive Telegram commands
 │   ├── wrangler.toml           # Worker config & public vars (DATA_BASE_URL, BOT_USERNAME)
 │   ├── src/                    # index.js, commands.js, data.js (60s edge cache), telegram.js (Rich + HTML fallback)

@@ -203,6 +203,8 @@ test("all 9 commands render valid rich HTML payloads without thead/tbody or trun
   }
 
   assert.match(outputs.start.richHtml, /Welcome to F1 Updates Bot/);
+  assert.equal(outputs.start.replyMarkup.inline_keyboard[0][0].text, "📊 Open dashboard");
+  assert.ok(outputs.start.replyMarkup.inline_keyboard[0][0].web_app.url.includes("github.io"));
   assert.match(outputs.help.richHtml, /\/constructors/);
   assert.match(outputs.standings.richHtml, /Red Bull Racing/);
   assert.match(outputs.standings.richHtml, /<table bordered striped>/);

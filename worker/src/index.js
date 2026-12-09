@@ -101,7 +101,11 @@ export async function handleWebhookRequest(
   }
 
   try {
-    const reply = await handleCommand(parsed.command, parsed.args, env, { fetchImpl, nowMs });
+    const reply = await handleCommand(parsed.command, parsed.args, env, {
+      fetchImpl,
+      nowMs,
+      chatType,
+    });
     if (!reply) {
       return new Response("OK", { status: 200 });
     }
@@ -113,6 +117,7 @@ export async function handleWebhookRequest(
         text: reply.text,
         richHtml: reply.richHtml,
         replyToMessageId: replyTo,
+        replyMarkup: reply.replyMarkup || null,
         command: parsed.command,
       },
       fetchImpl

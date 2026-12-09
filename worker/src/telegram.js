@@ -23,6 +23,7 @@ export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
   const replyParams = payload.replyToMessageId
     ? { reply_parameters: { message_id: payload.replyToMessageId } }
     : {};
+  const markupParams = payload.replyMarkup ? { reply_markup: payload.replyMarkup } : {};
   const cmdTag = payload.command ? `/${payload.command}` : "message";
 
   let fallbackReason = null;
@@ -36,6 +37,7 @@ export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
           chat_id: chatId,
           rich_message: { html: payload.richHtml },
           ...replyParams,
+          ...markupParams,
         }),
       });
       const body = await res.json().catch(() => ({}));
@@ -65,6 +67,7 @@ export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
         parse_mode: "HTML",
         link_preview_options: { is_disabled: true },
         ...replyParams,
+        ...markupParams,
       }),
     });
     const body = await res.json().catch(() => ({}));

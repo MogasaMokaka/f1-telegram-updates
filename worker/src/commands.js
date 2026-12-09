@@ -155,7 +155,7 @@ export function parseCommand(text, botUsername = "jaqcusf1bot") {
   return { command, args };
 }
 
-function handleStartOrHelp(isStart) {
+function handleStartOrHelp(isStart, env, chatType = "private") {
   const intro = isStart
     ? "🏎 <b>Welcome to F1 Updates Bot!</b>\nAsk me for live-updated standings, results, schedules, and driver stats.\n\n"
     : "🏎 <b>F1 Updates Bot — Commands</b>\n\n";
@@ -173,9 +173,23 @@ function handleStartOrHelp(isStart) {
   const richTitle = isStart
     ? "<h1>🏎 Welcome to F1 Updates Bot!</h1>\n<p>Ask me for live-updated standings, results, schedules, and driver stats.</p>"
     : "<h1>🏎 F1 Updates Bot — Commands</h1>";
+
+  let replyMarkup = null;
+  if (isStart) {
+    const dashboardUrl =
+      env?.DASHBOARD_URL || "https://mogasamokaka.github.io/f1-telegram-updates/";
+    const directLink = env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard";
+    const button =
+      chatType === "private"
+        ? { text: "📊 Open dashboard", web_app: { url: dashboardUrl } }
+        : { text: "📊 Open dashboard", url: directLink };
+    replyMarkup = { inline_keyboard: [[button]] };
+  }
+
   return {
     text: `${intro}${lines.join("\n")}`,
     richHtml: `${richTitle}\n${renderRichTable(["Command", "Description"], cmdRows)}`,
+    replyMarkup,
   };
 }
 
@@ -457,12 +471,17 @@ async function handleDriver(env, args, fetchImpl) {
 /**
  * Route a parsed command to its handler. Returns null for unknown commands.
  */
-export async function handleCommand(command, args, env, { fetchImpl = fetch, nowMs = Date.now() } = {}) {
+export async function handleCommand(
+  command,
+  args,
+  env,
+  { fetchImpl = fetch, nowMs = Date.now(), chatType = "private" } = {}
+) {
   switch (command) {
     case "start":
-      return handleStartOrHelp(true);
+      return handleStartOrHelp(true, env, chatType);
     case "help":
-      return handleStartOrHelp(false);
+      return handleStartOrHelp(false, env, chatType);
     case "standings":
       return handleStandings(env, fetchImpl);
     case "constructors":
