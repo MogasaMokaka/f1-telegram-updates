@@ -1,4 +1,4 @@
-"""Telegram Bot API sender for F1 updates (Rich Messages, HTML fallback, Documents)."""
+"""Telegram Bot API sender for F1 updates (Rich Messages, HTML fallback, Documents, Pin/Edit)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class TelegramError(RuntimeError):
 
 @dataclass(frozen=True)
 class SendResult:
-    """Outcome of a single Telegram send call."""
+    """Outcome of a single Telegram send/edit/pin call."""
 
     ok: bool
     message_id: int | None = None
@@ -58,7 +58,8 @@ def _parse_telegram_response(response: requests.Response, *, used_rich: bool = F
         description = data.get("description") or f"HTTP {response.status_code} error"
         return SendResult(ok=False, error=str(description), used_rich=used_rich)
 
-    message_id = (data.get("result") or {}).get("message_id")
+    result_obj = data.get("result")
+    message_id = result_obj.get("message_id") if isinstance(result_obj, dict) else None
     return SendResult(ok=True, message_id=message_id, used_rich=used_rich)
 
 
@@ -66,13 +67,11 @@ def send_message(
     html: str,
     *,
     reply_to_message_id: int | None = None,
+    disable_notification: bool = False,
     timeout: int = SEND_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
 ) -> SendResult:
-    """Send a single HTML message (no link buttons, link previews disabled).
-
-    Does NOT retry on timeout because Telegram may have already delivered the post.
-    """
+    """Send a single HTML message (no link buttons, link previews disabled)."""
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/sendMessage"
 
@@ -80,6 +79,7 @@ def send_message(
         "chat_id": channel_id,
         "text": html,
         "parse_mode": "HTML",
+        "disable_notification": bool(disable_notification),
         "link_preview_options": {"is_disabled": True},
     }
     if reply_to_message_id is not None:
@@ -105,19 +105,18 @@ def send_rich_message(
     rich_html: str,
     fallback_html: str,
     *,
+    disable_notification: bool = False,
     timeout: int = SEND_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
 ) -> SendResult:
-    """Send a native Telegram Rich Message (HTML), falling back to <pre> HTML on API error.
-
-    Does NOT retry or fall back on timeout because Telegram may have already posted it.
-    """
+    """Send a native Telegram Rich Message (HTML), falling back to <pre> HTML on API error."""
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/sendRichMessage"
 
     payload: dict[str, Any] = {
         "chat_id": channel_id,
         "rich_message": {"html": rich_html},
+        "disable_notification": bool(disable_notification),
     }
 
     client = session or requests
@@ -133,7 +132,12 @@ def send_rich_message(
         safe_msg = str(exc).replace(token, "[REDACTED]")
         reason = f"Network error on sendRichMessage: {safe_msg}"
         logger.warning("Rich message failed (%s); falling back to <pre> HTML.", reason)
-        fb = send_message(fallback_html, timeout=timeout, session=session)
+        fb = send_message(
+            fallback_html,
+            disable_notification=disable_notification,
+            timeout=timeout,
+            session=session,
+        )
         return SendResult(
             ok=fb.ok,
             message_id=fb.message_id,
@@ -149,7 +153,12 @@ def send_rich_message(
 
     reason = rich_result.error or "Unknown sendRichMessage error"
     logger.warning("sendRichMessage returned error (%s); falling back to <pre> HTML.", reason)
-    fb = send_message(fallback_html, timeout=timeout, session=session)
+    fb = send_message(
+        fallback_html,
+        disable_notification=disable_notification,
+        timeout=timeout,
+        session=session,
+    )
     return SendResult(
         ok=fb.ok,
         message_id=fb.message_id,
@@ -160,18 +169,115 @@ def send_rich_message(
     )
 
 
+def edit_rich_message(
+    message_id: int,
+    rich_html: str,
+    fallback_html: str,
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Edit an existing Telegram message in place via editMessageText (rich_message, fallback HTML)."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/editMessageText"
+    client = session or requests
+
+    # Try editing with rich_message first
+    rich_payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "message_id": message_id,
+        "rich_message": {"html": rich_html},
+    }
+    try:
+        resp = client.post(url, json=rich_payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"editMessageText timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
+
+    rich_res = _parse_telegram_response(resp, used_rich=True)
+    if rich_res.ok:
+        return SendResult(ok=True, message_id=message_id, used_rich=True)
+
+    # Fallback: try editing with legacy HTML text
+    fb_payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "message_id": message_id,
+        "text": fallback_html,
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+    try:
+        fb_resp = client.post(url, json=fb_payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"editMessageText fallback timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error editing message fallback: {safe_msg}")
+
+    fb_res = _parse_telegram_response(fb_resp, used_rich=False)
+    if fb_res.ok:
+        return SendResult(
+            ok=True,
+            message_id=message_id,
+            used_rich=False,
+            fallback_reason=rich_res.error,
+        )
+    return SendResult(ok=False, error=fb_res.error or rich_res.error)
+
+
+def pin_chat_message(
+    message_id: int,
+    *,
+    disable_notification: bool = True,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Pin a message in the Telegram channel (silently by default)."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/pinChatMessage"
+
+    payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "message_id": message_id,
+        "disable_notification": bool(disable_notification),
+    }
+
+    client = session or requests
+    try:
+        response = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"pinChatMessage timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error pinning message: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
 def send_document(
     pdf_bytes: bytes,
     filename: str,
     caption: str,
     *,
+    disable_notification: bool = False,
     timeout: int = DOCUMENT_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
 ) -> SendResult:
-    """Upload and send a PDF document to the Telegram channel with an HTML caption.
-
-    Does NOT retry on timeout because Telegram may have already delivered the document.
-    """
+    """Upload and send a PDF document to the Telegram channel with an HTML caption."""
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/sendDocument"
 
@@ -179,6 +285,7 @@ def send_document(
         "chat_id": channel_id,
         "caption": caption,
         "parse_mode": "HTML",
+        "disable_notification": "true" if disable_notification else "false",
     }
     files = {
         "document": (filename, pdf_bytes, "application/pdf"),

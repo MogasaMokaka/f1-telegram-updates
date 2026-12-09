@@ -70,6 +70,64 @@ def is_notable_fia_document(doc: FIADocument) -> bool:
     return False
 
 
+def is_loud_fia_document(doc: FIADocument) -> bool:
+    """Return True for FIA penalty/stewards' decision docs (LOUD); False for other FIA docs (SILENT)."""
+    t = doc.title.lower()
+    return any(kw in t for kw in ("decision", "infringement", "penalty", "penalties"))
+
+
+def find_starting_grid_doc(
+    docs: list[FIADocument],
+    grand_prix: str,
+    *,
+    is_sprint: bool = False,
+) -> FIADocument | None:
+    """Find the Final (preferred) or Provisional Starting Grid FIA document for a GP/session."""
+    gp_low = grand_prix.lower().replace(" grand prix", "").strip()
+    candidates: list[tuple[int, FIADocument]] = []
+    for doc in docs:
+        t = doc.title.lower()
+        if "starting grid" not in t:
+            continue
+        if gp_low and gp_low not in doc.grand_prix.lower():
+            continue
+        doc_is_sprint = "sprint" in t
+        if doc_is_sprint != is_sprint:
+            continue
+        priority = 2 if "final" in t else (1 if "provisional" in t else 0)
+        if priority > 0:
+            candidates.append((priority, doc))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+_GRID_ROW_RE = re.compile(
+    r"^(\d{1,2})\s+(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+)+)(?:\s*\*)?$"
+)
+
+
+def parse_starting_grid_pdf(pdf_bytes: bytes) -> list[dict[str, str]]:
+    """Extract starting grid rows (pos, car_no, driver) from an FIA Starting Grid PDF."""
+    try:
+        text = extract_pdf_text(pdf_bytes)
+    except Exception:
+        return []
+    rows: list[dict[str, str]] = []
+    seen_pos: set[str] = set()
+    for raw_line in text.splitlines():
+        line = " ".join(raw_line.split())
+        m = _GRID_ROW_RE.match(line)
+        if m:
+            pos, car_no, driver = m.group(1), m.group(2), m.group(3).strip()
+            if pos not in seen_pos and 1 <= int(pos) <= 26:
+                seen_pos.add(pos)
+                rows.append({"pos": pos, "car_no": car_no, "driver": driver})
+    rows.sort(key=lambda r: int(r["pos"]))
+    return rows
+
+
 def _esc(value: str) -> str:
     return html.escape(value, quote=False)
 

@@ -171,6 +171,7 @@ def test_baseline_records_everything_and_sends_nothing(tmp_path: Path) -> None:
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
+        fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: docs,
         send_rich_fn=send_rich,
@@ -216,6 +217,8 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
 
     send_rich = MagicMock(return_value=SendResult(ok=True, message_id=500, used_rich=True))
     send_plain = MagicMock(return_value=SendResult(ok=True, message_id=501))
+    edit_rich = MagicMock(return_value=SendResult(ok=True, message_id=500, used_rich=True))
+    pin_msg = MagicMock(return_value=SendResult(ok=True))
 
     # First: dry-run must change neither state.json nor Telegram
     dry_report = run_poll(
@@ -226,23 +229,27 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload("2026", "23"),
+        fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload("2026", "22"),
         fetch_driver_standings_fn=lambda: d_stand,
         fetch_constructor_standings_fn=lambda: c_stand,
         fetch_fia_docs_fn=lambda **_: [],
         send_rich_fn=send_rich,
         send_plain_fn=send_plain,
+        edit_rich_fn=edit_rich,
+        pin_fn=pin_msg,
     )
-    assert len(dry_report.posts_sent) == 5  # race, standings, quali, sprint, next_race
+    # quali + sprint (+ standings, reply, title_fight) + race (+ standings, reply, title_fight) + next_race
+    assert len(dry_report.posts_sent) == 10
     assert send_rich.call_count == 0
     assert load_state(state_file) == initial_state
 
-    # Now live run: simulate timeout (delivery_uncertain) on race/standings -> still marked posted!
+    # Now live run: simulate timeout (delivery_uncertain) on race -> still marked posted!
     send_rich.side_effect = [
+        SendResult(ok=True, message_id=501, used_rich=True),  # quali
+        SendResult(ok=True, message_id=502, used_rich=True),  # sprint
+        SendResult(ok=True, message_id=503, used_rich=True),  # standings (pinned)
         SendResult(ok=False, delivery_uncertain=True, error="timeout"),  # race
-        SendResult(ok=True, message_id=502, used_rich=True),  # standings
-        SendResult(ok=True, message_id=503, used_rich=True),  # quali
-        SendResult(ok=True, message_id=504, used_rich=True),  # sprint
         SendResult(ok=True, message_id=505, used_rich=True),  # next_race
     ]
     live_report = run_poll(
@@ -253,12 +260,15 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload("2026", "23"),
+        fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload("2026", "22"),
         fetch_driver_standings_fn=lambda: d_stand,
         fetch_constructor_standings_fn=lambda: c_stand,
         fetch_fia_docs_fn=lambda **_: [],
         send_rich_fn=send_rich,
         send_plain_fn=send_plain,
+        edit_rich_fn=edit_rich,
+        pin_fn=pin_msg,
     )
     assert live_report.state_written is True
     updated = load_state(state_file)
@@ -313,6 +323,7 @@ def test_fia_per_run_cap_and_skip_marking(tmp_path: Path) -> None:
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
+        fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: docs,
         download_pdf_fn=lambda _: (sample_pdf, "doc.pdf"),
@@ -363,6 +374,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
+        fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: [],
     )
@@ -379,6 +391,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
+        fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: [],
     )
@@ -394,6 +407,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
+        fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: [],
     )

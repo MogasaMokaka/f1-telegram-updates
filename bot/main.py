@@ -32,6 +32,7 @@ from bot.formatter import (
     format_standings_post,
 )
 from bot.runner import RunReport, run_poll
+from bot.simulator import run_simulation
 from bot.telegram import TelegramError, send_document, send_message, send_rich_message
 
 
@@ -127,6 +128,17 @@ def _print_run_report(report: RunReport) -> None:
     if report.state_written:
         print("state.json updated.")
 
+    if report.dry_run and report.planned_posts:
+        divider = "=" * 72
+        for idx, post in enumerate(report.planned_posts, start=1):
+            notif = "SILENT" if post.disable_notification else "LOUD"
+            rich_tag = f" | rich={len(post.rich_html)} chars" if post.rich_html else ""
+            print(divider)
+            print(f"SIM/DRY POST #{idx} [{post.post_type}] [{notif}] — {len(post.text)} chars{rich_tag}")
+            print(divider)
+            print(post.text)
+            print()
+
 
 def _send_all(
     posts: list[TelegramPost],
@@ -218,6 +230,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Print what would be posted without sending to Telegram or changing state.json.",
     )
     parser.add_argument(
+        "--simulate",
+        type=str,
+        default=None,
+        metavar="ISO_DATETIME",
+        help="Simulate --run at the given ISO datetime using saved fixtures (--dry-run forced on).",
+    )
+    parser.add_argument(
         "--send",
         action="store_true",
         help="Send a full snapshot of formatted posts to TELEGRAM_CHANNEL_ID.",
@@ -230,6 +249,11 @@ def main(argv: list[str] | None = None) -> int:
         help="With --dry-run or --send, also include the N most recent official F1 FIA documents.",
     )
     args = parser.parse_args(argv)
+
+    if args.simulate:
+        report = run_simulation(args.simulate)
+        _print_run_report(report)
+        return 0
 
     if args.baseline:
         report = run_poll(force_baseline=True, dry_run=args.dry_run)

@@ -16,27 +16,48 @@ DEFAULT_STATE_PATH = Path(__file__).resolve().parent.parent / "state.json"
 
 @dataclass
 class BotState:
-    """Tracks what has already been posted to Telegram."""
+    """Tracks everything that has already been posted to Telegram."""
 
     posted_fia_docs: list[str] = field(default_factory=list)
     last_race: dict[str, Any] | None = None
     last_qualifying: dict[str, Any] | None = None
+    last_sprint_qualifying: dict[str, Any] | None = None
     last_sprint: dict[str, Any] | None = None
     calendar_hash: str | None = None
     calendar_structure_hash: str | None = None
     last_weekly_post_date: str | None = None
     last_run: str | None = None
+    # Phase 3b tracking fields (every new post type recorded so it's never posted twice)
+    posted_reminders: list[str] = field(default_factory=list)
+    posted_live: list[str] = field(default_factory=list)
+    posted_previews: list[str] = field(default_factory=list)
+    posted_weather: list[str] = field(default_factory=list)
+    posted_grids: list[str] = field(default_factory=list)
+    posted_recaps: list[str] = field(default_factory=list)
+    posted_title_fights: list[str] = field(default_factory=list)
+    last_countdown_date: str | None = None
+    pinned_standings_message_id: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "posted_fia_docs": list(self.posted_fia_docs),
             "last_race": self.last_race,
             "last_qualifying": self.last_qualifying,
+            "last_sprint_qualifying": self.last_sprint_qualifying,
             "last_sprint": self.last_sprint,
             "calendar_hash": self.calendar_hash,
             "calendar_structure_hash": self.calendar_structure_hash,
             "last_weekly_post_date": self.last_weekly_post_date,
             "last_run": self.last_run,
+            "posted_reminders": list(self.posted_reminders),
+            "posted_live": list(self.posted_live),
+            "posted_previews": list(self.posted_previews),
+            "posted_weather": list(self.posted_weather),
+            "posted_grids": list(self.posted_grids),
+            "posted_recaps": list(self.posted_recaps),
+            "posted_title_fights": list(self.posted_title_fights),
+            "last_countdown_date": self.last_countdown_date,
+            "pinned_standings_message_id": self.pinned_standings_message_id,
         }
 
     @classmethod
@@ -45,11 +66,21 @@ class BotState:
             posted_fia_docs=list(data.get("posted_fia_docs") or []),
             last_race=data.get("last_race"),
             last_qualifying=data.get("last_qualifying"),
+            last_sprint_qualifying=data.get("last_sprint_qualifying"),
             last_sprint=data.get("last_sprint"),
             calendar_hash=data.get("calendar_hash"),
             calendar_structure_hash=data.get("calendar_structure_hash"),
             last_weekly_post_date=data.get("last_weekly_post_date"),
             last_run=data.get("last_run"),
+            posted_reminders=list(data.get("posted_reminders") or []),
+            posted_live=list(data.get("posted_live") or []),
+            posted_previews=list(data.get("posted_previews") or []),
+            posted_weather=list(data.get("posted_weather") or []),
+            posted_grids=list(data.get("posted_grids") or []),
+            posted_recaps=list(data.get("posted_recaps") or []),
+            posted_title_fights=list(data.get("posted_title_fights") or []),
+            last_countdown_date=data.get("last_countdown_date"),
+            pinned_standings_message_id=data.get("pinned_standings_message_id"),
         )
 
 
@@ -108,12 +139,7 @@ def is_newer_round(candidate: dict[str, Any] | None, previous: dict[str, Any] | 
 
 
 def compute_calendar_hashes(calendar: dict[str, Any]) -> tuple[str, str]:
-    """Compute (full_hash, structure_hash) for a normalized calendar dict.
-
-    - full_hash covers season + all rounds + dates + session times + tbc.
-    - structure_hash covers season + round numbers + names + start/end dates
-      (detects added, removed, or moved rounds).
-    """
+    """Compute (full_hash, structure_hash) for a normalized calendar dict."""
     season = str(calendar.get("season") or "")
     events = calendar.get("events") or []
 
@@ -158,7 +184,7 @@ def compute_calendar_hashes(calendar: dict[str, Any]) -> tuple[str, str]:
 def should_run_weekly_keepalive(state: BotState, now: datetime | None = None) -> bool:
     """Return True once on Monday (UTC) if last_run is not already from today."""
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    if now_utc.weekday() != 0:  # 0 = Monday
+    if now_utc.weekday() != 0:
         return False
     today_str = now_utc.strftime("%Y-%m-%d")
     if state.last_run and state.last_run.startswith(today_str):

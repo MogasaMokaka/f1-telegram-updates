@@ -10,6 +10,7 @@ import requests
 
 BASE_URL = "https://api.jolpi.ca/ergast/f1"
 SPORTSTIMES_CALENDAR_URL = "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/{season}.json"
+OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 DEFAULT_TIMEOUT = 10
 DEFAULT_RETRIES = 2
 RETRY_BACKOFF_SECONDS = 1.0
@@ -170,7 +171,13 @@ def normalize_jolpica_schedule(data: dict[str, Any]) -> dict[str, Any]:
 
         circuit = race.get("Circuit", {})
         loc = circuit.get("Location", {})
-        venue = str(loc.get("locality") or circuit.get("circuitName") or "")
+        locality = str(loc.get("locality") or "")
+        country = str(loc.get("country") or "")
+        venue = locality or str(circuit.get("circuitName") or "")
+        lat_raw = loc.get("lat")
+        lon_raw = loc.get("long")
+        lat = float(lat_raw) if lat_raw is not None and str(lat_raw).strip() else None
+        lon = float(lon_raw) if lon_raw is not None and str(lon_raw).strip() else None
         start_date = min(dates) if dates else str(race.get("date") or "")
         end_date = max(dates) if dates else str(race.get("date") or "")
         has_times = any("T" in val for val in sessions.values())
@@ -180,7 +187,12 @@ def normalize_jolpica_schedule(data: dict[str, Any]) -> dict[str, Any]:
                 "round": int(race["round"]) if str(race.get("round", "")).isdigit() else None,
                 "name": str(race.get("raceName") or "Grand Prix"),
                 "venue": venue,
+                "locality": locality,
+                "country": country,
                 "circuit": str(circuit.get("circuitName") or ""),
+                "circuit_id": str(circuit.get("circuitId") or ""),
+                "lat": lat,
+                "long": lon,
                 "start_date": start_date,
                 "end_date": end_date,
                 "is_sprint": "sprint" in sessions or "sprintQualifying" in sessions,
@@ -217,12 +229,23 @@ def normalize_sportstimes_calendar(data: dict[str, Any], season: int | str) -> d
         start_date = min(parsed_dates) if parsed_dates else ""
         end_date = max(parsed_dates) if parsed_dates else ""
 
+        lat_raw = race.get("latitude")
+        lon_raw = race.get("longitude")
+        lat = float(lat_raw) if lat_raw is not None else None
+        lon = float(lon_raw) if lon_raw is not None else None
+        location = str(race.get("location") or "")
+
         events.append(
             {
                 "round": race.get("round"),
                 "name": gp_name,
-                "venue": str(race.get("location") or ""),
+                "venue": location,
+                "locality": location,
+                "country": "",
                 "circuit": "",
+                "circuit_id": "",
+                "lat": lat,
+                "long": lon,
                 "start_date": start_date,
                 "end_date": end_date,
                 "is_sprint": "sprint" in sessions or "sprintQualifying" in sessions,
@@ -338,4 +361,106 @@ def fetch_constructor_standings(
         timeout=timeout,
         retries=retries,
         session=session,
+    )
+
+
+def fetch_last_sprint_qualifying_results(
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    retries: int = DEFAULT_RETRIES,
+    session: requests.Session | None = None,
+) -> dict[str, Any] | None:
+    """Fetch the most recent sprint qualifying results if supported by Jolpica."""
+    try:
+        return _fetch_json(
+            "current/last/sprintqualifying.json",
+            params={"limit": 100},
+            timeout=timeout,
+            retries=retries,
+            session=session,
+        )
+    except F1DataError:
+        return None
+
+
+def fetch_circuit_last_year_history(
+    circuit_id: str,
+    prev_season: int,
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    retries: int = DEFAULT_RETRIES,
+    session: requests.Session | None = None,
+) -> dict[str, Any] | None:
+    """Fetch last year's winner and pole sitter at a given circuit from Jolpica."""
+    if not circuit_id:
+        return None
+    winner = None
+    pole = None
+
+    try:
+        res_data = _fetch_json(
+            f"{prev_season}/circuits/{circuit_id}/results.json",
+            params={"limit": 5},
+            timeout=timeout,
+            retries=retries,
+            session=session,
+        )
+        races = res_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        if races and races[0].get("Results"):
+            d = races[0]["Results"][0].get("Driver", {})
+            c = races[0]["Results"][0].get("Constructor", {})
+            winner = f"{d.get('givenName', '')} {d.get('familyName', '')}".strip()
+            if c.get("name"):
+                winner += f" ({c['name']})"
+    except F1DataError:
+        pass
+
+    try:
+        q_data = _fetch_json(
+            f"{prev_season}/circuits/{circuit_id}/qualifying.json",
+            params={"limit": 5},
+            timeout=timeout,
+            retries=retries,
+            session=session,
+        )
+        races = q_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        if races and races[0].get("QualifyingResults"):
+            d = races[0]["QualifyingResults"][0].get("Driver", {})
+            c = races[0]["QualifyingResults"][0].get("Constructor", {})
+            pole = f"{d.get('givenName', '')} {d.get('familyName', '')}".strip()
+            if c.get("name"):
+                pole += f" ({c['name']})"
+    except F1DataError:
+        pass
+
+    if not winner and not pole:
+        return None
+    return {"season": prev_season, "winner": winner, "pole": pole}
+
+
+def fetch_open_meteo_weather(
+    lat: float,
+    lon: float,
+    start_date: str,
+    end_date: str,
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    retries: int = DEFAULT_RETRIES,
+    session: requests.Session | None = None,
+) -> dict[str, Any]:
+    """Fetch daily Fri-Sun weather forecast from Open-Meteo (no API key required)."""
+    return _fetch_json_url(
+        OPEN_METEO_URL,
+        params={
+            "latitude": lat,
+            "longitude": lon,
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max",
+            "timezone": "UTC",
+            "start_date": start_date,
+            "end_date": end_date,
+        },
+        timeout=timeout,
+        retries=retries,
+        session=session,
+        require_mrdata=False,
     )

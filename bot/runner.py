@@ -1,20 +1,23 @@
-"""Polling and baseline automation engine for F1 Telegram updates."""
+"""Polling, race-weekend automation, and simulation engine for F1 Telegram updates."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import logging
 from pathlib import Path
 from typing import Any, Callable
 
 from bot.f1_data import (
     F1DataError,
+    fetch_circuit_last_year_history,
     fetch_constructor_standings,
     fetch_driver_standings,
     fetch_last_qualifying_results,
     fetch_last_race_results,
+    fetch_last_sprint_qualifying_results,
     fetch_last_sprint_results,
+    fetch_open_meteo_weather,
     fetch_season_calendar,
     fetch_season_schedule,
     normalize_jolpica_schedule,
@@ -24,18 +27,34 @@ from bot.fia_documents import (
     FIADocumentsError,
     download_pdf,
     fetch_f1_documents,
+    find_starting_grid_doc,
     format_document_caption,
+    is_loud_fia_document,
     is_notable_fia_document,
+    parse_starting_grid_pdf,
     summarize_fia_pdf,
 )
 from bot.formatter import (
+    EAT_TZ,
     TelegramPost,
+    _format_date_range,
+    _format_driver_full_name,
+    _parse_iso_utc,
     format_calendar_post,
+    format_countdown_post,
     format_next_race_post,
     format_qualifying_result_post,
     format_race_result_post,
+    format_race_week_preview_post,
+    format_session_live_post,
+    format_session_reminder_post,
     format_sprint_result_post,
     format_standings_post,
+    format_standings_update_reply,
+    format_starting_grid_post,
+    format_title_fight_post,
+    format_weather_post,
+    format_weekend_recap_post,
 )
 from bot.state import (
     DEFAULT_STATE_PATH,
@@ -47,7 +66,14 @@ from bot.state import (
     save_state,
     should_run_weekly_keepalive,
 )
-from bot.telegram import SendResult, send_document, send_message, send_rich_message
+from bot.telegram import (
+    SendResult,
+    edit_rich_message,
+    pin_chat_message,
+    send_document,
+    send_message,
+    send_rich_message,
+)
 
 MAX_FIA_POSTS_PER_RUN = 5
 
@@ -56,11 +82,12 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class RunReport:
-    """Summary of actions taken (or planned in dry-run) during a polling pass."""
+    """Summary of actions taken (or planned in dry-run/simulation) during a polling pass."""
 
     is_baseline: bool = False
     dry_run: bool = False
     posts_sent: list[str] = field(default_factory=list)
+    planned_posts: list[TelegramPost] = field(default_factory=list)
     fia_docs_sent: list[str] = field(default_factory=list)
     fia_docs_skipped: list[str] = field(default_factory=list)
     fia_docs_deferred: int = 0
@@ -77,6 +104,15 @@ def _extract_race_ref(data: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     race = races[0]
     return make_round_ref(race.get("season"), race.get("round"))
+
+
+def _parse_ymd(val: str | None) -> date | None:
+    if not val:
+        return None
+    try:
+        return datetime.strptime(val[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
 
 
 def _resolve_active_calendar(
@@ -101,33 +137,108 @@ def _resolve_active_calendar(
 def _send_telegram_posts(
     posts: list[TelegramPost],
     *,
-    rich_sender: Callable[[str, str], SendResult],
-    plain_sender: Callable[[str], SendResult],
+    rich_sender: Callable[..., SendResult],
+    plain_sender: Callable[..., SendResult],
 ) -> tuple[bool, bool, list[str]]:
-    """Send a list of TelegramPost objects.
-
-    Returns (should_mark_posted, had_hard_error, log_entries).
-    On timeout (delivery_uncertain), marks posted to prevent duplicates.
-    """
+    """Send a list of TelegramPost objects respecting disable_notification."""
     logs: list[str] = []
-    any_hard_error = False
     for post in posts:
         if post.rich_html:
-            res = rich_sender(post.rich_html, post.text)
+            res = rich_sender(post.rich_html, post.text, disable_notification=post.disable_notification)
         else:
-            res = plain_sender(post.text)
+            res = plain_sender(post.text, disable_notification=post.disable_notification)
 
         mode = "RICH" if res.used_rich else "FALLBACK"
+        notif = "SILENT" if post.disable_notification else "LOUD"
         if res.ok:
-            logs.append(f"{post.post_type} [{mode}] (message_id={res.message_id})")
+            logs.append(f"{post.post_type} [{mode}/{notif}] (message_id={res.message_id})")
         elif res.delivery_uncertain:
             logger.warning("Delivery uncertain for %s: %s", post.post_type, res.error)
             logs.append(f"{post.post_type} [DELIVERY UNCERTAIN]")
         else:
             logger.error("Failed to send %s: %s", post.post_type, res.error)
-            any_hard_error = True
             return False, True, logs
-    return True, any_hard_error, logs
+    return True, False, logs
+
+
+def _update_pinned_standings(
+    standings_post: TelegramPost,
+    gp_name: str,
+    state: BotState,
+    report: RunReport,
+    *,
+    dry_run: bool,
+    send_rich_fn: Callable[..., SendResult],
+    send_plain_fn: Callable[..., SendResult],
+    edit_rich_fn: Callable[..., SendResult],
+    pin_fn: Callable[..., SendResult],
+) -> bool:
+    """Update the single pinned standings message (edit in place or send+pin) + loud reply."""
+    reply_post = format_standings_update_reply(gp_name)
+
+    if dry_run:
+        action = (
+            f"EDIT pinned #{state.pinned_standings_message_id}"
+            if state.pinned_standings_message_id
+            else "SEND+PIN"
+        )
+        report.posts_sent.append(f"[DRY-RUN] standings [{action}] ({len(standings_post.text)} chars)")
+        report.planned_posts.append(standings_post)
+        report.posts_sent.append(f"[DRY-RUN] {reply_post.post_type} [LOUD] ({len(reply_post.text)} chars)")
+        report.planned_posts.append(reply_post)
+        return True
+
+    pinned_id = state.pinned_standings_message_id
+    state_changed = False
+
+    if pinned_id is not None:
+        edit_res = edit_rich_fn(pinned_id, standings_post.rich_html or standings_post.text, standings_post.text)
+        if edit_res.ok:
+            mode = "RICH" if edit_res.used_rich else "FALLBACK"
+            report.posts_sent.append(f"standings [EDITED/{mode}] (message_id={pinned_id})")
+        elif edit_res.delivery_uncertain:
+            logger.warning("Delivery uncertain editing pinned standings #%s", pinned_id)
+            report.posts_sent.append(f"standings [EDIT DELIVERY UNCERTAIN] (message_id={pinned_id})")
+        else:
+            logger.warning("Editing pinned standings #%s failed (%s); sending a new one.", pinned_id, edit_res.error)
+            pinned_id = None
+
+    if pinned_id is None:
+        send_res = (
+            send_rich_fn(standings_post.rich_html, standings_post.text, disable_notification=False)
+            if standings_post.rich_html
+            else send_plain_fn(standings_post.text, disable_notification=False)
+        )
+        if send_res.ok and send_res.message_id is not None:
+            pinned_id = send_res.message_id
+            state.pinned_standings_message_id = pinned_id
+            state_changed = True
+            pin_fn(pinned_id, disable_notification=True)
+            mode = "RICH" if send_res.used_rich else "FALLBACK"
+            report.posts_sent.append(f"standings [SENT+PINNED/{mode}] (message_id={pinned_id})")
+        elif send_res.delivery_uncertain:
+            report.posts_sent.append("standings [DELIVERY UNCERTAIN]")
+            return state_changed
+        else:
+            report.errors.append(f"Failed sending standings: {send_res.error}")
+            return state_changed
+
+    # Send short loud reply pointing to the pinned standings message
+    reply_res = send_plain_fn(
+        reply_post.text,
+        reply_to_message_id=pinned_id,
+        disable_notification=False,
+    )
+    if reply_res.ok:
+        report.posts_sent.append(
+            f"standings_update_reply [LOUD] (message_id={reply_res.message_id}, reply_to={pinned_id})"
+        )
+    elif reply_res.delivery_uncertain:
+        report.posts_sent.append("standings_update_reply [DELIVERY UNCERTAIN]")
+    else:
+        report.errors.append(f"Failed sending standings reply: {reply_res.error}")
+
+    return state_changed
 
 
 def run_poll(
@@ -136,34 +247,45 @@ def run_poll(
     force_baseline: bool = False,
     dry_run: bool = False,
     now: datetime | None = None,
-    # Injectable hooks for clean unit testing
+    initial_state_override: BotState | None = None,
+    # Injectable hooks for clean unit testing & simulation
     fetch_schedule_fn: Callable[[str | int], dict[str, Any]] = fetch_season_schedule,
     fetch_calendar_fn: Callable[[int], dict[str, Any]] = fetch_season_calendar,
     fetch_race_fn: Callable[[], dict[str, Any]] = fetch_last_race_results,
     fetch_qualifying_fn: Callable[[], dict[str, Any]] = fetch_last_qualifying_results,
+    fetch_sprint_qualifying_fn: Callable[[], dict[str, Any] | None] = fetch_last_sprint_qualifying_results,
     fetch_sprint_fn: Callable[[], dict[str, Any]] = fetch_last_sprint_results,
     fetch_driver_standings_fn: Callable[[], dict[str, Any]] = fetch_driver_standings,
     fetch_constructor_standings_fn: Callable[[], dict[str, Any]] = fetch_constructor_standings,
+    fetch_history_fn: Callable[[str, int], dict[str, Any] | None] = fetch_circuit_last_year_history,
+    fetch_weather_fn: Callable[[float, float, str, str], dict[str, Any]] = fetch_open_meteo_weather,
     fetch_fia_docs_fn: Callable[..., list[FIADocument]] = fetch_f1_documents,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] = download_pdf,
-    send_rich_fn: Callable[[str, str], SendResult] = send_rich_message,
+    send_rich_fn: Callable[..., SendResult] = send_rich_message,
     send_plain_fn: Callable[..., SendResult] = send_message,
-    send_doc_fn: Callable[[bytes, str, str], SendResult] = send_document,
+    edit_rich_fn: Callable[..., SendResult] = edit_rich_message,
+    pin_fn: Callable[..., SendResult] = pin_chat_message,
+    send_doc_fn: Callable[..., SendResult] = send_document,
 ) -> RunReport:
     """Execute one polling pass (or baseline initialization if state.json is missing)."""
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now_eat = now_utc.astimezone(EAT_TZ)
     now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     report = RunReport(dry_run=dry_run)
 
-    existing_state = None if force_baseline else load_state(state_path)
+    if initial_state_override is not None:
+        existing_state: BotState | None = initial_state_override
+    else:
+        existing_state = None if force_baseline else load_state(state_path)
     is_baseline = force_baseline or existing_state is None
     report.is_baseline = is_baseline
 
-    # Fetch live data (gracefully handling optional/unavailable endpoints)
+    # Fetch data gracefully
     current_schedule = None
     next_season_calendar = None
     last_race_data = None
     last_quali_data = None
+    last_sq_data = None
     last_sprint_data = None
     fia_docs: list[FIADocument] = []
 
@@ -194,6 +316,11 @@ def run_poll(
         logger.warning("Could not fetch last qualifying results: %s", exc)
 
     try:
+        last_sq_data = fetch_sprint_qualifying_fn()
+    except F1DataError as exc:
+        logger.warning("Could not fetch last sprint qualifying results: %s", exc)
+
+    try:
         last_sprint_data = fetch_sprint_fn()
     except F1DataError as exc:
         logger.warning("Could not fetch last sprint results: %s", exc)
@@ -206,6 +333,7 @@ def run_poll(
 
     race_ref = _extract_race_ref(last_race_data)
     quali_ref = _extract_race_ref(last_quali_data)
+    sq_ref = _extract_race_ref(last_sq_data)
     sprint_ref = _extract_race_ref(last_sprint_data)
 
     active_cal = _resolve_active_calendar(current_schedule, next_season_calendar, now_utc)
@@ -218,6 +346,7 @@ def run_poll(
             posted_fia_docs=seen_urls,
             last_race=race_ref,
             last_qualifying=quali_ref,
+            last_sprint_qualifying=sq_ref,
             last_sprint=sprint_ref,
             calendar_hash=cal_hash,
             calendar_structure_hash=cal_struct_hash,
@@ -227,6 +356,7 @@ def run_poll(
         print("=== BASELINE RECORDED (posted NOTHING) ===")
         print(f"  last_race:       {baseline_state.last_race}")
         print(f"  last_qualifying: {baseline_state.last_qualifying}")
+        print(f"  last_sprint_q:   {baseline_state.last_sprint_qualifying}")
         print(f"  last_sprint:     {baseline_state.last_sprint}")
         print(
             f"  calendar:        season={active_cal.get('season') if active_cal else None}, "
@@ -248,70 +378,318 @@ def run_poll(
     state = BotState.from_dict(existing_state.to_dict())
     state_changed = False
 
-    # 2a) New race result -> race result post, then standings post
-    if is_newer_round(race_ref, state.last_race) and last_race_data:
-        race_posts = format_race_result_post(last_race_data)
-        standings_posts: list[TelegramPost] = []
+    def _emit_posts(posts: list[TelegramPost]) -> bool:
+        """Send posts (or record in dry-run). Returns True if safe to mark posted."""
+        if not posts:
+            return False
+        if dry_run:
+            for p in posts:
+                notif = "SILENT" if p.disable_notification else "LOUD"
+                report.posts_sent.append(f"[DRY-RUN] {p.post_type} [{notif}] ({len(p.text)} chars)")
+                report.planned_posts.append(p)
+            return True
+        ok_to_mark, had_err, logs = _send_telegram_posts(
+            posts, rich_sender=send_rich_fn, plain_sender=send_plain_fn
+        )
+        report.posts_sent.extend(logs)
+        if had_err:
+            report.errors.append(f"Failed to send {posts[0].post_type}.")
+        return ok_to_mark
+
+    active_events = (active_cal or {}).get("events") or []
+    active_season = str((active_cal or {}).get("season") or season_str or now_utc.year)
+    gp_events = [ev for ev in active_events if ev.get("round") is not None]
+    total_rounds = len(gp_events)
+
+    # Helper to find the event of the current week (Mon..Sun EAT)
+    today_eat = now_eat.date()
+    week_start = today_eat - timedelta(days=today_eat.weekday())
+    week_end = week_start + timedelta(days=6)
+    this_week_event: dict[str, Any] | None = None
+    for ev in active_events:
+        sd = _parse_ymd(ev.get("start_date"))
+        ed = _parse_ymd(ev.get("end_date") or ev.get("start_date"))
+        if sd and ed and sd <= week_end and ed >= week_start:
+            this_week_event = ev
+            break
+
+    # 1 & 2. SESSION REMINDERS (within next 60 min) & SESSION LIVE (0 to 15 min after start)
+    for ev in active_events:
+        if ev.get("tbc"):
+            continue
+        ev_round = ev.get("round") or 0
+        gp_name = str(ev.get("name") or "Grand Prix")
+        for sess_key, iso_val in (ev.get("sessions") or {}).items():
+            start_utc, has_time = _parse_iso_utc(iso_val)
+            if not start_utc or not has_time:
+                continue
+            delta_min = (start_utc - now_utc).total_seconds() / 60.0
+
+            # Reminder: starts within next 60 min
+            if 0 < delta_min <= 60:
+                rem_key = f"{active_season}-R{ev_round}-{sess_key}-reminder"
+                if rem_key not in state.posted_reminders:
+                    post = format_session_reminder_post(gp_name, sess_key, start_utc, int(round(delta_min)))
+                    if _emit_posts([post]):
+                        state.posted_reminders.append(rem_key)
+                        state_changed = True
+
+            # Session LIVE: 0 to 15 min after start (never if > 15 min late)
+            elif -15 <= delta_min <= 0:
+                live_key = f"{active_season}-R{ev_round}-{sess_key}-live"
+                if live_key not in state.posted_live:
+                    post = format_session_live_post(gp_name, sess_key)
+                    if _emit_posts([post]):
+                        state.posted_live.append(live_key)
+                        state_changed = True
+
+            # 6. STARTING GRID: 2 hours before Sprint and Race (0 < delta_min <= 120)
+            if sess_key in ("sprint", "gp") and 0 < delta_min <= 120:
+                is_sprint_grid = sess_key == "sprint"
+                grid_key = f"{active_season}-R{ev_round}-{'sprint' if is_sprint_grid else 'race'}"
+                if grid_key not in state.posted_grids:
+                    fia_grid_rows = None
+                    fia_doc_title = None
+                    grid_doc = find_starting_grid_doc(fia_docs, gp_name, is_sprint=is_sprint_grid)
+                    if grid_doc is not None:
+                        try:
+                            pdf_bytes, _ = download_pdf_fn(grid_doc.pdf_url)
+                            parsed_rows = parse_starting_grid_pdf(pdf_bytes)
+                            if parsed_rows:
+                                fia_grid_rows = parsed_rows
+                                fia_doc_title = grid_doc.title
+                        except FIADocumentsError:
+                            pass
+
+                    q_source = last_sq_data if is_sprint_grid else last_quali_data
+                    q_source_ref = sq_ref if is_sprint_grid else quali_ref
+                    if q_source_ref != make_round_ref(active_season, ev_round):
+                        q_source = None
+
+                    grid_post = format_starting_grid_post(
+                        gp_name,
+                        is_sprint=is_sprint_grid,
+                        qualifying_data=q_source,
+                        fia_grid_rows=fia_grid_rows,
+                        fia_doc_title=fia_doc_title,
+                    )
+                    if grid_post and _emit_posts([grid_post]):
+                        state.posted_grids.append(grid_key)
+                        state_changed = True
+
+    # 3. RACE WEEK PREVIEW (Monday of race week, first run after 06:00 EAT)
+    if now_eat.weekday() == 0 and now_eat.hour >= 6 and this_week_event is not None:
+        ev_round = this_week_event.get("round") or 0
+        preview_key = f"{active_season}-R{ev_round}"
+        if preview_key not in state.posted_previews:
+            history = None
+            cid = str(this_week_event.get("circuit_id") or "")
+            prev_season = int(active_season) - 1 if active_season.isdigit() else now_utc.year - 1
+            if cid:
+                try:
+                    history = fetch_history_fn(cid, prev_season)
+                except F1DataError:
+                    history = None
+            preview_post = format_race_week_preview_post(
+                this_week_event,
+                season=active_season,
+                total_rounds=total_rounds,
+                last_year_history=history,
+            )
+            if _emit_posts([preview_post]):
+                state.posted_previews.append(preview_key)
+                state_changed = True
+
+    # 10. COUNTDOWN (Monday when there is NO race that week, after 06:00 EAT)
+    if now_eat.weekday() == 0 and now_eat.hour >= 6 and this_week_event is None:
+        today_str = today_eat.strftime("%Y-%m-%d")
+        if state.last_countdown_date != today_str:
+            upcoming_gps = [
+                ev for ev in gp_events if (_parse_ymd(ev.get("start_date")) or date.min) > today_eat
+            ]
+            testing_ev = next(
+                (
+                    ev
+                    for ev in active_events
+                    if "testing" in str(ev.get("name", "")).lower()
+                    and (_parse_ymd(ev.get("end_date") or ev.get("start_date")) or date.min) >= today_eat
+                ),
+                None,
+            )
+            if upcoming_gps:
+                nxt = upcoming_gps[0]
+                nxt_date = _parse_ymd(nxt.get("start_date"))
+                if nxt_date:
+                    days_until = (nxt_date - today_eat).days
+                    cd_post = format_countdown_post(nxt, days_until=days_until, preseason_testing=testing_ev)
+                    if _emit_posts([cd_post]):
+                        state.last_countdown_date = today_str
+                        state_changed = True
+
+    # 11. WEEKEND RECAP (Monday after a race, after 06:00 EAT)
+    if now_eat.weekday() == 0 and now_eat.hour >= 6 and last_race_data and race_ref:
+        races_list = last_race_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        if races_list:
+            r_obj = races_list[0]
+            r_date = _parse_ymd(r_obj.get("date"))
+            if r_date and 0 < (today_eat - r_date).days <= 2:
+                recap_key = f"{race_ref['season']}-R{race_ref['round']}"
+                if recap_key not in state.posted_recaps:
+                    results = r_obj.get("Results") or []
+                    winner = (
+                        _format_driver_full_name(results[0].get("Driver", {})) if results else "Unknown"
+                    )
+                    fastest_lap = None
+                    for item in results:
+                        fl = item.get("FastestLap")
+                        if isinstance(fl, dict) and str(fl.get("rank")) == "1":
+                            fl_t = str((fl.get("Time") or {}).get("time") or "")
+                            fl_d = _format_driver_full_name(item.get("Driver", {}))
+                            fastest_lap = f"{fl_d} ({fl_t})" if fl_t else fl_d
+                            break
+
+                    pole = None
+                    if quali_ref == race_ref and last_quali_data:
+                        q_races = last_quali_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+                        if q_races and q_races[0].get("QualifyingResults"):
+                            pole = _format_driver_full_name(q_races[0]["QualifyingResults"][0].get("Driver", {}))
+
+                    sprint_winner = None
+                    if sprint_ref == race_ref and last_sprint_data:
+                        s_races = last_sprint_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+                        if s_races and s_races[0].get("SprintResults"):
+                            sprint_winner = _format_driver_full_name(s_races[0]["SprintResults"][0].get("Driver", {}))
+
+                    standings_leader = None
+                    try:
+                        ds = fetch_driver_standings_fn()
+                        d_lists = ds.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+                        if d_lists and d_lists[0].get("DriverStandings"):
+                            top = d_lists[0]["DriverStandings"][0]
+                            standings_leader = f"{_format_driver_full_name(top.get('Driver', {}))} ({top.get('points')} pts)"
+                    except F1DataError:
+                        pass
+
+                    next_race_name = None
+                    next_race_dates = None
+                    for ev in gp_events:
+                        sd = _parse_ymd(ev.get("start_date"))
+                        if sd and sd > today_eat:
+                            next_race_name = str(ev.get("name") or "")
+                            next_race_dates = _format_date_range(
+                                str(ev.get("start_date") or ""),
+                                str(ev.get("end_date") or ""),
+                            )
+                            break
+
+                    recap_post = format_weekend_recap_post(
+                        gp_name=str(r_obj.get("raceName") or "Grand Prix"),
+                        winner=winner,
+                        pole=pole,
+                        fastest_lap=fastest_lap,
+                        sprint_winner=sprint_winner,
+                        standings_leader=standings_leader,
+                        next_race_name=next_race_name,
+                        next_race_dates=next_race_dates,
+                    )
+                    if _emit_posts([recap_post]):
+                        state.posted_recaps.append(recap_key)
+                        state_changed = True
+
+    # 4. WEATHER (Thursday of race week)
+    if now_eat.weekday() == 3 and this_week_event is not None:
+        ev_round = this_week_event.get("round") or 0
+        weather_key = f"{active_season}-R{ev_round}"
+        lat = this_week_event.get("lat")
+        lon = this_week_event.get("long")
+        sd = this_week_event.get("start_date")
+        ed = this_week_event.get("end_date") or sd
+        if weather_key not in state.posted_weather and lat is not None and lon is not None and sd and ed:
+            try:
+                w_data = fetch_weather_fn(float(lat), float(lon), str(sd), str(ed))
+                w_post = format_weather_post(this_week_event, w_data)
+                if _emit_posts([w_post]):
+                    state.posted_weather.append(weather_key)
+                    state_changed = True
+            except F1DataError as exc:
+                logger.warning("Could not fetch Open-Meteo weather: %s", exc)
+
+    # 5a. New Sprint Qualifying result
+    if is_newer_round(sq_ref, state.last_sprint_qualifying) and last_sq_data:
+        sq_posts = format_qualifying_result_post(last_sq_data, is_sprint_quali=True)
+        if sq_posts and _emit_posts(sq_posts):
+            state.last_sprint_qualifying = sq_ref
+            state_changed = True
+
+    # 5b. New Qualifying result
+    if is_newer_round(quali_ref, state.last_qualifying) and last_quali_data:
+        quali_posts = format_qualifying_result_post(last_quali_data, is_sprint_quali=False)
+        if quali_posts and _emit_posts(quali_posts):
+            state.last_qualifying = quali_ref
+            state_changed = True
+
+    # Helper for Pinned Standings + Title Fight after Race or Sprint
+    def _post_standings_and_title_fight(gp_name: str, round_ref: dict[str, Any], after_sprint: bool) -> None:
+        nonlocal state_changed
         try:
             d_standings = fetch_driver_standings_fn()
             c_standings = fetch_constructor_standings_fn()
-            standings_posts = format_standings_post(d_standings, c_standings)
         except F1DataError as exc:
-            logger.warning("Could not fetch standings after new race: %s", exc)
+            logger.warning("Could not fetch standings: %s", exc)
             report.errors.append(str(exc))
+            return
 
-        combined_posts = [*race_posts, *standings_posts]
-        if dry_run:
-            for p in combined_posts:
-                report.posts_sent.append(f"[DRY-RUN] {p.post_type} ({len(p.text)} chars)")
-        else:
-            ok_to_mark, had_err, logs = _send_telegram_posts(
-                combined_posts, rich_sender=send_rich_fn, plain_sender=send_plain_fn
+        standings_posts = format_standings_post(d_standings, c_standings)
+        if standings_posts:
+            changed = _update_pinned_standings(
+                standings_posts[0],
+                gp_name,
+                state,
+                report,
+                dry_run=dry_run,
+                send_rich_fn=send_rich_fn,
+                send_plain_fn=send_plain_fn,
+                edit_rich_fn=edit_rich_fn,
+                pin_fn=pin_fn,
             )
-            report.posts_sent.extend(logs)
-            if ok_to_mark:
-                state.last_race = race_ref
+            if changed:
                 state_changed = True
-            if had_err:
-                report.errors.append("Failed to send new race/standings post.")
 
-    # 2b) New qualifying result -> qualifying table post
-    if is_newer_round(quali_ref, state.last_qualifying) and last_quali_data:
-        quali_posts = format_qualifying_result_post(last_quali_data)
-        if quali_posts:
-            if dry_run:
-                for p in quali_posts:
-                    report.posts_sent.append(f"[DRY-RUN] {p.post_type} ({len(p.text)} chars)")
-            else:
-                ok_to_mark, had_err, logs = _send_telegram_posts(
-                    quali_posts, rich_sender=send_rich_fn, plain_sender=send_plain_fn
-                )
-                report.posts_sent.extend(logs)
-                if ok_to_mark:
-                    state.last_qualifying = quali_ref
-                    state_changed = True
-                if had_err:
-                    report.errors.append("Failed to send qualifying post.")
+        tf_key = f"{round_ref['season']}-R{round_ref['round']}-{'sprint' if after_sprint else 'race'}"
+        if tf_key not in state.posted_title_fights and active_cal:
+            tf_post = format_title_fight_post(
+                d_standings,
+                active_cal,
+                current_round=int(round_ref["round"]),
+                after_sprint=after_sprint,
+            )
+            if tf_post and _emit_posts([tf_post]):
+                state.posted_title_fights.append(tf_key)
+                state_changed = True
 
-    # 2b) New sprint result -> sprint table post
+    # 7a. New Sprint result -> sprint table (with Movers), pinned standings update + loud reply, title fight
     if is_newer_round(sprint_ref, state.last_sprint) and last_sprint_data:
         sprint_posts = format_sprint_result_post(last_sprint_data)
-        if sprint_posts:
-            if dry_run:
-                for p in sprint_posts:
-                    report.posts_sent.append(f"[DRY-RUN] {p.post_type} ({len(p.text)} chars)")
-            else:
-                ok_to_mark, had_err, logs = _send_telegram_posts(
-                    sprint_posts, rich_sender=send_rich_fn, plain_sender=send_plain_fn
-                )
-                report.posts_sent.extend(logs)
-                if ok_to_mark:
-                    state.last_sprint = sprint_ref
-                    state_changed = True
-                if had_err:
-                    report.errors.append("Failed to send sprint post.")
+        if sprint_posts and _emit_posts(sprint_posts):
+            state.last_sprint = sprint_ref
+            state_changed = True
+            s_races = last_sprint_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+            gp_name = f"{s_races[0].get('raceName', 'Grand Prix')} Sprint" if s_races else "Sprint"
+            assert sprint_ref is not None
+            _post_standings_and_title_fight(gp_name, sprint_ref, after_sprint=True)
 
-    # 2c) Calendar hash changed -> next race post (+ calendar post if rounds added/removed/moved)
+    # 7b. New Race result -> race table (with Movers), pinned standings update + loud reply, title fight
+    if is_newer_round(race_ref, state.last_race) and last_race_data:
+        race_posts = format_race_result_post(last_race_data)
+        if race_posts and _emit_posts(race_posts):
+            state.last_race = race_ref
+            state_changed = True
+            r_races = last_race_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+            gp_name = str(r_races[0].get("raceName", "Grand Prix")) if r_races else "Grand Prix"
+            assert race_ref is not None
+            _post_standings_and_title_fight(gp_name, race_ref, after_sprint=False)
+
+    # Calendar hash changed -> next race post (+ calendar post if rounds added/removed/moved)
     if cal_hash and cal_hash != state.calendar_hash and active_cal:
         cal_posts: list[TelegramPost] = []
         cal_posts.extend(
@@ -319,23 +697,12 @@ def run_poll(
         )
         if cal_struct_hash != state.calendar_structure_hash:
             cal_posts.extend(format_calendar_post(active_cal))
+        if _emit_posts(cal_posts):
+            state.calendar_hash = cal_hash
+            state.calendar_structure_hash = cal_struct_hash
+            state_changed = True
 
-        if dry_run:
-            for p in cal_posts:
-                report.posts_sent.append(f"[DRY-RUN] {p.post_type} ({len(p.text)} chars)")
-        else:
-            ok_to_mark, had_err, logs = _send_telegram_posts(
-                cal_posts, rich_sender=send_rich_fn, plain_sender=send_plain_fn
-            )
-            report.posts_sent.extend(logs)
-            if ok_to_mark:
-                state.calendar_hash = cal_hash
-                state.calendar_structure_hash = cal_struct_hash
-                state_changed = True
-            if had_err:
-                report.errors.append("Failed to send calendar update post.")
-
-    # 2d) New FIA documents -> PDF + summary reply (filtered, max 5 per run)
+    # New FIA documents -> PDF + summary reply (filtered, max 5 per run)
     seen_set = set(state.posted_fia_docs)
     unseen_docs = [doc for doc in reversed(fia_docs) if doc.pdf_url not in seen_set]
     fia_posted_count = 0
@@ -350,13 +717,14 @@ def run_poll(
             continue
 
         if fia_posted_count >= MAX_FIA_POSTS_PER_RUN:
-            # Leave remaining notable docs unmarked so the next run picks them up
             remaining_notable = sum(1 for d in unseen_docs[idx:] if is_notable_fia_document(d))
             report.fia_docs_deferred = remaining_notable
             break
 
+        loud = is_loud_fia_document(doc)
         if dry_run:
-            report.fia_docs_sent.append(f"[DRY-RUN] {doc.title} ({doc.grand_prix})")
+            notif = "LOUD" if loud else "SILENT"
+            report.fia_docs_sent.append(f"[DRY-RUN] [{notif}] {doc.title} ({doc.grand_prix})")
             fia_posted_count += 1
             continue
 
@@ -369,21 +737,23 @@ def run_poll(
 
         caption = format_document_caption(doc)
         summary = summarize_fia_pdf(doc, pdf_bytes)
-        doc_res = send_doc_fn(pdf_bytes, filename, caption)
+        doc_res = send_doc_fn(pdf_bytes, filename, caption, disable_notification=not loud)
 
         if doc_res.ok:
-            reply_res = send_plain_fn(summary, reply_to_message_id=doc_res.message_id)
+            reply_res = send_plain_fn(
+                summary,
+                reply_to_message_id=doc_res.message_id,
+                disable_notification=not loud,
+            )
             if reply_res.ok:
                 report.fia_docs_sent.append(
                     f"{doc.title} (doc_msg={doc_res.message_id}, reply_msg={reply_res.message_id})"
                 )
             elif reply_res.delivery_uncertain:
-                logger.warning("Delivery uncertain for FIA summary reply to %s", doc_res.message_id)
                 report.fia_docs_sent.append(
                     f"{doc.title} (doc_msg={doc_res.message_id}, reply=DELIVERY UNCERTAIN)"
                 )
             else:
-                logger.error("FIA summary reply failed for %s: %s", doc.title, reply_res.error)
                 report.fia_docs_sent.append(
                     f"{doc.title} (doc_msg={doc_res.message_id}, reply=ERROR)"
                 )
