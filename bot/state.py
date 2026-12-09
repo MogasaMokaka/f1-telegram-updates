@@ -47,6 +47,7 @@ class BotState:
     posted_strategies: list[str] = field(default_factory=list)
     posted_testing_days: list[str] = field(default_factory=list)
     posted_youtube_videos: list[str] = field(default_factory=list)
+    youtube_shorts_cache: dict[str, bool] = field(default_factory=dict)
     sent_message_ids: list[int] = field(default_factory=list)
     # Hardening & health tracking
     error_alert_timestamps: dict[str, str] = field(default_factory=dict)
@@ -83,6 +84,7 @@ class BotState:
             "posted_strategies": list(self.posted_strategies),
             "posted_testing_days": list(self.posted_testing_days),
             "posted_youtube_videos": list(self.posted_youtube_videos),
+            "youtube_shorts_cache": dict(self.youtube_shorts_cache),
             "sent_message_ids": list(self.sent_message_ids),
             "error_alert_timestamps": dict(self.error_alert_timestamps),
             "source_status": dict(self.source_status),
@@ -122,6 +124,9 @@ class BotState:
             posted_strategies=list(data.get("posted_strategies") or []),
             posted_testing_days=list(data.get("posted_testing_days") or []),
             posted_youtube_videos=list(data.get("posted_youtube_videos") or []),
+            youtube_shorts_cache={
+                str(k): bool(v) for k, v in (data.get("youtube_shorts_cache") or {}).items()
+            },
             sent_message_ids=[int(x) for x in (data.get("sent_message_ids") or [])],
             error_alert_timestamps=dict(data.get("error_alert_timestamps") or {}),
             source_status=dict(data.get("source_status") or {}),

@@ -1088,11 +1088,12 @@ def format_session_reminder_post(
     start_utc: datetime,
     minutes_until: int,
 ) -> TelegramPost:
-    """Format a silent pre-session reminder in EAT."""
+    """Format a silent live-countdown session status message before start."""
     sess_label = SESSION_FULL_LABELS.get(session_key, session_key)
     eat_time = start_utc.astimezone(EAT_TZ).strftime("%H:%M")
     mins = max(1, int(round(minutes_until)))
-    text = f"⏰ <b>{_esc(gp_name)} {_esc(sess_label)}</b> starts at {_esc(eat_time)} EAT (in {mins} min)"
+    prefix = f"{_esc(gp_name)} " if gp_name else ""
+    text = f"⏰ <b>{prefix}{_esc(sess_label)}</b> starts in {mins} min ({_esc(eat_time)} EAT)"
     return TelegramPost(
         post_type="session_reminder",
         text=text,
@@ -1101,10 +1102,22 @@ def format_session_reminder_post(
     )
 
 
-def format_session_live_post(gp_name: str, session_key: str) -> TelegramPost:
-    """Format a silent session-live status text."""
+def format_session_live_post(
+    gp_name: str,
+    session_key: str,
+    *,
+    minutes_in: int | None = None,
+    minutes_left: int | None = None,
+) -> TelegramPost:
+    """Format a silent live-countdown session status message while LIVE."""
     sess_label = SESSION_FULL_LABELS.get(session_key, session_key)
-    text = f"🟢 <b>{_esc(sess_label)} is LIVE</b>\n{_esc(gp_name)}"
+    if minutes_in is not None and minutes_left is not None:
+        m_in = max(0, int(minutes_in))
+        m_left = max(0, int(minutes_left))
+        line1 = f"🟢 <b>{_esc(sess_label)} LIVE</b> · {m_in} min in · ~{m_left} min left"
+    else:
+        line1 = f"🟢 <b>{_esc(sess_label)} is LIVE</b>"
+    text = f"{line1}\n{_esc(gp_name)}" if gp_name else line1
     return TelegramPost(
         post_type="session_live",
         text=text,
@@ -1116,7 +1129,8 @@ def format_session_live_post(gp_name: str, session_key: str) -> TelegramPost:
 def format_session_finished_post(gp_name: str, session_key: str) -> TelegramPost:
     """Format a silent session-finished status text (edited into the session status message)."""
     sess_label = SESSION_FULL_LABELS.get(session_key, session_key)
-    text = f"🏁 <b>{_esc(sess_label)} finished</b>\n{_esc(gp_name)}"
+    line1 = f"🏁 <b>{_esc(sess_label)} finished</b>"
+    text = f"{line1}\n{_esc(gp_name)}" if gp_name else line1
     return TelegramPost(
         post_type="session_finished",
         text=text,

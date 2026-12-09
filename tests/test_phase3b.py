@@ -44,7 +44,7 @@ def test_simulate_sprint_weekend_friday_reminder_live_and_late_cutoff() -> None:
     assert len(live_posts) == 1
     assert live_posts[0].disable_notification is True
     assert "🟢" in live_posts[0].text
-    assert "FP1 is LIVE" in live_posts[0].text
+    assert "FP1 LIVE" in live_posts[0].text
 
     # 20 min after FP1 start (>15 min late) -> neither reminder nor live!
     late_rep = run_simulation("2026-03-13T03:50:00Z")

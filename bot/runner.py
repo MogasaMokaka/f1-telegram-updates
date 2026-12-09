@@ -87,6 +87,7 @@ from bot.telegram import (
     SendResult,
     edit_message_text,
     edit_rich_message,
+    include_shorts_enabled,
     pin_chat_message,
     send_document,
     send_media_group,
@@ -97,12 +98,13 @@ from bot.telegram import (
     unpin_chat_message,
 )
 from bot.youtube import (
+    MAX_YOUTUBE_POSTS_PER_RUN,
     YouTubeError,
     YouTubeVideo,
+    check_is_youtube_short,
     fetch_f1_youtube_videos,
     format_highlight_html,
-    is_f1_highlight_video,
-    is_race_highlight_video,
+    is_loud_youtube_video,
 )
 
 MAX_FIA_POSTS_PER_RUN = 5
@@ -410,6 +412,7 @@ def run_poll(
     fia_max_remaining: int | None = None,
     quali_split_delay: float = 5.0,
     enable_stickers_override: bool | None = None,
+    include_shorts_override: bool | None = None,
     skip_calendar_change_check: bool = False,
     # Injectable hooks for testing, simulation, and replay
     fetch_schedule_fn: Callable[[str | int], dict[str, Any]] = fetch_season_schedule,
@@ -426,6 +429,7 @@ def run_poll(
     fetch_weather_fn: Callable[[float, float, str, str], dict[str, Any]] = fetch_open_meteo_weather,
     fetch_fia_docs_fn: Callable[..., list[FIADocument]] = fetch_f1_documents,
     fetch_youtube_fn: Callable[[], list[YouTubeVideo]] = fetch_f1_youtube_videos,
+    check_short_fn: Callable[[str], bool] = check_is_youtube_short,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] = download_pdf,
     send_rich_fn: Callable[..., SendResult] = send_rich_message,
     send_plain_fn: Callable[..., SendResult] = send_message,
@@ -443,6 +447,7 @@ def run_poll(
     now_eat = now_utc.astimezone(EAT_TZ)
     now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     use_stickers = stickers_enabled() if enable_stickers_override is None else enable_stickers_override
+    use_shorts = include_shorts_enabled() if include_shorts_override is None else include_shorts_override
     report = RunReport(dry_run=dry_run)
 
     if initial_state_override is not None:
@@ -664,54 +669,85 @@ def run_poll(
             status_key = f"{active_season}-R{ev_round}-{sess_key}"
             status_entry = state.session_status_messages.get(status_key)
 
-            # Stage 1: T-60 min -> send ONE status message (SILENT)
-            if 0 < delta_min <= 60 and status_entry is None:
+            # Stage 1: T-65 min -> send ONE status message (SILENT), then edit every minute when text changes
+            if 0 < delta_min <= 65:
                 rem_post = _prefix_post(
                     format_session_reminder_post(gp_name, sess_key, start_utc, int(round(delta_min))),
                     message_prefix,
                 )
-                if dry_run:
-                    report.posts_sent.append(f"[DRY-RUN] session_status(reminder) [SILENT] ({len(rem_post.text)} chars)")
-                    report.planned_posts.append(rem_post)
-                else:
-                    res = send_plain_fn(rem_post.text, disable_notification=True)
-                    if res.ok and res.message_id is not None:
-                        _record_msg_id(state, res.message_id)
-                        _bump_health_post(state, silent=True)
-                        state.session_status_messages[status_key] = {
-                            "message_id": res.message_id,
-                            "stage": "reminder",
-                        }
-                        state_changed = True
-                        report.posts_sent.append(f"session_status(reminder) [SILENT] (message_id={res.message_id})")
-                    elif res.delivery_uncertain:
-                        state.session_status_messages[status_key] = {"message_id": None, "stage": "reminder"}
-                        state_changed = True
-
-            # Stage 2: 0 to 15 min after start -> EDIT status message to "🟢 <Session> is LIVE"
-            elif -15 <= delta_min <= 0:
-                if status_entry is None or status_entry.get("stage") == "reminder":
-                    live_post = _prefix_post(format_session_live_post(gp_name, sess_key), message_prefix)
-                    msg_id = status_entry.get("message_id") if status_entry else None
+                if status_entry is None:
                     if dry_run:
-                        action = f"EDIT #{msg_id}" if msg_id else "SEND"
-                        report.posts_sent.append(f"[DRY-RUN] session_status(live/{action}) [SILENT]")
+                        report.posts_sent.append(f"[DRY-RUN] session_status(reminder) [SILENT] ({len(rem_post.text)} chars)")
+                        report.planned_posts.append(rem_post)
+                    else:
+                        res = send_plain_fn(rem_post.text, disable_notification=True)
+                        if res.ok and res.message_id is not None:
+                            _record_msg_id(state, res.message_id)
+                            _bump_health_post(state, silent=True)
+                            state.session_status_messages[status_key] = {
+                                "message_id": res.message_id,
+                                "stage": "reminder",
+                                "last_text": rem_post.text,
+                            }
+                            state_changed = True
+                            report.posts_sent.append(f"session_status(reminder) [SILENT] (message_id={res.message_id})")
+                        elif res.delivery_uncertain:
+                            state.session_status_messages[status_key] = {
+                                "message_id": None,
+                                "stage": "reminder",
+                                "last_text": rem_post.text,
+                            }
+                            state_changed = True
+                elif status_entry.get("stage") == "reminder" and status_entry.get("last_text") != rem_post.text:
+                    msg_id = status_entry.get("message_id")
+                    if dry_run:
+                        report.posts_sent.append(f"[DRY-RUN] session_status(countdown/EDIT #{msg_id}) [SILENT]")
+                        report.planned_posts.append(rem_post)
+                    elif msg_id is not None:
+                        edit_res = edit_plain_fn(msg_id, rem_post.text)
+                        if edit_res.ok or edit_res.delivery_uncertain:
+                            status_entry["last_text"] = rem_post.text
+                            state_changed = True
+                            report.posts_sent.append(f"session_status(countdown/EDITED) [SILENT] (message_id={msg_id})")
+
+            # Stage 2: During session (0 to dur_min) -> EDIT status message with live elapsed/remaining time
+            elif -dur_min < delta_min <= 0:
+                mins_in = max(0, int(round(-delta_min)))
+                mins_left = max(0, dur_min - mins_in)
+                live_post = _prefix_post(
+                    format_session_live_post(gp_name, sess_key, minutes_in=mins_in, minutes_left=mins_left),
+                    message_prefix,
+                )
+                msg_id = status_entry.get("message_id") if status_entry else None
+                if status_entry is None:
+                    # Only send fresh LIVE message if within 15 min of start
+                    if delta_min >= -15:
+                        if dry_run:
+                            report.posts_sent.append("[DRY-RUN] session_status(live/SEND) [SILENT]")
+                            report.planned_posts.append(live_post)
+                        else:
+                            res = send_plain_fn(live_post.text, disable_notification=True)
+                            if res.ok and res.message_id is not None:
+                                _record_msg_id(state, res.message_id)
+                                _bump_health_post(state, silent=True)
+                                state.session_status_messages[status_key] = {
+                                    "message_id": res.message_id,
+                                    "stage": "live",
+                                    "last_text": live_post.text,
+                                }
+                                state_changed = True
+                                report.posts_sent.append(f"session_status(live) [SILENT] (message_id={res.message_id})")
+                elif status_entry.get("last_text") != live_post.text:
+                    if dry_run:
+                        report.posts_sent.append(f"[DRY-RUN] session_status(live/EDIT #{msg_id}) [SILENT]")
                         report.planned_posts.append(live_post)
                     elif msg_id is not None:
                         edit_res = edit_plain_fn(msg_id, live_post.text)
                         if edit_res.ok or edit_res.delivery_uncertain:
-                            state.session_status_messages[status_key]["stage"] = "live"
+                            status_entry["stage"] = "live"
+                            status_entry["last_text"] = live_post.text
                             state_changed = True
                             report.posts_sent.append(f"session_status(live/EDITED) [SILENT] (message_id={msg_id})")
-                    else:
-                        # No earlier reminder msg -> send fresh live status msg
-                        res = send_plain_fn(live_post.text, disable_notification=True)
-                        if res.ok and res.message_id is not None:
-                            _record_msg_id(state, res.message_id)
-                            _bump_health_post(state, silent=True)
-                            state.session_status_messages[status_key] = {"message_id": res.message_id, "stage": "live"}
-                            state_changed = True
-                            report.posts_sent.append(f"session_status(live) [SILENT] (message_id={res.message_id})")
 
             # Stage 3: At session end (start + duration) -> EDIT status message to "🏁 <Session> finished"
             elif delta_min <= -dur_min and status_entry is not None and status_entry.get("stage") != "finished":
@@ -723,7 +759,8 @@ def run_poll(
                 elif msg_id is not None:
                     edit_res = edit_plain_fn(msg_id, fin_post.text)
                     if edit_res.ok or edit_res.delivery_uncertain:
-                        state.session_status_messages[status_key]["stage"] = "finished"
+                        status_entry["stage"] = "finished"
+                        status_entry["last_text"] = fin_post.text
                         state_changed = True
                         report.posts_sent.append(f"session_status(finished/EDITED) [SILENT] (message_id={msg_id})")
 
@@ -1190,51 +1227,69 @@ def run_poll(
         else:
             report.errors.append(f"FIA doc group failed: {doc_res.error}")
 
-    # Part C #10: Official F1 YouTube Highlight Videos (link preview ENABLED)
+    # Part C #10 + Polish 3 #3: Official F1 YouTube Videos (ALL videos + Shorts, max 4/run, link preview ON)
     seen_vids = set(state.posted_youtube_videos)
+    yt_posted_count = 0
     for vid in reversed(yt_videos):
         if vid.video_id in seen_vids:
             continue
-        if not is_f1_highlight_video(vid):
+        if yt_posted_count >= MAX_YOUTUBE_POSTS_PER_RUN:
+            # Leave remaining videos unmarked so the next run picks them up
+            break
+
+        if vid.video_id in state.youtube_shorts_cache:
+            is_short = state.youtube_shorts_cache[vid.video_id]
+        else:
+            is_short = check_short_fn(vid.video_id)
+            if not dry_run:
+                state.youtube_shorts_cache[vid.video_id] = is_short
+                state_changed = True
+
+        if is_short and not use_shorts:
             if not dry_run:
                 state.posted_youtube_videos.append(vid.video_id)
                 seen_vids.add(vid.video_id)
                 state_changed = True
             continue
 
-        is_loud_hl = is_race_highlight_video(vid) and not is_quiet_hours_eat(now_utc)
-        hl_html = _apply_prefix_to_html(format_highlight_html(vid), message_prefix)
-        notif = "LOUD" if is_loud_hl else "SILENT"
+        is_loud_yt = is_loud_youtube_video(vid, is_short=is_short) and not is_quiet_hours_eat(now_utc)
+        yt_html = _apply_prefix_to_html(format_highlight_html(vid, is_short=is_short), message_prefix)
+        notif = "LOUD" if is_loud_yt else "SILENT"
+        post_type = "youtube_short" if is_short else "youtube_video"
+
         if dry_run:
-            report.posts_sent.append(f"[DRY-RUN] youtube_highlight [{notif}] ({vid.title})")
+            report.posts_sent.append(f"[DRY-RUN] {post_type} [{notif}] ({vid.title})")
             report.planned_posts.append(
                 TelegramPost(
-                    post_type="youtube_highlight",
-                    text=hl_html,
-                    disable_notification=not is_loud_hl,
+                    post_type=post_type,
+                    text=yt_html,
+                    disable_notification=not is_loud_yt,
                 )
             )
+            yt_posted_count += 1
             continue
 
         res = send_plain_fn(
-            hl_html,
-            disable_notification=not is_loud_hl,
+            yt_html,
+            disable_notification=not is_loud_yt,
             enable_link_preview=True,
         )
         if res.ok:
             _record_msg_id(state, res.message_id)
-            _bump_health_post(state, silent=not is_loud_hl)
+            _bump_health_post(state, silent=not is_loud_yt)
             state.posted_youtube_videos.append(vid.video_id)
             seen_vids.add(vid.video_id)
             state_changed = True
-            report.posts_sent.append(f"youtube_highlight [{notif}] (message_id={res.message_id}, {vid.title})")
+            yt_posted_count += 1
+            report.posts_sent.append(f"{post_type} [{notif}] (message_id={res.message_id}, {vid.title})")
         elif res.delivery_uncertain:
             state.posted_youtube_videos.append(vid.video_id)
             seen_vids.add(vid.video_id)
             state_changed = True
-            report.posts_sent.append(f"youtube_highlight [DELIVERY UNCERTAIN] ({vid.title})")
+            yt_posted_count += 1
+            report.posts_sent.append(f"{post_type} [DELIVERY UNCERTAIN] ({vid.title})")
         else:
-            report.errors.append(f"Failed sending YouTube highlight {vid.video_id}: {res.error}")
+            report.errors.append(f"Failed sending YouTube video {vid.video_id}: {res.error}")
 
     # Phase 3c OpenF1 hook (Practice, Session Recaps + Deleted Laps, Tyre Strategy, Pre-Season Testing)
     if openf1_hook_fn is not None:

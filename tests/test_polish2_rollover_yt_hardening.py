@@ -117,7 +117,8 @@ def test_session_status_message_lifecycle_send_edit_live_edit_finished(tmp_path:
     run_poll(now=datetime(2026, 3, 13, 3, 0, tzinfo=timezone.utc), **common_kwargs)
     assert send_plain.call_count == 1
     assert edit_plain.call_count == 0
-    assert load_state(sp).session_status_messages["2026-R2-fp1"] == {"message_id": 888, "stage": "reminder"}
+    entry = load_state(sp).session_status_messages["2026-R2-fp1"]
+    assert entry["message_id"] == 888 and entry["stage"] == "reminder"
 
     # 2. T+5 min -> EDITS message #888 to LIVE (no new message!)
     run_poll(now=datetime(2026, 3, 13, 3, 35, tzinfo=timezone.utc), **common_kwargs)

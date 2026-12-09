@@ -9,14 +9,20 @@ import subprocess
 import time
 
 from bot.f1_data import F1DataError, fetch_season_schedule, normalize_jolpica_schedule
-from bot.formatter import _parse_iso_utc
+from bot.formatter import (
+    _parse_iso_utc,
+    format_session_finished_post,
+    format_session_live_post,
+    format_session_reminder_post,
+)
 from bot.openf1_hook import SESSION_DURATION_MIN, make_openf1_hook
 from bot.runner import run_poll
 from bot.state import DEFAULT_STATE_PATH
+from bot.telegram import edit_message_text, send_message
 
 logger = logging.getLogger(__name__)
 
-WATCH_LEAD_MINUTES = 10
+WATCH_LEAD_MINUTES = 70
 WATCH_TRAIL_MINUTES = 90
 WATCH_POLL_INTERVAL_SECONDS = 60
 WATCH_MAX_RUNTIME_SECONDS = int(5.5 * 3600)  # Stay safely inside GitHub Actions 6h job limit
@@ -111,3 +117,68 @@ def run_with_watcher(
             commit_and_push_state(state_path)
 
     return 0
+
+
+def run_countdown_demo(
+    *,
+    lead_minutes: int = 5,
+    duration_minutes: int = 3,
+    tick_seconds: int = 60,
+) -> tuple[int | None, int]:
+    """Run a live countdown demo in the channel prefixed '🔁 DEMO · '.
+
+    Returns (message_id, edit_count).
+    """
+    prefix = "🔁 DEMO · "
+    now_utc = datetime.now(timezone.utc)
+    start_utc = now_utc + timedelta(minutes=lead_minutes)
+
+    first_text = prefix + format_session_reminder_post("", "Demo Session", start_utc, lead_minutes).text
+    res = send_message(first_text, disable_notification=True)
+    if not res.ok or res.message_id is None:
+        raise RuntimeError(f"Failed sending demo countdown message: {res.error}")
+
+    msg_id = res.message_id
+    last_text = first_text
+    edits = 0
+    print(f"[T-{lead_minutes}m] SENT message_id={msg_id}: {first_text}")
+
+    # Countdown ticks: lead-1 down to 1
+    for mins_left in range(lead_minutes - 1, 0, -1):
+        time.sleep(tick_seconds)
+        new_text = prefix + format_session_reminder_post("", "Demo Session", start_utc, mins_left).text
+        if new_text != last_text:
+            er = edit_message_text(msg_id, new_text)
+            if er.ok:
+                edits += 1
+                last_text = new_text
+                print(f"[T-{mins_left}m] EDITED #{edits}: {new_text}")
+            else:
+                print(f"[T-{mins_left}m] EDIT ERROR: {er.error}")
+
+    # LIVE ticks: 0 in .. duration-1 in
+    for mins_in in range(0, duration_minutes):
+        time.sleep(tick_seconds)
+        rem = duration_minutes - mins_in
+        new_text = prefix + format_session_live_post("", "Demo Session", minutes_in=mins_in, minutes_left=rem).text
+        if new_text != last_text:
+            er = edit_message_text(msg_id, new_text)
+            if er.ok:
+                edits += 1
+                last_text = new_text
+                print(f"[T+{mins_in}m] EDITED #{edits}: {new_text}")
+            else:
+                print(f"[T+{mins_in}m] EDIT ERROR: {er.error}")
+
+    # Finished tick
+    time.sleep(tick_seconds)
+    fin_text = prefix + format_session_finished_post("", "Demo Session").text
+    if fin_text != last_text:
+        er = edit_message_text(msg_id, fin_text)
+        if er.ok:
+            edits += 1
+            print(f"[END] EDITED #{edits}: {fin_text}")
+        else:
+            print(f"[END] EDIT ERROR: {er.error}")
+
+    return msg_id, edits

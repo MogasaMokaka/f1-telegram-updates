@@ -178,46 +178,66 @@ def extract_deleted_lap_rows(
     return rows
 
 
-def _doc_incident_group_key(doc: FIADocument) -> str | None:
-    """Return a grouping key for summons/decision docs referring to the same car pair."""
-    cars = extract_cars_from_text(doc.title)
-    if len(cars) < 2:
-        return None
+def _doc_incident_meta(doc: FIADocument) -> tuple[str, str, set[str]]:
+    """Return (gp_key, kind, car_numbers_set) for incident grouping."""
+    cars = set(extract_cars_from_text(doc.title))
     t = doc.title.lower()
-    kind = "summons" if "summons" in t else (
-        "decision" if any(k in t for k in ("decision", "infringement", "penalty")) else "other"
+    kind = (
+        "summons"
+        if "summons" in t
+        else (
+            "decision"
+            if any(k in t for k in ("decision", "infringement", "penalty", "penalties"))
+            else "other"
+        )
     )
     gp = doc.grand_prix.lower().replace(" grand prix", "").strip()
-    return f"{gp}|{kind}|{','.join(cars)}"
+    return gp, kind, cars
 
 
 def group_incident_fia_docs(docs: list[FIADocument]) -> list[list[FIADocument]]:
-    """Group FIA docs about the same incident (same car pair) published within 15 min."""
-    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    """Group FIA docs in the same GP/kind within 15 min when they share ANY car number."""
+    from datetime import datetime as _dt, timezone as _tz
 
     def _pub_dt(d: FIADocument) -> _dt | None:
         m = re.search(r"(\d{2})\.(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})", d.published or "")
         if not m:
             return None
-        return _dt(2000 + int(m.group(3)), int(m.group(2)), int(m.group(1)), int(m.group(4)), int(m.group(5)), tzinfo=_tz.utc)
+        return _dt(
+            2000 + int(m.group(3)),
+            int(m.group(2)),
+            int(m.group(1)),
+            int(m.group(4)),
+            int(m.group(5)),
+            tzinfo=_tz.utc,
+        )
 
     groups: list[list[FIADocument]] = []
-    group_meta: list[tuple[str | None, _dt | None]] = []
+    # Each group stores (gp, kind, union_of_cars, list_of_pub_dts)
+    group_meta: list[tuple[str, str, set[str], list[_dt]]] = []
 
     for doc in docs:
-        key = _doc_incident_group_key(doc)
+        gp, kind, cars = _doc_incident_meta(doc)
         dt = _pub_dt(doc)
         placed = False
-        if key is not None:
-            for idx, (g_key, g_dt) in enumerate(group_meta):
-                if g_key == key:
-                    if dt is None or g_dt is None or abs((dt - g_dt).total_seconds()) <= 15 * 60:
+        if cars and kind in ("summons", "decision"):
+            for idx, (g_gp, g_kind, g_cars, g_dts) in enumerate(group_meta):
+                if g_gp == gp and g_kind == kind and (cars & g_cars):
+                    within_window = (
+                        dt is None
+                        or not g_dts
+                        or any(abs((dt - existing_dt).total_seconds()) <= 15 * 60 for existing_dt in g_dts)
+                    )
+                    if within_window:
                         groups[idx].append(doc)
+                        g_cars.update(cars)
+                        if dt is not None:
+                            g_dts.append(dt)
                         placed = True
                         break
         if not placed:
             groups.append([doc])
-            group_meta.append((key, dt))
+            group_meta.append((gp, kind, set(cars), [dt] if dt is not None else []))
     return groups
 
 

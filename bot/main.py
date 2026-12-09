@@ -36,7 +36,7 @@ from bot.replay import ReplaySummary, cleanup_replay, run_replay
 from bot.runner import RunReport, run_poll, send_rate_limited_bot_status
 from bot.simulator import run_simulation
 from bot.telegram import TelegramError, send_document, send_message, send_rich_message
-from bot.watcher import run_with_watcher
+from bot.watcher import run_countdown_demo, run_with_watcher
 
 
 def _fetch_all_posts() -> list[TelegramPost]:
@@ -277,6 +277,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Send one silent test '🛠 Bot status' alert to the channel.",
     )
     parser.add_argument(
+        "--demo-countdown",
+        action="store_true",
+        help="Run a live 8-minute Demo Session countdown (5 min before + 3 min live + finished) in the channel.",
+    )
+    parser.add_argument(
         "--watch",
         action="store_true",
         help="With --run, stay in a 60s watcher loop if a session starts within 10 minutes.",
@@ -299,6 +304,11 @@ def main(argv: list[str] | None = None) -> int:
         help="With --dry-run or --send, also include the N most recent official F1 FIA documents.",
     )
     args = parser.parse_args(argv)
+
+    if args.demo_countdown:
+        msg_id, edits = run_countdown_demo(lead_minutes=5, duration_minutes=3, tick_seconds=60)
+        print(f"Countdown demo complete: message_id={msg_id}, total_edits={edits}")
+        return 0
 
     if args.test_status_alert:
         res = send_rate_limited_bot_status("TestAlert", "health_check", force=True)

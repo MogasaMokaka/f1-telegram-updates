@@ -32,6 +32,7 @@ class SendResult:
     delivery_uncertain: bool = False
     used_rich: bool = False
     fallback_reason: str | None = None
+    retry_after: int | None = None
 
 
 def _load_credentials() -> tuple[str, str]:
@@ -57,7 +58,14 @@ def _parse_telegram_response(response: requests.Response, *, used_rich: bool = F
 
     if not response.ok or not data.get("ok"):
         description = data.get("description") or f"HTTP {response.status_code} error"
-        return SendResult(ok=False, error=str(description), used_rich=used_rich)
+        params = data.get("parameters") or {}
+        retry_after = int(params["retry_after"]) if str(params.get("retry_after", "")).isdigit() else None
+        return SendResult(
+            ok=False,
+            error=str(description),
+            used_rich=used_rich,
+            retry_after=retry_after,
+        )
 
     result_obj = data.get("result")
     if isinstance(result_obj, list):
@@ -360,7 +368,9 @@ def edit_message_text(
     timeout: int = SEND_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
 ) -> SendResult:
-    """Edit an existing plain HTML message in place via editMessageText."""
+    """Edit an existing plain HTML message in place via editMessageText (handles 429 retry_after)."""
+    import time as _time
+
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/editMessageText"
     payload: dict[str, Any] = {
@@ -371,19 +381,26 @@ def edit_message_text(
         "link_preview_options": {"is_disabled": True},
     }
     client = session or requests
-    try:
-        resp = client.post(url, json=payload, timeout=timeout)
-    except requests.Timeout:
-        return SendResult(
-            ok=False,
-            error=f"editMessageText timed out after {timeout}s — delivery uncertain.",
-            delivery_uncertain=True,
-        )
-    except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
+    for attempt in range(2):
+        try:
+            resp = client.post(url, json=payload, timeout=timeout)
+        except requests.Timeout:
+            return SendResult(
+                ok=False,
+                error=f"editMessageText timed out after {timeout}s — delivery uncertain.",
+                delivery_uncertain=True,
+            )
+        except requests.RequestException as exc:
+            safe_msg = str(exc).replace(token, "[REDACTED]")
+            return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
 
-    return _parse_telegram_response(resp, used_rich=False)
+        res = _parse_telegram_response(resp, used_rich=False)
+        if res.ok or res.retry_after is None or attempt == 1:
+            return res
+        logger.warning("Telegram 429 on editMessageText; sleeping %ss (retry_after).", res.retry_after)
+        _time.sleep(res.retry_after)
+
+    return SendResult(ok=False, error="editMessageText failed after 429 retry.")
 
 
 def send_media_group(
@@ -524,3 +541,10 @@ def stickers_enabled() -> bool:
     """Return True if ENABLE_STICKERS=true in environment or .env."""
     load_dotenv()
     return os.getenv("ENABLE_STICKERS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def include_shorts_enabled() -> bool:
+    """Return True if INCLUDE_SHORTS=true in environment or .env (default True)."""
+    load_dotenv()
+    raw = os.getenv("INCLUDE_SHORTS", "true").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
