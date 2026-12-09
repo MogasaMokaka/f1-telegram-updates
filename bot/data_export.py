@@ -353,8 +353,10 @@ def build_calendar_and_next_exports(
     calendar_data: dict[str, Any] | None,
     now_utc: datetime,
     updated_at: str,
+    *,
+    season_races: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Build calendar.json and next.json (sessions in UTC and EAT)."""
+    """Build calendar.json and next.json (sessions in UTC and EAT, plus winners on past rounds)."""
     if not calendar_data:
         return None, None
     cal = _as_normalized_calendar(calendar_data)
@@ -362,11 +364,26 @@ def build_calendar_and_next_exports(
     if not events_raw:
         return None, None
 
+    season_str = str(cal.get("season") or "")
+    winners_by_round: dict[int, tuple[str, str]] = {}
+    for r in season_races or []:
+        if str(r.get("season") or "") != season_str:
+            continue
+        rn_s = str(r.get("round") or "")
+        results = r.get("Results") or []
+        if rn_s.isdigit() and results:
+            w = results[0]
+            w_name = _format_driver_full_name(w.get("Driver") or {})
+            w_team = _full_team_name(str((w.get("Constructor") or {}).get("name") or ""))
+            winners_by_round[int(rn_s)] = (w_name, w_team)
+
     events_out: list[dict[str, Any]] = []
     next_event_out: dict[str, Any] | None = None
     for ev in events_raw:
-        ev_item = {
-            "round": ev.get("round"),
+        rnd_val = ev.get("round")
+        winner_info = winners_by_round.get(int(rnd_val)) if rnd_val is not None else None
+        ev_item: dict[str, Any] = {
+            "round": rnd_val,
             "name": str(ev.get("name") or ""),
             "venue": str(ev.get("venue") or ""),
             "circuit": str(ev.get("circuit") or ""),
@@ -376,13 +393,15 @@ def build_calendar_and_next_exports(
             "tbc": bool(ev.get("tbc")),
             "sessions": _format_sessions_utc_eat(ev.get("sessions") or {}),
         }
+        if winner_info is not None:
+            ev_item["winner"] = winner_info[0]
+            ev_item["winner_team"] = winner_info[1]
         events_out.append(ev_item)
         if next_event_out is None:
             end_dt = _event_end_utc(ev)
             if end_dt is not None and end_dt >= now_utc:
                 next_event_out = ev_item
 
-    season_str = str(cal.get("season") or "")
     cal_payload = {
         "season": season_str,
         "events": events_out,
@@ -429,7 +448,9 @@ def export_site_data(
         _write_json_atomic(output_dir / "last_race.json", last_race_payload)
         written.append("last_race.json")
 
-    cal_payload, next_payload = build_calendar_and_next_exports(calendar_data, now, updated_at)
+    cal_payload, next_payload = build_calendar_and_next_exports(
+        calendar_data, now, updated_at, season_races=season_races
+    )
     if cal_payload is not None:
         _write_json_atomic(output_dir / "calendar.json", cal_payload)
         written.append("calendar.json")

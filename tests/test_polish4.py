@@ -74,14 +74,14 @@ def test_source_gating_and_openf1_window(tmp_path: Path) -> None:
     st = BotState(
         active_season="2026",
         source_last_checked={
-            "calendar": "2026-12-09T11:30:00Z",  # 30m ago (< 6h)
+            "calendar": "2026-12-09T11:40:00Z",  # 20m ago (< 30m)
             "jolpica": "2026-12-09T11:30:00Z",  # 30m ago (< 6h)
             "fia": "2026-12-09T11:50:00Z",  # 10m ago (< 30m)
             "youtube": "2026-12-09T11:30:00Z",  # 30m ago (< 60m)
         },
         cached_active_calendar={"season": "2027", "events": []},
     )
-    assert is_source_due(st, "calendar", now, 360) is False
+    assert is_source_due(st, "calendar", now, 30) is False
     assert is_source_due(st, "fia", now, 30) is False
     assert is_source_due(st, "youtube", now, 60) is False
 

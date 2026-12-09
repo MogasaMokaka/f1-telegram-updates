@@ -10,6 +10,11 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from bot.calendar_diff import (
+    diff_calendars,
+    format_schedule_change_post,
+    format_session_times_confirmed_post,
+)
 from bot.charts import (
     render_championship_progression_chart,
     render_constructors_progression_chart,
@@ -363,13 +368,13 @@ def run_poll(
     youtube_ok = True
     checked_sources_now: list[str] = []
 
-    # 1. Calendar (once every 6h; always on baseline or if no cached calendar)
+    # 1. Calendar (every 30 min; always on baseline or if no cached calendar)
     t0 = time.monotonic()
     cal_due = (
         is_baseline
         or not respect_source_gates
         or gate_state.cached_active_calendar is None
-        or is_source_due(gate_state, "calendar", now_utc, 360)
+        or is_source_due(gate_state, "calendar", now_utc, 30)
     )
     if cal_due and not _budget_exceeded():
         try:
@@ -1627,6 +1632,20 @@ def run_poll(
             except F1DataError as exc:
                 logger.warning("Could not build season review for %s: %s", sr_season, exc)
                 report.errors.append(str(exc))
+
+    # Phase 6C: Detect TBC -> confirmed session times & confirmed time changes
+    if cal_due and active_cal and state.cached_active_calendar:
+        confirmed_evs, sched_changes = diff_calendars(state.cached_active_calendar, active_cal)
+        if confirmed_evs:
+            conf_post = format_session_times_confirmed_post(confirmed_evs)
+            if conf_post and _emit_posts([conf_post]):
+                state.cached_active_calendar = active_cal
+                state_changed = True
+        for ch_gp, ch_sk, old_i, new_i in sched_changes:
+            ch_post = format_schedule_change_post(ch_gp, ch_sk, old_i, new_i)
+            if _emit_posts([ch_post]):
+                state.cached_active_calendar = active_cal
+                state_changed = True
 
     # Calendar hash changed (skip if replay baseline locks calendar)
     if (

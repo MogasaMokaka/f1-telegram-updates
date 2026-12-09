@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>F1 Updates Dashboard</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-icon">🏎</span>
+      <div>
+        <h1>F1 Updates</h1>
+        <p id="updated-label" class="subtitle">Loading season data…</p>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tab-bar" role="tablist" aria-label="Dashboard sections">
+    <button class="tab-btn active" data-tab="standings" role="tab" aria-selected="true">Standings</button>
+    <button class="tab-btn" data-tab="next" role="tab" aria-selected="false">Next</button>
+    <button class="tab-btn" data-tab="results" role="tab" aria-selected="false">Results</button>
+    <button class="tab-btn" data-tab="calendar" role="tab" aria-selected="false">Calendar</button>
+    <button class="tab-btn" data-tab="stats" role="tab" aria-selected="false">Stats</button>
+  </nav>
+
+  <main id="app-content" class="app-main" aria-live="polite">
+    <div class="loading-card">Loading Formula 1 data…</div>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

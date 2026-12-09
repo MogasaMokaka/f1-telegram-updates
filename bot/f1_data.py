@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 from typing import Any, TypedDict
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 class DriverInfo(TypedDict, total=False):
@@ -323,6 +326,95 @@ def normalize_sportstimes_calendar(data: dict[str, Any], season: int | str) -> d
     return {"season": str(season), "source": "sportstimes", "events": events}
 
 
+def _has_real_session_times(ev: dict[str, Any]) -> bool:
+    if ev.get("tbc"):
+        return False
+    sessions = ev.get("sessions") or {}
+    return any("T" in str(v) for v in sessions.values())
+
+
+def merge_season_calendars(
+    jolpica_cal: dict[str, Any] | None,
+    sportstimes_cal: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge Jolpica and sportstimes calendars; prefer real times (Jolpica on conflict)."""
+    if jolpica_cal and not sportstimes_cal:
+        return jolpica_cal
+    if sportstimes_cal and not jolpica_cal:
+        return sportstimes_cal
+    if not jolpica_cal and not sportstimes_cal:
+        return {"season": "", "source": "merged", "events": []}
+
+    assert jolpica_cal is not None and sportstimes_cal is not None
+    season = str(jolpica_cal.get("season") or sportstimes_cal.get("season") or "")
+
+    def _ev_key(ev: dict[str, Any]) -> str:
+        if ev.get("round") is not None:
+            return f"r:{ev['round']}"
+        return f"n:{str(ev.get('name') or '').strip().lower()}"
+
+    j_by_key = {_ev_key(ev): ev for ev in jolpica_cal.get("events", [])}
+    s_by_key = {_ev_key(ev): ev for ev in sportstimes_cal.get("events", [])}
+
+    merged_events: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for key in [*j_by_key.keys(), *s_by_key.keys()]:
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        jev = j_by_key.get(key)
+        sev = s_by_key.get(key)
+        if jev and not sev:
+            merged_events.append(dict(jev))
+            continue
+        if sev and not jev:
+            merged_events.append(dict(sev))
+            continue
+        assert jev is not None and sev is not None
+
+        j_real = _has_real_session_times(jev)
+        s_real = _has_real_session_times(sev)
+        base = dict(jev)
+        j_sessions: dict[str, str] = dict(jev.get("sessions") or {})
+        s_sessions: dict[str, str] = dict(sev.get("sessions") or {})
+
+        if j_real and s_real:
+            merged_sess = dict(s_sessions)
+            for sk, jv in j_sessions.items():
+                sv = s_sessions.get(sk)
+                if sv and "T" in str(jv) and "T" in str(sv) and str(jv) != str(sv):
+                    logger.info(
+                        "Calendar time mismatch for %s %s: Jolpica=%s vs sportstimes=%s (Jolpica)",
+                        base.get("name"),
+                        sk,
+                        jv,
+                        sv,
+                    )
+                merged_sess[sk] = jv
+            base["sessions"] = merged_sess
+            base["tbc"] = False
+        elif j_real:
+            base["sessions"] = j_sessions
+            base["tbc"] = False
+        elif s_real:
+            base["sessions"] = s_sessions
+            base["tbc"] = False
+            if sev.get("start_date"):
+                base["start_date"] = sev["start_date"]
+            if sev.get("end_date"):
+                base["end_date"] = sev["end_date"]
+            if sev.get("is_sprint"):
+                base["is_sprint"] = True
+        else:
+            base["sessions"] = j_sessions or s_sessions
+            base["tbc"] = True
+
+        merged_events.append(base)
+
+    merged_events.sort(key=lambda e: (e.get("start_date") or "9999-12-31", e.get("round") or 999))
+    return {"season": season, "source": "merged", "events": merged_events}
+
+
 def fetch_season_calendar(
     season: int,
     *,
@@ -330,25 +422,35 @@ def fetch_season_calendar(
     retries: int = DEFAULT_RETRIES,
     session: requests.Session | None = None,
 ) -> dict[str, Any]:
-    """Fetch a season calendar from Jolpica, falling back to sportstimes/f1 if empty/incomplete."""
+    """Fetch a season calendar from BOTH Jolpica and sportstimes/f1 and merge them."""
     jolpica_cal: dict[str, Any] | None = None
+    sportstimes_cal: dict[str, Any] | None = None
+    last_err: F1DataError | None = None
+
     try:
         raw = fetch_season_schedule(season, timeout=timeout, retries=retries, session=session)
-        jolpica_cal = normalize_jolpica_schedule(raw)
-        if len(jolpica_cal["events"]) >= MIN_COMPLETE_SEASON_ROUNDS:
-            return jolpica_cal
-    except F1DataError:
-        jolpica_cal = None
+        parsed_j = normalize_jolpica_schedule(raw)
+        if parsed_j.get("events"):
+            jolpica_cal = parsed_j
+    except F1DataError as exc:
+        last_err = exc
 
     try:
         st_raw = fetch_sportstimes_calendar(
             season, timeout=timeout, retries=retries, session=session
         )
-        return normalize_sportstimes_calendar(st_raw, season)
-    except F1DataError:
-        if jolpica_cal is not None:
-            return jolpica_cal
-        raise
+        parsed_s = normalize_sportstimes_calendar(st_raw, season)
+        if parsed_s.get("events"):
+            sportstimes_cal = parsed_s
+    except F1DataError as exc:
+        last_err = exc
+
+    if jolpica_cal is None and sportstimes_cal is None:
+        if last_err is not None:
+            raise last_err
+        return {"season": str(season), "source": "merged", "events": []}
+
+    return merge_season_calendars(jolpica_cal, sportstimes_cal)
 
 
 def fetch_last_race_results(

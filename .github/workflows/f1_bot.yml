@@ -16,6 +16,8 @@ jobs:
   poll:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    outputs:
+      site_changed: ${{ steps.commit.outputs.site_changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -42,7 +44,14 @@ jobs:
         run: python -m bot.main --run --watch --auto-git-push
 
       - name: Commit state.json and site/data if changed
+        id: commit
         run: |
+          SITE_CHANGED="false"
+          if ! git diff --quiet -- site/data || [ -n "$(git ls-files --others --exclude-standard site/data)" ]; then
+            SITE_CHANGED="true"
+          fi
+          echo "site_changed=${SITE_CHANGED}" >> "$GITHUB_OUTPUT"
+
           if ! git diff --quiet -- state.json site/data || [ -n "$(git ls-files --others --exclude-standard state.json site/data)" ]; then
             git add state.json
             if [ -d site/data ]; then git add site/data; fi
@@ -52,3 +61,30 @@ jobs:
           else
             echo "state.json and site/data unchanged; nothing to commit."
           fi
+
+  deploy_pages:
+    needs: poll
+    if: needs.poll.outputs.site_changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
