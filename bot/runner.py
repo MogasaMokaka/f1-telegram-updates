@@ -103,6 +103,7 @@ from bot.state import (
     is_source_due,
     load_state,
     make_round_ref,
+    prune_old_state,
     record_source_health,
     rollover_season,
     save_state,
@@ -347,10 +348,15 @@ def _update_pinned_standings_with_title(
     now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     if dry_run:
+        unpin_note = (
+            f" + UNPIN prev #{state.previous_season_pinned_standings_id}"
+            if state.pinned_standings_message_id is None and state.previous_season_pinned_standings_id is not None
+            else ""
+        )
         action = (
             f"EDIT pinned #{state.pinned_standings_message_id}"
             if state.pinned_standings_message_id
-            else "SEND+PIN"
+            else f"SEND+PIN{unpin_note}"
         )
         notif = "SILENT" if reply_post.disable_notification else "LOUD"
         report.posts_sent.append(f"[DRY-RUN] standings [{action}] ({len(standings_post.text)} chars)")
@@ -1789,6 +1795,7 @@ def run_poll(
                 )
             for d, _, _, _ in downloaded:
                 state.posted_fia_docs.append(d.pdf_url)
+                state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
             state_changed = True
             fia_posted_count += len(downloaded)
@@ -1806,6 +1813,7 @@ def run_poll(
         elif doc_res.delivery_uncertain:
             for d, _, _, _ in downloaded:
                 state.posted_fia_docs.append(d.pdf_url)
+                state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
             state_changed = True
             fia_posted_count += len(downloaded)
@@ -1832,6 +1840,7 @@ def run_poll(
         if not is_f1_highlight_video(vid):
             if not dry_run:
                 state.posted_youtube_videos.append(vid.video_id)
+                state.youtube_video_timestamps[vid.video_id] = now_iso
                 seen_vids.add(vid.video_id)
                 state_changed = True
             continue
@@ -1865,6 +1874,7 @@ def run_poll(
             _record_msg_id(state, res.message_id)
             _bump_health_post(state, silent=not is_loud_yt)
             state.posted_youtube_videos.append(vid.video_id)
+            state.youtube_video_timestamps[vid.video_id] = now_iso
             seen_vids.add(vid.video_id)
             state_changed = True
             yt_posted_count += 1
@@ -2000,6 +2010,9 @@ def run_poll(
 
     # Persist state ONLY when something changed OR on Monday weekly keepalive
     if not dry_run:
+        pruned = prune_old_state(state, now_utc)
+        if pruned > 0:
+            state_changed = True
         if state_changed:
             state.last_run = now_iso
             save_state(state, state_path)

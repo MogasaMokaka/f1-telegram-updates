@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from bot.f1_data import normalize_jolpica_schedule, normalize_sportstimes_calendar
+from bot.fia_documents import FIADocument
 from bot.formatter import _parse_iso_utc
+from bot.openf1_hook import make_openf1_hook
 from bot.runner import RunReport, run_poll
 from bot.state import BotState, compute_calendar_hashes, make_round_ref
 
@@ -131,6 +133,12 @@ def run_simulation(iso_datetime: str) -> RunReport:
     c_standings = _load_fixture("constructor_standings.json")
     base_results_list = base_race_results["MRData"]["RaceTable"]["Races"][0]["Results"]
 
+    # --- 2027 Season Rollover Simulation Branch ---
+    if sim_now_utc.year >= 2027:
+        return _run_2027_rollover_simulation(
+            sim_now_utc, schedule, cal_2027, base_race_results, d_standings, c_standings
+        )
+
     # Find the race weekend relevant to sim_now_utc
     races = schedule["MRData"]["RaceTable"]["Races"]
     target_race = races[1]  # default: Round 2 (Chinese GP, Sprint weekend)
@@ -241,4 +249,165 @@ def run_simulation(iso_datetime: str) -> RunReport:
         fetch_history_fn=_mock_history,
         fetch_weather_fn=_mock_weather,
         fetch_fia_docs_fn=lambda **_: [],
+    )
+
+
+def _run_2027_rollover_simulation(
+    sim_now_utc: datetime,
+    schedule_2026: dict[str, Any],
+    cal_2027_raw: dict[str, Any],
+    base_race_results: dict[str, Any],
+    d_standings_2026: dict[str, Any],
+    c_standings_2026: dict[str, Any],
+) -> RunReport:
+    """Simulate 2027 pre-season testing, Bahrain sprint weekend, and 2026->2027 rollover."""
+    cal_2027 = copy.deepcopy(cal_2027_raw)
+    for ev in cal_2027.get("events", []):
+        ev["tbc"] = False  # Confirmed 2027 schedule for simulation
+
+    # Ensure 2027 Pre-Season Testing event is present (24–26 Feb 2027)
+    has_testing = any("testing" in str(ev.get("name", "")).lower() for ev in cal_2027.get("events", []))
+    if not has_testing:
+        cal_2027["events"].insert(
+            0,
+            {
+                "round": None,
+                "name": "Pre-Season Testing",
+                "venue": "Sakhir",
+                "circuit": "Bahrain International Circuit",
+                "circuit_id": "bahrain",
+                "start_date": "2027-02-24",
+                "end_date": "2027-02-26",
+                "is_sprint": False,
+                "tbc": False,
+                "sessions": {},
+            },
+        )
+
+    bahrain_ev = next(
+        (ev for ev in cal_2027["events"] if ev.get("round") == 1),
+        cal_2027["events"][-1],
+    )
+    gp_start_utc, _ = _parse_iso_utc((bahrain_ev.get("sessions") or {}).get("gp"))
+    race_finished = bool(gp_start_utc and (sim_now_utc - gp_start_utc).total_seconds() >= 2 * 3600)
+
+    # Seed end-of-2026 state so 2026->2027 rollover runs cleanly
+    cal_hash, cal_struct_hash = compute_calendar_hashes(cal_2027)
+    sim_state = BotState(
+        active_season="2026",
+        posted_fia_docs=[],
+        last_race=make_round_ref("2026", 23),
+        last_qualifying=make_round_ref("2026", 23),
+        calendar_hash=cal_hash,
+        calendar_structure_hash=cal_struct_hash,
+        pinned_standings_message_id=36,
+        last_run=sim_now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+    # Mock OpenF1 testing Day 1 (24 Feb 2027) + Bahrain FP1 (12 Mar 2027)
+    mock_openf1_sessions = [
+        {
+            "session_key": 202701,
+            "session_type": "Testing",
+            "session_name": "Day 1",
+            "date_start": "2027-02-24T07:00:00+00:00",
+            "date_end": "2027-02-24T13:55:00+00:00",
+        },
+        {
+            "session_key": 202702,
+            "session_type": "Practice",
+            "session_name": "Practice 1",
+            "date_start": "2027-03-12T11:30:00+00:00",
+            "date_end": "2027-03-12T12:30:00+00:00",
+        },
+    ]
+    mock_drivers = [
+        {"driver_number": 12, "name_acronym": "ANT", "full_name": "Kimi ANTONELLI", "team_name": "Mercedes", "team_colour": "27F4D2"},
+        {"driver_number": 1, "name_acronym": "VER", "full_name": "Max VERSTAPPEN", "team_name": "Red Bull Racing", "team_colour": "3671C6"},
+        {"driver_number": 81, "name_acronym": "PIA", "full_name": "Oscar PIASTRI", "team_name": "McLaren", "team_colour": "FF8000"},
+    ]
+    mock_laps = [
+        {"driver_number": 12, "lap_number": 1, "lap_duration": 90.412, "date_start": "2027-02-24T10:00:00+00:00"},
+        {"driver_number": 1, "lap_number": 1, "lap_duration": 90.588, "date_start": "2027-02-24T10:05:00+00:00"},
+        {"driver_number": 81, "lap_number": 1, "lap_duration": 90.731, "date_start": "2027-02-24T10:10:00+00:00"},
+    ]
+    mock_bundles = {
+        202701: {"drivers": mock_drivers, "laps": mock_laps, "race_control": []},
+        202702: {"drivers": mock_drivers, "laps": mock_laps, "race_control": []},
+    }
+    openf1_hook = make_openf1_hook(
+        sessions_cache=mock_openf1_sessions,
+        session_data_cache=mock_bundles,
+    )
+
+    # 2027 Bahrain Round 1 race result + 2027 Round 1 standings (only after race finishes)
+    bahrain_meta = {
+        "season": "2027",
+        "round": "1",
+        "raceName": "Bahrain Grand Prix",
+        "date": "2027-03-14",
+        "Circuit": {
+            "circuitId": "bahrain",
+            "circuitName": "Bahrain International Circuit",
+            "Location": {"locality": "Sakhir", "country": "Bahrain"},
+        },
+    }
+    sim_race_2027 = (
+        _build_simulated_race_results(bahrain_meta, base_race_results)
+        if race_finished
+        else {"MRData": {"RaceTable": {"season": "2027", "Races": []}}}
+    )
+    d_stand_2027 = copy.deepcopy(d_standings_2026)
+    d_stand_2027["MRData"]["StandingsTable"]["season"] = "2027"
+    d_stand_2027["MRData"]["StandingsTable"]["StandingsLists"][0]["season"] = "2027"
+    d_stand_2027["MRData"]["StandingsTable"]["StandingsLists"][0]["round"] = "1"
+
+    c_stand_2027 = copy.deepcopy(c_standings_2026)
+    c_stand_2027["MRData"]["StandingsTable"]["season"] = "2027"
+    c_stand_2027["MRData"]["StandingsTable"]["StandingsLists"][0]["season"] = "2027"
+    c_stand_2027["MRData"]["StandingsTable"]["StandingsLists"][0]["round"] = "1"
+
+    # 2027 car map: Car 12 known in 2027, Car 99 unknown -> must display "Car 99" (never a 2026 driver!)
+    car_map_2027 = {"12": "Kimi Antonelli", "1": "Max Verstappen"}
+    mock_fia_docs = (
+        [
+            FIADocument(
+                title="Infringement - Car 12 & Car 99 - Track Limits",
+                grand_prix="2027 Bahrain Grand Prix",
+                doc_number="42",
+                published="14.03.27 19:30 CET",
+                pdf_url="https://www.fia.com/mock/2027_bahrain_doc42.pdf",
+            )
+        ]
+        if race_finished
+        else []
+    )
+
+    return run_poll(
+        force_baseline=False,
+        dry_run=True,
+        now=sim_now_utc,
+        initial_state_override=sim_state,
+        quali_split_delay=0.0,
+        enable_stickers_override=False,
+        skip_calendar_change_check=True,
+        respect_source_gates=False,
+        fetch_schedule_fn=lambda _: schedule_2026,
+        fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: car_map_2027,
+        fetch_openf1_car_map_fn=lambda _: car_map_2027,
+        fetch_youtube_fn=lambda: [],
+        fetch_race_fn=lambda: sim_race_2027,
+        fetch_qualifying_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
+        fetch_driver_standings_fn=lambda: d_stand_2027 if race_finished else d_standings_2026,
+        fetch_constructor_standings_fn=lambda: c_stand_2027 if race_finished else c_standings_2026,
+        fetch_fia_docs_fn=lambda **_: mock_fia_docs,
+        build_position_chart_fn=lambda *a, **kw: None,
+        build_quali_speed_chart_fn=lambda *a, **kw: None,
+        build_track_map_fn=lambda *a, **kw: None,
+        fetch_per_round_standings_fn=lambda *a, **kw: [],
+        fetch_season_races_qualis_fn=lambda *a, **kw: ([], []),
+        openf1_hook_fn=openf1_hook,
     )

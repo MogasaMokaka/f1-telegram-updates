@@ -15,6 +15,13 @@ SEND_TIMEOUT_SECONDS = 10
 DOCUMENT_TIMEOUT_SECONDS = 30
 
 _TELEGRAM_SESSION = requests.Session()
+_send_seq: int = 0
+
+
+def _bump_send_seq() -> None:
+    """Increment process-local send counter whenever a new channel message is sent."""
+    global _send_seq
+    _send_seq += 1
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +80,13 @@ def _parse_telegram_response(response: requests.Response, *, used_rich: bool = F
     result_obj = data.get("result")
     if isinstance(result_obj, list):
         ids = tuple(int(item["message_id"]) for item in result_obj if isinstance(item, dict) and "message_id" in item)
+        if ids:
+            _bump_send_seq()
         return SendResult(ok=True, message_id=ids[0] if ids else None, message_ids=ids, used_rich=used_rich)
     message_id = result_obj.get("message_id") if isinstance(result_obj, dict) else None
     ids = (int(message_id),) if message_id is not None else ()
+    if ids:
+        _bump_send_seq()
     return SendResult(ok=True, message_id=message_id, message_ids=ids, used_rich=used_rich)
 
 
@@ -717,12 +728,15 @@ def pin_and_try_delete_service_message(
     pin_fn: Any = None,
     delete_fn: Any = None,
 ) -> tuple[SendResult, bool]:
-    """Pin message_id silently and try deleting Telegram's 'pinned a message' service msg (id+1)."""
+    """Pin message_id silently and delete Telegram's 'pinned a message' service msg (id+1)
+    ONLY if this process has sent no other messages since the pin started.
+    """
     p_fn = pin_fn or pin_chat_message
     d_fn = delete_fn or delete_message
+    seq_before = _send_seq
     pin_res = p_fn(message_id, disable_notification=disable_notification)
     service_deleted = False
-    if pin_res.ok:
+    if pin_res.ok and _send_seq == seq_before:
         del_res = d_fn(message_id + 1)
         service_deleted = bool(del_res.ok)
     return pin_res, service_deleted

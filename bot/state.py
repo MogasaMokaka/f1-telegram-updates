@@ -66,6 +66,9 @@ class BotState:
     source_last_checked: dict[str, str] = field(default_factory=dict)
     cached_active_calendar: dict[str, Any] | None = None
     cached_per_round_standings: dict[str, Any] = field(default_factory=dict)
+    # Final polish: 13-month pruning timestamps
+    fia_doc_timestamps: dict[str, str] = field(default_factory=dict)
+    youtube_video_timestamps: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -112,6 +115,8 @@ class BotState:
             "source_last_checked": dict(self.source_last_checked),
             "cached_active_calendar": self.cached_active_calendar,
             "cached_per_round_standings": dict(self.cached_per_round_standings),
+            "fia_doc_timestamps": dict(self.fia_doc_timestamps),
+            "youtube_video_timestamps": dict(self.youtube_video_timestamps),
         }
 
     @classmethod
@@ -166,7 +171,86 @@ class BotState:
             },
             cached_active_calendar=data.get("cached_active_calendar"),
             cached_per_round_standings=dict(data.get("cached_per_round_standings") or {}),
+            fia_doc_timestamps={
+                str(k): str(v) for k, v in (data.get("fia_doc_timestamps") or {}).items()
+            },
+            youtube_video_timestamps={
+                str(k): str(v) for k, v in (data.get("youtube_video_timestamps") or {}).items()
+            },
         )
+
+
+def prune_old_state(
+    state: BotState,
+    now_utc: datetime,
+    *,
+    max_age_days: int = 395,
+) -> int:
+    """Drop seen FIA doc IDs, YouTube video IDs, and penalty point records older than 13 months."""
+    from datetime import timedelta
+
+    cutoff_dt = now_utc.astimezone(timezone.utc) - timedelta(days=max_age_days)
+    cutoff_date = cutoff_dt.date()
+    removed = 0
+
+    def _is_expired(iso_str: str | None) -> bool:
+        if not iso_str:
+            return False
+        try:
+            dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00")).astimezone(timezone.utc)
+            return dt < cutoff_dt
+        except ValueError:
+            return False
+
+    # 1. Prune FIA docs older than 13 months
+    kept_fia: list[str] = []
+    for url in state.posted_fia_docs:
+        ts = state.fia_doc_timestamps.get(url)
+        if _is_expired(ts):
+            state.fia_doc_timestamps.pop(url, None)
+            removed += 1
+        else:
+            kept_fia.append(url)
+    state.posted_fia_docs = kept_fia
+
+    # 2. Prune YouTube video IDs older than 13 months
+    kept_yt: list[str] = []
+    for vid in state.posted_youtube_videos:
+        ts = state.youtube_video_timestamps.get(vid)
+        if _is_expired(ts):
+            state.youtube_video_timestamps.pop(vid, None)
+            removed += 1
+        else:
+            kept_yt.append(vid)
+    state.posted_youtube_videos = kept_yt
+
+    # 3. Prune penalty point records older than 13 months
+    empty_drivers: list[str] = []
+    for drv, rec in list(state.penalty_points.items()):
+        entries = list(rec.get("entries") or [])
+        kept_entries = []
+        pruned_here = 0
+        for e in entries:
+            d_str = str(e.get("date") or "")[:10]
+            try:
+                ed = datetime.strptime(d_str, "%Y-%m-%d").date()
+                if ed < cutoff_date:
+                    pruned_here += 1
+                    continue
+            except ValueError:
+                pass
+            kept_entries.append(e)
+        if pruned_here > 0:
+            removed += pruned_here
+            rec["entries"] = kept_entries
+            if kept_entries:
+                rec["total_12m"] = sum(int(x.get("points") or 0) for x in kept_entries)
+            else:
+                empty_drivers.append(drv)
+    for drv in empty_drivers:
+        state.penalty_points.pop(drv, None)
+
+    return removed
 
 
 def is_source_due(

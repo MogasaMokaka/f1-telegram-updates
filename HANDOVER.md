@@ -1,0 +1,122 @@
+# F1 Telegram Updates Bot — Handover Guide
+
+## 1. Architecture & File Map
+
+```text
+f1-telegram-updates/
+├── .github/
+│   ├── dependabot.yml          # Weekly pip & github-actions dependency updates (max 3 PRs)
+│   └── workflows/f1_bot.yml    # 5-min cron + live session watcher + state.json auto-commit
+├── assets/tracks/              # Cached dark-mode circuit maps (<circuit_id>.png)
+├── bot/
+│   ├── main.py                 # CLI entrypoint (--run, --watch, --dry-run, --simulate, --replay, etc.)
+│   ├── runner.py               # Core polling pass, source gating, quiet hours, step timings, 90s budget
+│   ├── watcher.py              # 60s live session watcher loop + --demo-countdown
+│   ├── f1_data.py              # Jolpica Ergast API, sportstimes/f1 calendar fallback, Open-Meteo weather, circuit lap stats
+│   ├── fia_documents.py        # fia.com scraper, incident grouping, summons threading, Rich PDF summarizer
+│   ├── openf1.py               # OpenF1 REST client (<= 30 req/min rate limiter)
+│   ├── openf1_hook.py          # Practice results, session recaps + deleted laps, tyre strategy, testing, chart/map builders
+│   ├── charts.py               # Matplotlib 1280x720 dark-mode PNG charts + circuit track maps
+│   ├── extras.py               # Polls (12-option max), teammate battles, live channel description, penalty points tracker
+│   ├── formatter.py            # Telegram Rich Messages HTML + 34-char mobile <pre> fallback + quiet hours
+│   ├── youtube.py              # Official F1 YouTube RSS fetcher & 4-session F1 highlights filter
+│   ├── telegram.py             # Telegram Bot API client (Rich Messages, fallback, documents, media groups, polls, pins + service-msg guard)
+│   ├── state.py                # Atomic state.json persistence, season rollover, 13-month pruning, source health
+│   ├── simulator.py            # Fixture-backed --simulate harness (2026 & 2027 rollover)
+│   └── replay.py               # Historical race-week --replay engine (uses gitignored state_replay.json) + --cleanup-replay
+├── tests/                      # Pytest suite (62 tests) + saved JSON/HTML/PDF fixtures
+├── requirements.txt            # Exact pinned Python package versions
+└── state.json                  # Persistent bot state (committed by GitHub Actions on change)
+```
+
+## 2. Data Sources & Limits
+
+| Source | Purpose | Auth / Key | Rate Limit / Notes |
+|---|---|---|---|
+| **Jolpica** (`api.jolpi.ca/ergast/f1`) | Schedules, race/quali/sprint results, standings, drivers, history | None | Burst ~4 req/s; paginated fetches paced at 0.35s. 10s timeout, 2 retries. |
+| **sportstimes/f1** (GitHub raw, MIT) | Next-season calendar fallback when Jolpica is incomplete | None | Checked once every 6 hours. |
+| **OpenF1** (`api.openf1.org/v1`) | Practice laps, race control, stints, pit stops, positions, car data, location | None (free historical) | **Max 30 req/min** (enforced at 2.1s interval). Only queried within 6h after a session end. |
+| **Open-Meteo** (`api.open-meteo.com`) | Race-weekend weather forecast (+ archive API for replays) | None | Queried once on Thursday 09:00 EAT per race week. |
+| **FIA** (`www.fia.com`) | Official F1 stewards' decisions, summons, classifications, notes | None | Rolling index of latest GP. 10s scrape / 30s PDF timeout; max 5 docs per run. |
+| **YouTube RSS** (`youtube.com/feeds/videos.xml`) | Official Formula 1 channel (`UCB_qr75-ydFVKSF9Dmo6izg`) | None | Last 15 videos; max 4 posts per run. |
+| **Telegram Bot API** | Rich Messages, HTML, PDFs, Media Groups, Photos, Polls, Pins, Description | Bot token | 10s timeout (30s docs). Never retries on timeout (logs `"delivery uncertain"`). Handles `429 retry_after` on edits. |
+
+## 3. `state.json` Fields & Maintenance
+
+- **Season & Results:** `active_season`, `last_race`, `last_qualifying`, `last_sprint_qualifying`, `last_sprint`, `calendar_hash`, `calendar_structure_hash`.
+- **Deduplication Lists:** `posted_fia_docs`, `posted_youtube_videos`, `posted_previews`, `posted_weather`, `posted_grids`, `posted_recaps`, `posted_title_fights`, `posted_practices`, `posted_session_recaps`, `posted_strategies`, `posted_testing_days`, `posted_charts`, `posted_teammate_battles`.
+- **Live UI State:** `pinned_standings_message_id`, `previous_season_pinned_standings_id`, `session_status_messages`, `fia_summons_threads`, `active_polls`, `last_channel_description`, `description_permission_missing`.
+- **Trackers & Caches:** `penalty_points`, `last_penalty_summary_month`, `cached_per_round_standings`, `cached_active_calendar`, `source_last_checked`, `fia_doc_timestamps`, `youtube_video_timestamps`.
+- **Health & Keepalive:** `last_run`, `last_weekly_post_date`, `last_countdown_date`, `last_health_post_date`, `health_stats`, `source_status`, `error_alert_timestamps`.
+- **Automatic Pruning:** Every write drops seen FIA doc IDs, YouTube video IDs, and penalty point records older than **13 months (395 days)**.
+- **Local-Only Files (gitignored):** `.env`, `state_replay.json`, `.run_cache.json`.
+
+## 4. Secrets & Repository Variables (Names Only)
+
+- **GitHub Secrets / `.env`:**
+  - `TELEGRAM_BOT_TOKEN` — Telegram Bot API token
+  - `TELEGRAM_CHANNEL_ID` — Target channel ID
+- **GitHub Repository Variables / `.env`:**
+  - `ENABLE_STICKERS` — `"true"` to send silent animated stickers before Q3/SQ3 pole, race result, and champion posts.
+
+## 5. Common CLI Commands
+
+Run from `C:\Users\mokaka\f1-telegram-updates` using `.venv\Scripts\python.exe`:
+
+```powershell
+# Safe dry-run of one polling pass (no Telegram sends, no state.json write)
+.venv\Scripts\python.exe -m bot.main --run --dry-run
+
+# Initialize/reset baseline without posting anything
+.venv\Scripts\python.exe -m bot.main --baseline
+
+# Fixture-backed time simulation (always dry-run)
+.venv\Scripts\python.exe -m bot.main --simulate "2027-02-24T17:00+03:00"
+.venv\Scripts\python.exe -m bot.main --simulate "2027-03-12T13:00"
+.venv\Scripts\python.exe -m bot.main --simulate "2027-03-14T20:00+03:00"
+
+# Historical race-week replay (uses separate state_replay.json)
+.venv\Scripts\python.exe -m bot.main --replay 2026-10-05 2026-10-12 --dry-run
+.venv\Scripts\python.exe -m bot.main --replay 2026-10-05 2026-10-12
+.venv\Scripts\python.exe -m bot.main --cleanup-replay
+
+# Live 10-minute countdown demo (pin, ticking countdown, est. laps, unpin)
+.venv\Scripts\python.exe -m bot.main --demo-countdown
+
+# Run full test suite
+.venv\Scripts\python.exe -m pytest -v
+```
+
+## 6. Pausing & Resuming Automation
+
+```powershell
+# Pause all scheduled GitHub Actions runs
+gh workflow disable f1_bot.yml
+
+# Resume scheduled runs
+gh workflow enable f1_bot.yml
+
+# Trigger a single manual run and watch it
+gh workflow run f1_bot.yml
+gh run watch
+```
+
+## 7. Common Failures & Fixes
+
+- **Telegram `429 Too Many Requests`:** `edit_message_text` automatically sleeps `retry_after` seconds and retries once.
+- **Telegram Rich Message rejected:** Automatically logs the error and falls back to the 34-char `<pre>` HTML post.
+- **Telegram timeout (`delivery uncertain`):** Intentionally does **not** retry to avoid duplicate channel posts; marks the item seen and logs a warning.
+- **`setChatDescription` permission error:** Logs once, sets `description_permission_missing: true` in `state.json`, and skips future description updates. To re-enable after granting *Change Channel Info*, set `description_permission_missing` to `false` in `state.json`.
+- **FIA index timeout:** Automatically falls back to the direct F1 championship documents URL; if FIA is completely down, that source is skipped for the run and other sources continue.
+- **OpenF1 data delayed:** Polls for up to 6 hours after a session ends before giving up cleanly.
+- **Unhandled error in GitHub Actions:** Posts a silent `🛠 Bot status: <ErrorType> in <step>` alert (max 1/hour per error type) with the GitHub Actions run URL and zero secrets/tracebacks.
+
+## 8. Next Live Checkpoints
+
+1. **24 February 2027 — Pre-Season Testing Day 1 (Sakhir):**
+   - Season rollover automatically triggers from `2026` → `2027` (resets per-season round pointers, preserves 2026 pinned standings until Round 1 finishes).
+   - End of each testing day posts `🧪 Testing day N complete (2027)` from OpenF1.
+2. **12–14 March 2027 — 2027 Bahrain Grand Prix (Round 1, Sprint Weekend):**
+   - Monday 8 Mar 09:00 EAT: Bahrain track map + Race Week Preview.
+   - Thursday 11 Mar 09:00 EAT: Bahrain weather forecast.
+   - Fri–Sun 12–14 Mar: Live pinned countdowns, FP1, SQ1/SQ2/SQ3, Sprint, Q1/Q2/Q3 + Winner Poll, Race (with estimated laps), **new 2027 Standings pinned & 2026 Standings unpinned**, charts, Teammate Battles, DOTD Poll, and 2027 car-number mapping (falls back to `Car N` if a rookie number isn't published yet).
