@@ -342,6 +342,7 @@ def run_replay(
 
     # Pre-fetch Jolpica per-round standings (progression chart) & full season races/qualis (teammate battles)
     per_round_standings = fetch_per_round_driver_standings(season, target_round)
+    time.sleep(1.0)
     try:
         season_races_all, season_qualis_all = fetch_season_all_races_and_qualis(season, target_round)
     except F1DataError:
@@ -551,6 +552,7 @@ def run_replay(
             fia_max_remaining=fia_remaining,
             quali_split_delay=0.0 if dry_run else 5.0,
             skip_calendar_change_check=True,
+            skip_intermediate_countdown_edits=True,
             fetch_schedule_fn=lambda _: schedule_raw,
             fetch_calendar_fn=lambda _: next_cal or active_cal,
             fetch_drivers_fn=lambda _: car_map,

@@ -448,6 +448,7 @@ def run_poll(
     enable_stickers_override: bool | None = None,
     include_shorts_override: bool | None = None,
     skip_calendar_change_check: bool = False,
+    skip_intermediate_countdown_edits: bool = False,
     enable_phase5_extras: bool | None = None,
     # Injectable hooks for testing, simulation, and replay
     fetch_schedule_fn: Callable[[str | int], dict[str, Any]] = fetch_season_schedule,
@@ -868,7 +869,11 @@ def run_poll(
                                 "last_text": rem_post.text,
                             }
                             state_changed = True
-                elif status_entry.get("stage") == "reminder" and status_entry.get("last_text") != rem_post.text:
+                elif (
+                    not skip_intermediate_countdown_edits
+                    and status_entry.get("stage") == "reminder"
+                    and status_entry.get("last_text") != rem_post.text
+                ):
                     msg_id = status_entry.get("message_id")
                     if dry_run:
                         report.posts_sent.append(f"[DRY-RUN] session_status(countdown/EDIT #{msg_id}) [SILENT]")
@@ -907,7 +912,10 @@ def run_poll(
                                 }
                                 state_changed = True
                                 report.posts_sent.append(f"session_status(live) [SILENT] (message_id={res.message_id})")
-                elif status_entry.get("last_text") != live_post.text:
+                elif (
+                    status_entry.get("stage") != "live"
+                    or (not skip_intermediate_countdown_edits and status_entry.get("last_text") != live_post.text)
+                ):
                     if dry_run:
                         report.posts_sent.append(f"[DRY-RUN] session_status(live/EDIT #{msg_id}) [SILENT]")
                         report.planned_posts.append(live_post)

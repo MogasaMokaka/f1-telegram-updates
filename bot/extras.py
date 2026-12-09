@@ -201,11 +201,15 @@ def compute_teammate_battles(
 
 def fetch_season_all_races_and_qualis(season: int | str, max_round: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch season race results and qualifying results up to max_round from Jolpica (paginated)."""
+    import time as _time
+
     races: list[dict[str, Any]] = []
     qualis: list[dict[str, Any]] = []
     try:
-        # Jolpica returns up to 100 rows per page; fetch in pages of 100
+        # Jolpica returns up to 100 rows per page; fetch in pages of 100 with gentle pacing
         for offset in range(0, max_round * 24, 100):
+            if offset > 0:
+                _time.sleep(0.35)
             data = _fetch_json(f"{season}/results.json", params={"limit": 100, "offset": offset})
             mr = data.get("MRData", {})
             batch = mr.get("RaceTable", {}).get("Races", [])
@@ -218,8 +222,11 @@ def fetch_season_all_races_and_qualis(season: int | str, max_round: int) -> tupl
     except F1DataError:
         pass
 
+    _time.sleep(0.5)
     try:
         for offset in range(0, max_round * 24, 100):
+            if offset > 0:
+                _time.sleep(0.35)
             data = _fetch_json(f"{season}/qualifying.json", params={"limit": 100, "offset": offset})
             mr = data.get("MRData", {})
             batch = mr.get("RaceTable", {}).get("Races", [])
@@ -443,7 +450,7 @@ def fetch_per_round_driver_standings(season: int | str, up_to_round: int) -> lis
     out: list[tuple[int, list[dict[str, Any]]]] = []
     for rnd in range(1, max(1, int(up_to_round)) + 1):
         if rnd > 1 and up_to_round > 4:
-            _time.sleep(0.15)
+            _time.sleep(0.35)
         try:
             data = fetch_round_driver_standings(season, rnd)
             s_lists = data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
