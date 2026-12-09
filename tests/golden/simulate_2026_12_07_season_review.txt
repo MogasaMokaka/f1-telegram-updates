@@ -1,0 +1,181 @@
+[DRY-RUN] Posts (10):
+  - [DRY-RUN] monday_recap_countdown [SILENT] (486 chars)
+  - [DRY-RUN] sticker_trophy
+  - [DRY-RUN] season_review_headline
+  - [DRY-RUN] season_review_drivers_chart
+  - [DRY-RUN] season_review_constructors_chart
+  - [DRY-RUN] season_review_stats
+  - [DRY-RUN] season_review_highlights
+  - [DRY-RUN] next_race [LOUD] (155 chars)
+  - [DRY-RUN] calendar [LOUD] (885 chars)
+  - [DRY-RUN] channel_description [SILENT] (🏎 F1 Updates · Next: Bahrain GP (Sprint) in 95d · Leader: ANT 442 pts)
+Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s(skipped) | total=0.53s
+========================================================================
+SIM/DRY POST #1 [monday_recap_countdown] [SILENT] — 486 chars
+========================================================================
+📝 <b>Weekend Recap — Abu Dhabi Grand Prix</b>
+🏆 <b>Winner:</b> Max Verstappen
+⏱ <b>Pole:</b> Max Verstappen
+⚡ <b>Fastest Lap:</b> Max Verstappen (1:27.335)
+👑 <b>Championship Leader:</b> Andrea Kimi Antonelli (442 pts)
+
+🏁 <b>Next: Bahrain Grand Prix in 95 days</b>
+📅 12–14 Mar • Sprint: <b>Yes</b>
+
+🩺 <b>Weekly Bot Health (Last 7 Days)</b>
+• Runs: <b>1</b> | Posts: <b>0</b> (0 loud, 0 silent) | Errors: <b>0</b>
+• Sources: Jolpica: ok | OpenF1: ok | FIA: ok | YouTube: ok | Telegram: ok
+
+========================================================================
+SIM/DRY POST #2 [sticker_trophy] [SILENT] — 18 chars
+========================================================================
+🏁 [sticker_trophy]
+
+========================================================================
+SIM/DRY POST #3 [season_review_headline] [LOUD] — 364 chars
+========================================================================
+🏆 <b>2026 Formula 1 Season Review</b>
+
+👑 <b>Drivers' Champion:</b> Andrea Kimi Antonelli (Mercedes)
+   442 pts • 10 wins (+101 over Max Verstappen)
+
+🏗 <b>Constructors' Champion:</b> Mercedes
+   736 pts • 13 wins (+191 over Ferrari)
+
+📊 1 Grands Prix • 1 race winners • 1 pole-sitters
+<i>Full charts, season stats, movers &amp; teammate battles in replies below.</i>
+
+========================================================================
+SIM/DRY POST #4 [season_review_drivers_chart] [SILENT] — 49 chars
+========================================================================
+📈 2026 Drivers' Championship Progression (Top 10)
+
+========================================================================
+SIM/DRY POST #5 [season_review_constructors_chart] [SILENT] — 45 chars
+========================================================================
+🏗 2026 Constructors' Championship Progression
+
+========================================================================
+SIM/DRY POST #6 [season_review_stats] [SILENT] — 1051 chars | rich=3062 chars
+========================================================================
+📊 <b>2026 Season Stats</b>
+
+<b>Drivers (Wins / Poles / Podiums / DNFs)</b>
+<pre>Drv  W  Pol  Pod  DNF
+---  -  ---  ---  ---
+VER  1    1    1    0
+ANT  0    0    1    0
+PIA  0    0    1    0
+RUS  0    0    0    0
+NOR  0    0    0    0
+HAM  0    0    0    0
+LEC  0    0    0    0
+HAD  0    0    0    0
+LAW  0    0    0    0
+GAS  0    0    0    0
+LIN  0    0    0    1
+COL  0    0    0    0
+BEA  0    0    0    0
+BOR  0    0    0    1
+HUL  0    0    0    0
+SAI  0    0    0    0
+ALO  0    0    0    0
+ALB  0    0    0    0
+BOT  0    0    0    1
+CAM  0    0    0    0
+PER  0    0    0    0
+STR  0    0    0    0</pre>
+
+<b>Teams (Wins / Podiums / Poles)</b>
+<pre>Team          W  Pod  Pol
+------------  -  ---  ---
+Red Bull      1    1    1
+Mercedes      0    1    0
+McLaren       0    1    0
+Ferrari       0    0    0
+Racing Bulls  0    0    0
+Alpine        0    0    0
+Haas          0    0    0
+Audi          0    0    0
+Williams      0    0    0
+Aston Martin  0    0    0
+Cadillac      0    0    0</pre>
+
+🏗 <b>Best Team:</b> Red Bull (1 wins, 1 podiums)
+
+========================================================================
+SIM/DRY POST #7 [season_review_highlights] [SILENT] — 776 chars | rich=1625 chars
+========================================================================
+🔍 <b>2026 Season Highlights</b>
+
+<b>Biggest Movers vs 2025</b>
+📈 Andrea Kimi Antonelli: +80 pts (362 → 442)
+📈 Oliver Bearman: +10 pts (14 → 24)
+📈 Gabriel Bortoleto: +10 pts (5 → 15)
+📉 Max Verstappen: -45 pts (386 → 341)
+
+<b>⚔️ Teammate Battle Winners</b>
+<pre>Team        Pair        Q    R
+----------  ----------  ---  ---
+Alpine      GAS vs COL  1–0  1–0
+Aston Mart  ALO vs STR  1–0  1–0
+Audi        HUL vs BOR  1–0  0–0
+Cadillac    PER vs BOT  0–0  0–0
+Ferrari     HAM vs LEC  1–0  1–0
+Haas        BEA vs CAM  1–0  1–0
+McLaren     PIA vs NOR  1–0  1–0
+Mercedes    ANT vs RUS  1–0  1–0
+Racing Bul  LAW vs LIN  0–0  0–0
+Red Bull    VER vs HAD  1–0  1–0
+Williams    SAI vs ALB  1–0  1–0</pre>
+
+⚠️ <b>Penalty Points (Tracked since Dec 2026):</b> No penalty points recorded yet.
+
+========================================================================
+SIM/DRY POST #8 [next_race] [LOUD] — 155 chars | rich=177 chars
+========================================================================
+🏁 <b>The 2026 F1 season is over.</b>
+🗓 <b>Next Event: 2027 Bahrain Grand Prix (Round 1)</b>
+📍 12–14 Mar • Sakhir ⚡ Sprint Weekend
+
+<i>Session times TBC</i>
+
+========================================================================
+SIM/DRY POST #9 [calendar] [LOUD] — 885 chars | rich=2463 chars
+========================================================================
+📅 <b>2027 Formula 1 Calendar (24 Rounds)</b>
+
+<pre>Rd Grand Prix    Dates         S
+-- ------------- ------------- -
+ 1 Bahrain       12–14 Mar     ✓
+ 2 Saudi Arabian 19–21 Mar
+ 3 Australian    02–04 Apr     ✓
+ 4 Japanese      09–11 Apr     ✓
+ 5 Chinese       16–18 Apr
+ 6 Miami         30 Apr–02 May
+ 7 Canadian      21–23 May     ✓
+ 8 Monaco        04–06 Jun     ✓
+ 9 Portuguese    18–20 Jun
+10 British       02–04 Jul     ✓
+11 Austrian      09–11 Jul
+12 Belgian       23–25 Jul
+13 Hungarian     30 Jul–01 Aug
+14 Italian       03–05 Sep     ✓
+15 Spanish       10–12 Sep
+16 Azerbaijan    24–26 Sep
+17 Turkish       01–03 Oct
+18 Singapore     08–10 Oct
+19 United States 22–24 Oct
+20 Mexican       29–31 Oct
+21 Brazilian     05–07 Nov     ✓
+22 Las Vegas     19–21 Nov
+23 Qatar         03–05 Dec     ✓
+24 Abu Dhabi     10–12 Dec     ✓</pre>
+
+<i>S = Sprint Weekend • Session times TBC</i>
+
+========================================================================
+SIM/DRY POST #10 [channel_description] [SILENT] — 69 chars
+========================================================================
+🏎 F1 Updates · Next: Bahrain GP (Sprint) in 95d · Leader: ANT 442 pts
+

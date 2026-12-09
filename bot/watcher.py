@@ -64,23 +64,33 @@ def find_active_watch_window_end(now_utc: datetime) -> datetime | None:
 
 
 def commit_and_push_state(state_path: Path = DEFAULT_STATE_PATH) -> None:
-    """Commit and push state.json immediately after a post batch to prevent crash duplicates."""
+    """Commit and push state.json (+ site/data) immediately after a post batch."""
     repo_dir = str(state_path.parent)
+    site_data_dir = state_path.parent / "site" / "data"
+    paths_to_check = [state_path.name]
+    if site_data_dir.exists():
+        paths_to_check.append("site/data")
     try:
         diff = subprocess.run(
-            ["git", "-C", repo_dir, "diff", "--quiet", "--", state_path.name],
+            ["git", "-C", repo_dir, "diff", "--quiet", "--", *paths_to_check],
             check=False,
         )
-        if diff.returncode == 0:
+        untracked = subprocess.run(
+            ["git", "-C", repo_dir, "ls-files", "--others", "--exclude-standard", *paths_to_check],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if diff.returncode == 0 and not untracked.stdout.strip():
             return
-        subprocess.run(["git", "-C", repo_dir, "add", state_path.name], check=True)
+        subprocess.run(["git", "-C", repo_dir, "add", *paths_to_check], check=True)
         subprocess.run(
             ["git", "-C", repo_dir, "commit", "-m", "Update state [skip ci]"],
             check=True,
         )
         subprocess.run(["git", "-C", repo_dir, "pull", "--rebase"], check=True)
         subprocess.run(["git", "-C", repo_dir, "push"], check=True)
-        logger.info("Committed and pushed state.json after post batch.")
+        logger.info("Committed and pushed state.json and site/data after post batch.")
     except subprocess.SubprocessError as exc:
         logger.warning("Could not commit/push state.json during watcher loop: %s", exc)
 

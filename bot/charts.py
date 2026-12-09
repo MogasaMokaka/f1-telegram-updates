@@ -13,6 +13,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from bot.formatter import _short_team_name
+
 ASSETS_TRACKS_DIR = Path(__file__).resolve().parent.parent / "assets" / "tracks"
 
 BG_COLOR = "#0D1117"
@@ -399,6 +401,82 @@ def render_championship_progression_chart(
     ax.set_xlabel("Round", color=TEXT_COLOR, fontsize=12)
     ax.set_ylabel("Points", color=TEXT_COLOR, fontsize=12)
     ax.set_xlim(rounds[0] - 0.3, rounds[-1] + 2.4)
+    ax.set_xticks(rounds)
+    return _finish_png(fig)
+
+
+def render_constructors_progression_chart(
+    season: str | int,
+    per_round_standings: list[tuple[int, list[dict[str, Any]]]],
+) -> bytes | None:
+    """Cumulative championship points per round for all constructors."""
+    if len(per_round_standings) < 2:
+        return None
+
+    per_round_standings = sorted(per_round_standings, key=lambda x: x[0])
+    latest_entries = per_round_standings[-1][1]
+    if not latest_entries:
+        return None
+
+    team_ids: list[str] = []
+    team_meta: dict[str, dict[str, str]] = {}
+    for entry in latest_entries:
+        con = entry.get("Constructor") or {}
+        cid = str(con.get("constructorId") or "")
+        if not cid:
+            continue
+        name = _short_team_name(str(con.get("name") or cid))
+        color = FALLBACK_TEAM_COLORS.get(cid, "#58A6FF")
+        team_ids.append(cid)
+        team_meta[cid] = {"name": name, "color": color}
+
+    if not team_ids:
+        return None
+
+    rounds = [r for r, _ in per_round_standings]
+    pts_series: dict[str, list[float]] = {cid: [] for cid in team_ids}
+    for _, entries in per_round_standings:
+        by_id = {
+            str((e.get("Constructor") or {}).get("constructorId") or ""): float(
+                e.get("points") or 0
+            )
+            for e in entries
+        }
+        for cid in team_ids:
+            pts_series[cid].append(by_id.get(cid, 0.0))
+
+    fig, ax = _new_figure()
+    for cid in team_ids:
+        info = team_meta[cid]
+        ys = pts_series[cid]
+        ax.plot(
+            rounds,
+            ys,
+            color=info["color"],
+            linewidth=2.4,
+            marker="o",
+            markersize=3.5,
+        )
+        ax.text(
+            rounds[-1] + 0.25,
+            ys[-1],
+            f"{info['name']} ({int(ys[-1])})",
+            color=info["color"],
+            fontsize=9.2,
+            va="center",
+            fontweight="bold",
+        )
+
+    ax.set_title(
+        f"{season} F1 Constructors' Championship Progression",
+        color=TEXT_COLOR,
+        fontsize=16,
+        fontweight="bold",
+        pad=12,
+    )
+    ax.set_xlabel("Round", color=TEXT_COLOR, fontsize=12)
+    ax.set_ylabel("Points", color=TEXT_COLOR, fontsize=12)
+    ax.set_xlim(rounds[0] - 0.3, rounds[-1] + 3.2)
     ax.set_xticks(rounds)
     return _finish_png(fig)
 

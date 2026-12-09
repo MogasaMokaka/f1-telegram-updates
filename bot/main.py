@@ -8,13 +8,26 @@ import sys
 
 from dotenv import load_dotenv
 
+from bot.charts import (
+    render_championship_progression_chart,
+    render_constructors_progression_chart,
+)
+from bot.data_export import DEFAULT_SITE_DATA_DIR, export_site_data
+from bot.extras import (
+    fetch_per_round_constructor_standings,
+    fetch_per_round_driver_standings,
+    fetch_season_all_races_and_qualis,
+)
 from bot.f1_data import (
     F1DataError,
     fetch_constructor_standings,
     fetch_driver_standings,
+    fetch_last_qualifying_results,
     fetch_last_race_results,
+    fetch_last_sprint_results,
     fetch_season_calendar,
     fetch_season_schedule,
+    normalize_jolpica_schedule,
 )
 from bot.fia_documents import (
     FIADocument,
@@ -34,8 +47,18 @@ from bot.formatter import (
 from bot.openf1_hook import make_openf1_hook
 from bot.replay import ReplaySummary, cleanup_replay, run_replay
 from bot.runner import RunReport, run_poll, send_rate_limited_bot_status
+from bot.season_review import build_season_review_bundle, send_season_review_sequence
 from bot.simulator import run_simulation
-from bot.telegram import TelegramError, send_document, send_message, send_rich_message
+from bot.state import DEFAULT_STATE_PATH, BotState, load_state, save_state
+from bot.telegram import (
+    TelegramError,
+    send_document,
+    send_message,
+    send_photo,
+    send_rich_message,
+    send_sticker,
+    stickers_enabled,
+)
 from bot.watcher import run_countdown_demo, run_with_watcher
 
 
@@ -254,6 +277,134 @@ def _send_all(
     return 1 if had_error else 0
 
 
+def _run_export_data_cli() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    schedule = fetch_season_schedule("current")
+    season_str = str(schedule.get("MRData", {}).get("RaceTable", {}).get("season") or "2026")
+    cal = normalize_jolpica_schedule(schedule)
+    try:
+        next_season = int(season_str) + 1 if season_str.isdigit() else 2027
+        next_cal = fetch_season_calendar(next_season)
+        # If current season is finished, export next season's calendar for next.json / calendar.json
+        cal_for_export = next_cal if next_cal and next_cal.get("events") else cal
+    except F1DataError:
+        cal_for_export = cal
+
+    d_stand = fetch_driver_standings(season_str)
+    c_stand = fetch_constructor_standings(season_str)
+    last_race = fetch_last_race_results()
+    last_quali = fetch_last_qualifying_results()
+    try:
+        last_sprint = fetch_last_sprint_results()
+    except F1DataError:
+        last_sprint = None
+
+    races_list = last_race.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    max_round = int(races_list[0]["round"]) if races_list else len(cal.get("events", []))
+    s_races, s_qualis = fetch_season_all_races_and_qualis(season_str, max_round)
+
+    written = export_site_data(
+        output_dir=DEFAULT_SITE_DATA_DIR,
+        driver_standings_data=d_stand,
+        constructor_standings_data=c_stand,
+        last_race_data=last_race,
+        last_quali_data=last_quali,
+        last_sprint_data=last_sprint,
+        calendar_data=cal_for_export,
+        season_races=s_races,
+        season_qualis=s_qualis,
+        season_label=season_str,
+    )
+    print(f"Exported {len(written)} files to {DEFAULT_SITE_DATA_DIR}: {', '.join(written)}")
+    return 0
+
+
+def _run_season_review_cli(season: str, *, dry_run: bool = False) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    state = load_state(DEFAULT_STATE_PATH) or BotState()
+    if not dry_run and season in state.posted_season_reviews:
+        print(f"Season review for {season} already recorded in state.json; refusing to duplicate.")
+        return 0
+
+    schedule = fetch_season_schedule(season)
+    races_sched = schedule.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    total_rounds = len(races_sched) or 23
+
+    d_stand = fetch_driver_standings(season)
+    c_stand = fetch_constructor_standings(season)
+    prev_ds = None
+    if season.isdigit():
+        try:
+            prev_ds = fetch_driver_standings(int(season) - 1)
+        except F1DataError:
+            prev_ds = None
+
+    s_races, s_qualis = fetch_season_all_races_and_qualis(season, total_rounds)
+    bundle = build_season_review_bundle(
+        season,
+        d_stand,
+        c_stand,
+        s_races,
+        s_qualis,
+        prev_driver_standings_data=prev_ds,
+        penalty_points_tracker=state.penalty_points,
+    )
+    if bundle is None:
+        print(f"Could not build season review for {season}: missing standings.", file=sys.stderr)
+        return 1
+
+    per_round_d = fetch_per_round_driver_standings(season, total_rounds)
+    per_round_c = fetch_per_round_constructor_standings(season, total_rounds)
+    d_png = render_championship_progression_chart(season, per_round_d) if per_round_d else None
+    c_png = render_constructors_progression_chart(season, per_round_c) if per_round_c else None
+
+    res = send_season_review_sequence(
+        bundle,
+        drivers_chart_png=d_png,
+        constructors_chart_png=c_png,
+        dry_run=dry_run,
+        use_stickers=stickers_enabled() or True,
+        send_sticker_fn=send_sticker,
+        send_plain_fn=send_message,
+        send_rich_fn=send_rich_message,
+        send_photo_fn=send_photo,
+    )
+
+    prefix = "[DRY-RUN] " if dry_run else ""
+    print(f"{prefix}Season Review {season} ({len(res.sent_items)} items):")
+    for lbl, mid in res.sent_items:
+        print(f"  - {lbl}: message_id={mid}")
+    if res.errors:
+        print(f"Errors ({len(res.errors)}):", file=sys.stderr)
+        for err in res.errors:
+            print(f"  - {err}", file=sys.stderr)
+    if dry_run:
+        divider = "=" * 72
+        for idx, post in enumerate(res.planned_posts, start=1):
+            notif = "SILENT" if post.disable_notification else "LOUD"
+            print(divider)
+            print(f"REVIEW POST #{idx} [{post.post_type}] [{notif}] — {len(post.text)} chars")
+            print(divider)
+            print(post.text)
+            print()
+        return 0
+
+    if res.ok:
+        state.posted_season_reviews.append(season)
+        state.pending_season_review = None
+        for _, mid in res.sent_items:
+            if mid is not None and mid not in state.sent_message_ids:
+                state.sent_message_ids.append(mid)
+        save_state(state, DEFAULT_STATE_PATH)
+        print(f"Recorded '{season}' in state.json posted_season_reviews.")
+        return 0 if not res.errors else 1
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -333,7 +484,25 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="With --dry-run or --send, also include the N most recent official F1 FIA documents.",
     )
+    parser.add_argument(
+        "--season-review",
+        type=str,
+        default=None,
+        metavar="SEASON",
+        help="Build and post (or --dry-run) the full Season Review for SEASON (e.g. 2026).",
+    )
+    parser.add_argument(
+        "--export-data",
+        action="store_true",
+        help="Export current season data to site/data/*.json.",
+    )
     args = parser.parse_args(argv)
+
+    if args.export_data:
+        return _run_export_data_cli()
+
+    if args.season_review:
+        return _run_season_review_cli(args.season_review, dry_run=args.dry_run)
 
     if args.demo_countdown:
         msg_id, edits, svc_deleted = run_countdown_demo(

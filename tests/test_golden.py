@@ -44,6 +44,7 @@ def _run_cli(*args: str) -> str:
         ("simulate_2027_02_24.txt", ("--simulate", "2027-02-24T17:00+03:00")),
         ("simulate_2027_03_12.txt", ("--simulate", "2027-03-12T13:00+03:00")),
         ("simulate_2027_03_14.txt", ("--simulate", "2027-03-14T20:00+03:00")),
+        ("simulate_2026_12_07_season_review.txt", ("--simulate", "2026-12-07T09:00+03:00")),
     ],
 )
 def test_golden_cli_outputs(golden_file: str, cli_args: tuple[str, ...]) -> None:

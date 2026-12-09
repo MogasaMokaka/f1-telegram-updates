@@ -7,7 +7,12 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from bot.f1_data import F1DataError, _fetch_json, fetch_round_driver_standings
+from bot.f1_data import (
+    F1DataError,
+    _fetch_json,
+    fetch_round_constructor_standings,
+    fetch_round_driver_standings,
+)
 from bot.formatter import (
     TelegramPost,
     _compute_movers,
@@ -483,6 +488,26 @@ def fetch_per_round_driver_standings(
             s_lists = data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
             if s_lists and s_lists[0].get("DriverStandings"):
                 out.append((rnd, list(s_lists[0]["DriverStandings"])))
+        except F1DataError:
+            continue
+    return out
+
+
+def fetch_per_round_constructor_standings(
+    season: int | str, up_to_round: int
+) -> list[tuple[int, list[dict[str, Any]]]]:
+    """Fetch Jolpica ConstructorStandings list after each round 1..up_to_round."""
+    import time as _time
+
+    out: list[tuple[int, list[dict[str, Any]]]] = []
+    for rnd in range(1, max(1, int(up_to_round)) + 1):
+        if rnd > 1 and up_to_round > 4:
+            _time.sleep(0.35)
+        try:
+            data = fetch_round_constructor_standings(season, rnd)
+            s_lists = data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+            if s_lists and s_lists[0].get("ConstructorStandings"):
+                out.append((rnd, list(s_lists[0]["ConstructorStandings"])))
         except F1DataError:
             continue
     return out

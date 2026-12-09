@@ -247,13 +247,59 @@ def run_simulation(iso_datetime: str) -> RunReport:
             "pole": "Oscar Piastri (McLaren)",
         }
 
+    # If simulating the day after the final round at >= 09:00 EAT, seed pending_season_review
+    is_post_finale_review = False
+    if target_round >= len(races) and race_finished:
+        race_dt, _ = _parse_iso_utc(
+            f"{target_race.get('date')}T{target_race.get('time', '13:00:00Z')}"
+        )
+        if race_dt is not None and (sim_now_utc - race_dt).total_seconds() >= 15 * 3600:
+            is_post_finale_review = True
+            sim_state.last_race = make_round_ref(target_season, target_round)
+            sim_state.last_qualifying = make_round_ref(target_season, target_round)
+            sim_state.pending_season_review = {
+                "season": target_season,
+                "trigger_after_utc": sim_now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "total_rounds": len(races),
+            }
+
+    def _mock_prev_standings(_year: int | str) -> dict[str, Any]:
+        prev = copy.deepcopy(d_standings)
+        s_lists = prev.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+        if s_lists:
+            for idx, entry in enumerate(s_lists[0].get("DriverStandings", [])):
+                pts = float(entry.get("points") or 0)
+                delta = -80 if idx == 0 else (45 if idx == 1 else -10)
+                entry["points"] = str(max(0, int(pts + delta)))
+        return prev
+
+    def _mock_per_round_d(_yr: int | str, _max_r: int) -> list[tuple[int, list[dict[str, Any]]]]:
+        s_lists = d_standings.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+        entries = list(s_lists[0].get("DriverStandings", [])) if s_lists else []
+        if not entries:
+            return []
+        half = copy.deepcopy(entries)
+        for e in half:
+            e["points"] = str(int(float(e.get("points") or 0) * 0.5))
+        return [(1, half), (len(races), entries)]
+
+    def _mock_per_round_c(_yr: int | str, _max_r: int) -> list[tuple[int, list[dict[str, Any]]]]:
+        c_lists = c_standings.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+        entries = list(c_lists[0].get("ConstructorStandings", [])) if c_lists else []
+        if not entries:
+            return []
+        half = copy.deepcopy(entries)
+        for e in half:
+            e["points"] = str(int(float(e.get("points") or 0) * 0.5))
+        return [(1, half), (len(races), entries)]
+
     return run_poll(
         force_baseline=False,
         dry_run=True,  # ALWAYS forced True in --simulate
         now=sim_now_utc,
         initial_state_override=sim_state,
         quali_split_delay=0.0,
-        enable_stickers_override=False,
+        enable_stickers_override=is_post_finale_review,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_drivers_fn=lambda _: {},
@@ -268,6 +314,21 @@ def run_simulation(iso_datetime: str) -> RunReport:
         fetch_history_fn=_mock_history,
         fetch_weather_fn=_mock_weather,
         fetch_fia_docs_fn=lambda **_: [],
+        fetch_season_races_qualis_fn=(
+            (
+                lambda _s, _r: (
+                    sim_race_payload["MRData"]["RaceTable"]["Races"],
+                    sim_quali_payload["MRData"]["RaceTable"]["Races"],
+                )
+            )
+            if is_post_finale_review
+            else None
+        ),
+        fetch_per_round_standings_fn=_mock_per_round_d if is_post_finale_review else None,
+        fetch_per_round_constructor_standings_fn=(
+            _mock_per_round_c if is_post_finale_review else None
+        ),
+        fetch_prev_driver_standings_fn=_mock_prev_standings if is_post_finale_review else None,
     )
 
 

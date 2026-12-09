@@ -400,14 +400,15 @@ def fetch_last_sprint_results(
 
 
 def fetch_driver_standings(
+    season: str | int = "current",
     *,
     timeout: int = DEFAULT_TIMEOUT,
     retries: int = DEFAULT_RETRIES,
     session: requests.Session | None = None,
 ) -> dict[str, Any]:
-    """Fetch the current season driver championship standings."""
+    """Fetch driver championship standings for a season (default: 'current')."""
     return _fetch_json(
-        "current/driverstandings.json",
+        f"{season}/driverstandings.json",
         params={"limit": 100},
         timeout=timeout,
         retries=retries,
@@ -416,14 +417,15 @@ def fetch_driver_standings(
 
 
 def fetch_constructor_standings(
+    season: str | int = "current",
     *,
     timeout: int = DEFAULT_TIMEOUT,
     retries: int = DEFAULT_RETRIES,
     session: requests.Session | None = None,
 ) -> dict[str, Any]:
-    """Fetch the current season constructor championship standings."""
+    """Fetch constructor championship standings for a season (default: 'current')."""
     return _fetch_json(
-        "current/constructorstandings.json",
+        f"{season}/constructorstandings.json",
         params={"limit": 100},
         timeout=timeout,
         retries=retries,

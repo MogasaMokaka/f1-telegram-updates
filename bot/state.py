@@ -84,6 +84,9 @@ class BotState:
     # Final polish: 13-month pruning timestamps
     fia_doc_timestamps: dict[str, str] = field(default_factory=dict)
     youtube_video_timestamps: dict[str, str] = field(default_factory=dict)
+    # Phase 6A: Season review tracking
+    posted_season_reviews: list[str] = field(default_factory=list)
+    pending_season_review: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -132,6 +135,12 @@ class BotState:
             "cached_per_round_standings": dict(self.cached_per_round_standings),
             "fia_doc_timestamps": dict(self.fia_doc_timestamps),
             "youtube_video_timestamps": dict(self.youtube_video_timestamps),
+            "posted_season_reviews": list(self.posted_season_reviews),
+            "pending_season_review": (
+                dict(self.pending_season_review)
+                if isinstance(self.pending_season_review, dict)
+                else None
+            ),
         }
 
     @classmethod
@@ -192,6 +201,12 @@ class BotState:
             youtube_video_timestamps={
                 str(k): str(v) for k, v in (data.get("youtube_video_timestamps") or {}).items()
             },
+            posted_season_reviews=[str(x) for x in (data.get("posted_season_reviews") or [])],
+            pending_season_review=(
+                dict(data["pending_season_review"])
+                if isinstance(data.get("pending_season_review"), dict)
+                else None
+            ),
         )
 
 

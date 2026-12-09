@@ -41,13 +41,14 @@ jobs:
           ENABLE_STICKERS: ${{ vars.ENABLE_STICKERS }}
         run: python -m bot.main --run --watch --auto-git-push
 
-      - name: Commit state.json if changed
+      - name: Commit state.json and site/data if changed
         run: |
-          if ! git diff --quiet -- state.json || [ -n "$(git ls-files --others --exclude-standard state.json)" ]; then
+          if ! git diff --quiet -- state.json site/data || [ -n "$(git ls-files --others --exclude-standard state.json site/data)" ]; then
             git add state.json
+            if [ -d site/data ]; then git add site/data; fi
             git commit -m "Update state [skip ci]"
             git pull --rebase
             git push
           else
-            echo "state.json unchanged; nothing to commit."
+            echo "state.json and site/data unchanged; nothing to commit."
           fi

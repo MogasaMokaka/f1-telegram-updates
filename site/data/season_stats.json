@@ -1,0 +1,383 @@
+{
+  "season": "2026",
+  "rounds_completed": 23,
+  "drivers": [
+    {
+      "driver_id": "antonelli",
+      "code": "ANT",
+      "name": "Andrea Kimi Antonelli",
+      "team": "Mercedes",
+      "wins": 10,
+      "poles": 8,
+      "podiums": 18,
+      "dnfs": 0,
+      "points": 442.0
+    },
+    {
+      "driver_id": "max_verstappen",
+      "code": "VER",
+      "name": "Max Verstappen",
+      "team": "Red Bull",
+      "wins": 5,
+      "poles": 2,
+      "podiums": 14,
+      "dnfs": 3,
+      "points": 341.0
+    },
+    {
+      "driver_id": "russell",
+      "code": "RUS",
+      "name": "George Russell",
+      "team": "Mercedes",
+      "wins": 3,
+      "poles": 6,
+      "podiums": 9,
+      "dnfs": 2,
+      "points": 294.0
+    },
+    {
+      "driver_id": "norris",
+      "code": "NOR",
+      "name": "Lando Norris",
+      "team": "McLaren",
+      "wins": 3,
+      "poles": 4,
+      "podiums": 7,
+      "dnfs": 4,
+      "points": 284.0
+    },
+    {
+      "driver_id": "hamilton",
+      "code": "HAM",
+      "name": "Lewis Hamilton",
+      "team": "Ferrari",
+      "wins": 1,
+      "poles": 1,
+      "podiums": 7,
+      "dnfs": 1,
+      "points": 283.0
+    },
+    {
+      "driver_id": "leclerc",
+      "code": "LEC",
+      "name": "Charles Leclerc",
+      "team": "Ferrari",
+      "wins": 1,
+      "poles": 0,
+      "podiums": 6,
+      "dnfs": 2,
+      "points": 262.0
+    },
+    {
+      "driver_id": "piastri",
+      "code": "PIA",
+      "name": "Oscar Piastri",
+      "team": "McLaren",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 5,
+      "dnfs": 3,
+      "points": 200.0
+    },
+    {
+      "driver_id": "hadjar",
+      "code": "HAD",
+      "name": "Isack Hadjar",
+      "team": "Red Bull",
+      "wins": 0,
+      "poles": 1,
+      "podiums": 3,
+      "dnfs": 2,
+      "points": 130.0
+    },
+    {
+      "driver_id": "gasly",
+      "code": "GAS",
+      "name": "Pierre Gasly",
+      "team": "Alpine",
+      "wins": 0,
+      "poles": 1,
+      "podiums": 0,
+      "dnfs": 2,
+      "points": 54.0
+    },
+    {
+      "driver_id": "lawson",
+      "code": "LAW",
+      "name": "Liam Lawson",
+      "team": "Racing Bulls",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 1,
+      "points": 91.0
+    },
+    {
+      "driver_id": "arvid_lindblad",
+      "code": "LIN",
+      "name": "Arvid Lindblad",
+      "team": "Racing Bulls",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 5,
+      "points": 38.0
+    },
+    {
+      "driver_id": "colapinto",
+      "code": "COL",
+      "name": "Franco Colapinto",
+      "team": "Alpine",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 3,
+      "points": 35.0
+    },
+    {
+      "driver_id": "bearman",
+      "code": "BEA",
+      "name": "Oliver Bearman",
+      "team": "Haas",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 5,
+      "points": 24.0
+    },
+    {
+      "driver_id": "bortoleto",
+      "code": "BOR",
+      "name": "Gabriel Bortoleto",
+      "team": "Audi",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 3,
+      "points": 15.0
+    },
+    {
+      "driver_id": "hulkenberg",
+      "code": "HUL",
+      "name": "Nico Hülkenberg",
+      "team": "Audi",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 4,
+      "points": 14.0
+    },
+    {
+      "driver_id": "sainz",
+      "code": "SAI",
+      "name": "Carlos Sainz",
+      "team": "Williams",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 2,
+      "points": 11.0
+    },
+    {
+      "driver_id": "alonso",
+      "code": "ALO",
+      "name": "Fernando Alonso",
+      "team": "Aston Martin",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 8,
+      "points": 7.0
+    },
+    {
+      "driver_id": "ocon",
+      "code": "OCO",
+      "name": "Esteban Ocon",
+      "team": "Haas",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 1,
+      "points": 7.0
+    },
+    {
+      "driver_id": "albon",
+      "code": "ALB",
+      "name": "Alexander Albon",
+      "team": "Williams",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 7,
+      "points": 5.0
+    },
+    {
+      "driver_id": "ryo_hirakawa",
+      "code": "HIR",
+      "name": "Ryo Hirakawa",
+      "team": "Haas",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 0,
+      "points": 1.0
+    },
+    {
+      "driver_id": "tsunoda",
+      "code": "TSU",
+      "name": "Yuki Tsunoda",
+      "team": "Racing Bulls",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 0,
+      "points": 1.0
+    },
+    {
+      "driver_id": "bottas",
+      "code": "BOT",
+      "name": "Valtteri Bottas",
+      "team": "Cadillac",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 11,
+      "points": 0.0
+    },
+    {
+      "driver_id": "rafael_camara",
+      "code": "CAM",
+      "name": "Rafael Camara",
+      "team": "Haas",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 0,
+      "points": 0.0
+    },
+    {
+      "driver_id": "perez",
+      "code": "PER",
+      "name": "Sergio Pérez",
+      "team": "Cadillac",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 6,
+      "points": 0.0
+    },
+    {
+      "driver_id": "stroll",
+      "code": "STR",
+      "name": "Lance Stroll",
+      "team": "Aston Martin",
+      "wins": 0,
+      "poles": 0,
+      "podiums": 0,
+      "dnfs": 15,
+      "points": 0.0
+    }
+  ],
+  "teams": [
+    {
+      "constructor_id": "mercedes",
+      "name": "Mercedes",
+      "wins": 13,
+      "podiums": 27,
+      "poles": 14,
+      "dnfs": 2,
+      "points": 736.0
+    },
+    {
+      "constructor_id": "red_bull",
+      "name": "Red Bull",
+      "wins": 5,
+      "podiums": 17,
+      "poles": 3,
+      "dnfs": 5,
+      "points": 485.0
+    },
+    {
+      "constructor_id": "mclaren",
+      "name": "McLaren",
+      "wins": 3,
+      "podiums": 12,
+      "poles": 4,
+      "dnfs": 7,
+      "points": 484.0
+    },
+    {
+      "constructor_id": "ferrari",
+      "name": "Ferrari",
+      "wins": 2,
+      "podiums": 13,
+      "poles": 1,
+      "dnfs": 3,
+      "points": 545.0
+    },
+    {
+      "constructor_id": "alpine",
+      "name": "Alpine",
+      "wins": 0,
+      "podiums": 0,
+      "poles": 1,
+      "dnfs": 5,
+      "points": 89.0
+    },
+    {
+      "constructor_id": "rb",
+      "name": "Racing Bulls",
+      "wins": 0,
+      "podiums": 0,
+      "poles": 0,
+      "dnfs": 6,
+      "points": 116.0
+    },
+    {
+      "constructor_id": "haas",
+      "name": "Haas",
+      "wins": 0,
+      "podiums": 0,
+      "poles": 0,
+      "dnfs": 6,
+      "points": 32.0
+    },
+    {
+      "constructor_id": "audi",
+      "name": "Audi",
+      "wins": 0,
+      "podiums": 0,
+      "poles": 0,
+      "dnfs": 7,
+      "points": 29.0
+    },
+    {
+      "constructor_id": "williams",
+      "name": "Williams",
+      "wins": 0,
+      "podiums": 0,
+      "poles": 0,
+      "dnfs": 9,
+      "points": 16.0
+    },
+    {
+      "constructor_id": "aston_martin",
+      "name": "Aston Martin",
+      "wins": 0,
+      "podiums": 0,
+      "poles": 0,
+      "dnfs": 23,
+      "points": 7.0
+    },
+    {
+      "constructor_id": "cadillac",
+      "name": "Cadillac",
+      "wins": 0,
+      "podiums": 0,
+      "poles": 0,
+      "dnfs": 17,
+      "points": 0.0
+    }
+  ],
+  "updated_at": "2026-12-09T20:16:00Z"
+}

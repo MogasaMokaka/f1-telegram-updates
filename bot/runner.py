@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -9,13 +10,18 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from bot.charts import render_championship_progression_chart
+from bot.charts import (
+    render_championship_progression_chart,
+    render_constructors_progression_chart,
+)
+from bot.data_export import DEFAULT_SITE_DATA_DIR, export_site_data
 from bot.extras import (
     build_channel_description,
     build_dotd_poll,
     build_winner_poll,
     compute_teammate_battles,
     extract_penalty_points_from_pdf,
+    fetch_per_round_constructor_standings,
     fetch_per_round_driver_standings,
     fetch_season_all_races_and_qualis,
     format_dotd_poll_result,
@@ -136,6 +142,7 @@ from bot.runner_helpers import (
 from bot.runner_helpers import (
     send_rate_limited_bot_status as send_rate_limited_bot_status,
 )
+from bot.season_review import build_season_review_bundle, send_season_review_sequence
 from bot.state import (
     DEFAULT_STATE_PATH,
     BotState,
@@ -241,6 +248,11 @@ def run_poll(
     fetch_per_round_standings_fn: (
         Callable[[int | str, int], list[tuple[int, list[dict[str, Any]]]]] | None
     ) = None,
+    fetch_per_round_constructor_standings_fn: (
+        Callable[[int | str, int], list[tuple[int, list[dict[str, Any]]]]] | None
+    ) = None,
+    fetch_prev_driver_standings_fn: Callable[[int | str], dict[str, Any]] | None = None,
+    export_data_dir: Path | None = None,
     fetch_season_races_qualis_fn: Callable[
         [int | str, int], tuple[list[dict[str, Any]], list[dict[str, Any]]]
     ]
@@ -1507,6 +1519,115 @@ def run_poll(
                         except F1DataError as exc:
                             logger.warning("Could not compute teammate battles: %s", exc)
 
+                # Phase 6A: Schedule Season Review for next day 09:00 EAT after final round
+                if (
+                    total_rounds > 0
+                    and r_round >= total_rounds
+                    and str(r_season) not in state.posted_season_reviews
+                    and state.pending_season_review is None
+                ):
+                    next_day = today_eat + timedelta(days=1)
+                    trigger_utc = datetime(
+                        next_day.year, next_day.month, next_day.day, 6, 0, tzinfo=UTC
+                    )
+                    state.pending_season_review = {
+                        "season": str(r_season),
+                        "trigger_after_utc": trigger_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "total_rounds": total_rounds,
+                    }
+                    state_changed = True
+
+    # Phase 6A: Fire scheduled Season Review once next-day 09:00 EAT arrives (LOUD, once/season)
+    if state.pending_season_review and not _budget_exceeded():
+        sr_season = str(state.pending_season_review.get("season") or "")
+        sr_trigger_iso = str(state.pending_season_review.get("trigger_after_utc") or "")
+        sr_rounds = int(state.pending_season_review.get("total_rounds") or total_rounds or 23)
+        sr_trigger_dt, _ = _parse_iso_utc(sr_trigger_iso)
+        if (
+            sr_season
+            and sr_season not in state.posted_season_reviews
+            and sr_trigger_dt is not None
+            and now_utc >= sr_trigger_dt
+        ):
+            try:
+                sr_ds = fetch_driver_standings_fn()
+                sr_cs = fetch_constructor_standings_fn()
+                sr_races, sr_qualis = _fetch_season_rq(sr_season, sr_rounds)
+                sr_prev_ds: dict[str, Any] | None = None
+                if sr_season.isdigit():
+                    prev_yr = int(sr_season) - 1
+                    try:
+                        if fetch_prev_driver_standings_fn is not None:
+                            sr_prev_ds = fetch_prev_driver_standings_fn(prev_yr)
+                        else:
+                            sr_prev_ds = fetch_driver_standings(prev_yr)
+                    except F1DataError:
+                        sr_prev_ds = None
+
+                sr_bundle = build_season_review_bundle(
+                    sr_season,
+                    sr_ds,
+                    sr_cs,
+                    sr_races,
+                    sr_qualis,
+                    prev_driver_standings_data=sr_prev_ds,
+                    penalty_points_tracker=state.penalty_points,
+                )
+                if sr_bundle is not None:
+                    sr_per_d: list[tuple[int, list[dict[str, Any]]]] = []
+                    try:
+                        sr_per_d = _fetch_per_round_st(sr_season, sr_rounds)
+                    except F1DataError:
+                        sr_per_d = []
+                    _fetch_per_round_c = (
+                        fetch_per_round_constructor_standings_fn
+                        or fetch_per_round_constructor_standings
+                    )
+                    sr_per_c: list[tuple[int, list[dict[str, Any]]]] = []
+                    try:
+                        sr_per_c = _fetch_per_round_c(sr_season, sr_rounds)
+                    except F1DataError:
+                        sr_per_c = []
+
+                    d_png = (
+                        render_championship_progression_chart(sr_season, sr_per_d)
+                        if sr_per_d
+                        else None
+                    )
+                    c_png = (
+                        render_constructors_progression_chart(sr_season, sr_per_c)
+                        if sr_per_c
+                        else None
+                    )
+                    sr_res = send_season_review_sequence(
+                        sr_bundle,
+                        drivers_chart_png=d_png,
+                        constructors_chart_png=c_png,
+                        dry_run=dry_run,
+                        use_stickers=use_stickers,
+                        message_prefix=message_prefix,
+                        send_sticker_fn=send_sticker_fn,
+                        send_plain_fn=send_plain_fn,
+                        send_rich_fn=send_rich_fn,
+                        send_photo_fn=_send_photo,
+                    )
+                    for lbl, mid in sr_res.sent_items:
+                        if dry_run:
+                            report.posts_sent.append(f"[DRY-RUN] {lbl}")
+                        else:
+                            _record_msg_id(state, mid)
+                            _bump_health_post(state, silent=(lbl != "season_review_headline"))
+                            report.posts_sent.append(f"{lbl} (message_id={mid})")
+                    report.planned_posts.extend(sr_res.planned_posts)
+                    report.errors.extend(sr_res.errors)
+                    if sr_res.ok and not dry_run:
+                        state.posted_season_reviews.append(sr_season)
+                        state.pending_season_review = None
+                        state_changed = True
+            except F1DataError as exc:
+                logger.warning("Could not build season review for %s: %s", sr_season, exc)
+                report.errors.append(str(exc))
+
     # Calendar hash changed (skip if replay baseline locks calendar)
     if (
         not skip_calendar_change_check
@@ -1931,6 +2052,47 @@ def run_poll(
             state.last_run = now_iso
             save_state(state, state_path)
             report.state_written = True
+            target_export_dir = (
+                export_data_dir
+                if export_data_dir is not None
+                else (DEFAULT_SITE_DATA_DIR if state_path == DEFAULT_STATE_PATH else None)
+            )
+            if target_export_dir is not None:
+                try:
+                    exp_ds: dict[str, Any] | None = None
+                    exp_cs: dict[str, Any] | None = None
+                    try:
+                        exp_ds = fetch_driver_standings_fn()
+                        exp_cs = fetch_constructor_standings_fn()
+                    except F1DataError:
+                        pass
+                    exp_races: list[dict[str, Any]] | None = None
+                    exp_qualis: list[dict[str, Any]] | None = None
+                    exp_season = str(
+                        (state.last_race or {}).get("season")
+                        or state.active_season
+                        or active_season
+                        or ""
+                    )
+                    exp_round = int((state.last_race or {}).get("round") or 0)
+                    if exp_season and exp_round > 0:
+                        with contextlib.suppress(F1DataError):
+                            exp_races, exp_qualis = _fetch_season_rq(exp_season, exp_round)
+                    export_site_data(
+                        output_dir=target_export_dir,
+                        now_utc=now_utc,
+                        driver_standings_data=exp_ds,
+                        constructor_standings_data=exp_cs,
+                        last_race_data=last_race_data,
+                        last_quali_data=last_quali_data,
+                        last_sprint_data=last_sprint_data,
+                        calendar_data=active_cal,
+                        season_races=exp_races,
+                        season_qualis=exp_qualis,
+                        season_label=exp_season,
+                    )
+                except Exception as exc:
+                    logger.warning("Could not export site/data JSON files: %s", exc)
         elif should_run_weekly_keepalive(state, now_utc):
             state.last_run = now_iso
             save_state(state, state_path)
