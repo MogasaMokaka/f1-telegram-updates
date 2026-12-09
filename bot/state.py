@@ -1,4 +1,4 @@
-"""Persistent state management (state.json) with atomic writes."""
+"""Persistent state management (state.json) with atomic writes, season rollover, and health stats."""
 
 from __future__ import annotations
 
@@ -16,8 +16,9 @@ DEFAULT_STATE_PATH = Path(__file__).resolve().parent.parent / "state.json"
 
 @dataclass
 class BotState:
-    """Tracks everything that has already been posted to Telegram."""
+    """Tracks everything posted to Telegram, season state, and health metrics."""
 
+    active_season: str | None = None
     posted_fia_docs: list[str] = field(default_factory=list)
     last_race: dict[str, Any] | None = None
     last_qualifying: dict[str, Any] | None = None
@@ -27,7 +28,7 @@ class BotState:
     calendar_structure_hash: str | None = None
     last_weekly_post_date: str | None = None
     last_run: str | None = None
-    # Phase 3b tracking fields (every new post type recorded so it's never posted twice)
+    # Phase 3b tracking fields
     posted_reminders: list[str] = field(default_factory=list)
     posted_live: list[str] = field(default_factory=list)
     posted_previews: list[str] = field(default_factory=list)
@@ -37,15 +38,25 @@ class BotState:
     posted_title_fights: list[str] = field(default_factory=list)
     last_countdown_date: str | None = None
     pinned_standings_message_id: int | None = None
+    previous_season_pinned_standings_id: int | None = None
     # Part A & Phase 3c tracking fields
     fia_summons_threads: dict[str, int] = field(default_factory=dict)
+    session_status_messages: dict[str, dict[str, Any]] = field(default_factory=dict)
     posted_practices: list[str] = field(default_factory=list)
     posted_session_recaps: list[str] = field(default_factory=list)
     posted_strategies: list[str] = field(default_factory=list)
+    posted_testing_days: list[str] = field(default_factory=list)
+    posted_youtube_videos: list[str] = field(default_factory=list)
     sent_message_ids: list[int] = field(default_factory=list)
+    # Hardening & health tracking
+    error_alert_timestamps: dict[str, str] = field(default_factory=dict)
+    source_status: dict[str, dict[str, Any]] = field(default_factory=dict)
+    health_stats: dict[str, Any] = field(default_factory=dict)
+    last_health_post_date: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "active_season": self.active_season,
             "posted_fia_docs": list(self.posted_fia_docs),
             "last_race": self.last_race,
             "last_qualifying": self.last_qualifying,
@@ -64,16 +75,25 @@ class BotState:
             "posted_title_fights": list(self.posted_title_fights),
             "last_countdown_date": self.last_countdown_date,
             "pinned_standings_message_id": self.pinned_standings_message_id,
+            "previous_season_pinned_standings_id": self.previous_season_pinned_standings_id,
             "fia_summons_threads": dict(self.fia_summons_threads),
+            "session_status_messages": dict(self.session_status_messages),
             "posted_practices": list(self.posted_practices),
             "posted_session_recaps": list(self.posted_session_recaps),
             "posted_strategies": list(self.posted_strategies),
+            "posted_testing_days": list(self.posted_testing_days),
+            "posted_youtube_videos": list(self.posted_youtube_videos),
             "sent_message_ids": list(self.sent_message_ids),
+            "error_alert_timestamps": dict(self.error_alert_timestamps),
+            "source_status": dict(self.source_status),
+            "health_stats": dict(self.health_stats),
+            "last_health_post_date": self.last_health_post_date,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BotState:
         return cls(
+            active_season=data.get("active_season"),
             posted_fia_docs=list(data.get("posted_fia_docs") or []),
             last_race=data.get("last_race"),
             last_qualifying=data.get("last_qualifying"),
@@ -92,14 +112,57 @@ class BotState:
             posted_title_fights=list(data.get("posted_title_fights") or []),
             last_countdown_date=data.get("last_countdown_date"),
             pinned_standings_message_id=data.get("pinned_standings_message_id"),
+            previous_season_pinned_standings_id=data.get("previous_season_pinned_standings_id"),
             fia_summons_threads={
                 str(k): int(v) for k, v in (data.get("fia_summons_threads") or {}).items()
             },
+            session_status_messages=dict(data.get("session_status_messages") or {}),
             posted_practices=list(data.get("posted_practices") or []),
             posted_session_recaps=list(data.get("posted_session_recaps") or []),
             posted_strategies=list(data.get("posted_strategies") or []),
+            posted_testing_days=list(data.get("posted_testing_days") or []),
+            posted_youtube_videos=list(data.get("posted_youtube_videos") or []),
             sent_message_ids=[int(x) for x in (data.get("sent_message_ids") or [])],
+            error_alert_timestamps=dict(data.get("error_alert_timestamps") or {}),
+            source_status=dict(data.get("source_status") or {}),
+            health_stats=dict(data.get("health_stats") or {}),
+            last_health_post_date=data.get("last_health_post_date"),
         )
+
+
+def rollover_season(state: BotState, new_season: str) -> bool:
+    """Reset per-season state when a new season's first event starts, preserving posted ID history."""
+    if not new_season or not str(new_season).isdigit():
+        return False
+    if state.active_season and str(state.active_season).isdigit():
+        if int(new_season) <= int(state.active_season):
+            return False
+    elif state.last_race and str(state.last_race.get("season", "")).isdigit():
+        if int(new_season) <= int(state.last_race["season"]):
+            state.active_season = str(state.last_race["season"])
+            return False
+
+    state.active_season = str(new_season)
+    state.last_race = None
+    state.last_qualifying = None
+    state.last_sprint_qualifying = None
+    state.last_sprint = None
+    state.fia_summons_threads = {}
+    state.session_status_messages = {}
+    if state.pinned_standings_message_id is not None:
+        state.previous_season_pinned_standings_id = state.pinned_standings_message_id
+        state.pinned_standings_message_id = None
+    return True
+
+
+def record_source_health(state: BotState, source: str, ok: bool, now_iso: str) -> None:
+    """Track ok / failing since <time> for Jolpica, OpenF1, FIA, YouTube, Telegram."""
+    prev = state.source_status.get(source) or {}
+    if ok:
+        state.source_status[source] = {"ok": True}
+    else:
+        since = prev.get("since") if prev.get("ok") is False and prev.get("since") else now_iso
+        state.source_status[source] = {"ok": False, "since": since}
 
 
 def load_state(path: Path = DEFAULT_STATE_PATH) -> BotState | None:

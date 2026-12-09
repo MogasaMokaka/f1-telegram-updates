@@ -27,6 +27,7 @@ class SendResult:
 
     ok: bool
     message_id: int | None = None
+    message_ids: tuple[int, ...] = ()
     error: str | None = None
     delivery_uncertain: bool = False
     used_rich: bool = False
@@ -59,8 +60,12 @@ def _parse_telegram_response(response: requests.Response, *, used_rich: bool = F
         return SendResult(ok=False, error=str(description), used_rich=used_rich)
 
     result_obj = data.get("result")
+    if isinstance(result_obj, list):
+        ids = tuple(int(item["message_id"]) for item in result_obj if isinstance(item, dict) and "message_id" in item)
+        return SendResult(ok=True, message_id=ids[0] if ids else None, message_ids=ids, used_rich=used_rich)
     message_id = result_obj.get("message_id") if isinstance(result_obj, dict) else None
-    return SendResult(ok=True, message_id=message_id, used_rich=used_rich)
+    ids = (int(message_id),) if message_id is not None else ()
+    return SendResult(ok=True, message_id=message_id, message_ids=ids, used_rich=used_rich)
 
 
 def send_message(
@@ -68,10 +73,11 @@ def send_message(
     *,
     reply_to_message_id: int | None = None,
     disable_notification: bool = False,
+    enable_link_preview: bool = False,
     timeout: int = SEND_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
 ) -> SendResult:
-    """Send a single HTML message (no link buttons, link previews disabled)."""
+    """Send a single HTML message (no link buttons; link previews disabled unless enabled)."""
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/sendMessage"
 
@@ -80,7 +86,7 @@ def send_message(
         "text": html,
         "parse_mode": "HTML",
         "disable_notification": bool(disable_notification),
-        "link_preview_options": {"is_disabled": True},
+        "link_preview_options": {"is_disabled": not bool(enable_link_preview)},
     }
     if reply_to_message_id is not None:
         payload["reply_parameters"] = {"message_id": reply_to_message_id}
@@ -338,6 +344,109 @@ def send_document(
         return SendResult(
             ok=False,
             error=f"sendDocument timed out after {timeout}s — delivery uncertain (not retried).",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error contacting Telegram: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
+def edit_message_text(
+    message_id: int,
+    html: str,
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Edit an existing plain HTML message in place via editMessageText."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/editMessageText"
+    payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "message_id": message_id,
+        "text": html,
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+    client = session or requests
+    try:
+        resp = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"editMessageText timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
+
+    return _parse_telegram_response(resp, used_rich=False)
+
+
+def send_media_group(
+    documents: list[tuple[bytes, str, str]],
+    *,
+    reply_to_message_id: int | None = None,
+    disable_notification: bool = False,
+    timeout: int = DOCUMENT_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Send 2..10 PDF documents as a single Telegram media group (sendMediaGroup).
+
+    Each item in documents is (pdf_bytes, filename, caption).
+    If only 1 document is passed, delegates to send_document.
+    """
+    if not documents:
+        return SendResult(ok=False, error="No documents provided to send_media_group.")
+    if len(documents) == 1:
+        pdf_b, fname, cap = documents[0]
+        return send_document(
+            pdf_b,
+            fname,
+            cap,
+            reply_to_message_id=reply_to_message_id,
+            disable_notification=disable_notification,
+            timeout=timeout,
+            session=session,
+        )
+
+    import json as _json
+
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/sendMediaGroup"
+
+    media_list: list[dict[str, Any]] = []
+    files: dict[str, tuple[str, bytes, str]] = {}
+    for idx, (pdf_b, fname, cap) in enumerate(documents[:10]):
+        attach_key = f"file{idx}"
+        entry: dict[str, Any] = {
+            "type": "document",
+            "media": f"attach://{attach_key}",
+        }
+        if cap:
+            entry["caption"] = cap[:1023]
+            entry["parse_mode"] = "HTML"
+        media_list.append(entry)
+        files[attach_key] = (fname, pdf_b, "application/pdf")
+
+    data: dict[str, Any] = {
+        "chat_id": channel_id,
+        "media": _json.dumps(media_list),
+        "disable_notification": "true" if disable_notification else "false",
+    }
+    if reply_to_message_id is not None:
+        data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
+
+    client = session or requests
+    try:
+        response = client.post(url, data=data, files=files, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"sendMediaGroup timed out after {timeout}s — delivery uncertain (not retried).",
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:

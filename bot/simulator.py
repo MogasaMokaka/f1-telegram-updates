@@ -230,6 +230,8 @@ def run_simulation(iso_datetime: str) -> RunReport:
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_drivers_fn=lambda _: {},
+        fetch_openf1_car_map_fn=lambda _: {},
+        fetch_youtube_fn=lambda: [],
         fetch_race_fn=lambda: sim_race_payload,
         fetch_qualifying_fn=lambda: sim_quali_payload,
         fetch_sprint_qualifying_fn=lambda: sim_sq_payload,

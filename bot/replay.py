@@ -29,6 +29,8 @@ from bot.fia_documents import (
     FIADocumentsError,
     download_pdf,
     fetch_f1_documents,
+    group_incident_fia_docs,
+    is_deleted_lap_times_doc,
     is_notable_fia_document,
     record_summons_thread,
 )
@@ -59,14 +61,17 @@ from bot.state import (
 from bot.telegram import (
     SendResult,
     delete_message,
+    edit_message_text,
     edit_rich_message,
     pin_chat_message,
     send_document,
+    send_media_group,
     send_message,
     send_rich_message,
     send_sticker,
     unpin_chat_message,
 )
+from bot.youtube import YouTubeError, YouTubeVideo, fetch_f1_youtube_videos
 
 REPLAY_STATE_PATH = Path(__file__).resolve().parent.parent / "state_replay.json"
 REPLAY_PREFIX = "🔁 REPLAY · "
@@ -301,6 +306,16 @@ def run_replay(
         logger.warning("Could not fetch FIA docs for replay: %s", exc)
         summary.errors.append(str(exc))
 
+    # Fetch official F1 YouTube RSS videos published during the replay window
+    all_yt_videos: list[YouTubeVideo] = []
+    try:
+        for v in fetch_f1_youtube_videos():
+            if v.published_utc is not None:
+                if start_d <= v.published_utc.date() <= end_d:
+                    all_yt_videos.append(v)
+    except YouTubeError as exc:
+        logger.warning("Could not fetch YouTube RSS for replay: %s", exc)
+
     quali_sess = target_race.get("Qualifying") or {}
     quali_start_utc, _ = _parse_iso_utc(
         f"{quali_sess.get('date')}T{quali_sess.get('time', '14:00:00Z')}" if quali_sess.get("date") else None
@@ -348,21 +363,42 @@ def run_replay(
         _pace()
         return edit_rich_message(message_id, rich_html, fallback_html, **kwargs)
 
+    def _paced_edit_plain(message_id: int, html: str, **kwargs: Any) -> SendResult:
+        _pace()
+        return edit_message_text(message_id, html, **kwargs)
+
     def _paced_pin(message_id: int, **kwargs: Any) -> SendResult:
         _pace()
         return pin_chat_message(message_id, **kwargs)
+
+    def _paced_unpin(message_id: int, **kwargs: Any) -> SendResult:
+        _pace()
+        return unpin_chat_message(message_id, **kwargs)
 
     def _paced_send_doc(pdf_bytes: bytes, filename: str, caption: str, **kwargs: Any) -> SendResult:
         _pace()
         return send_document(pdf_bytes, filename, caption, **kwargs)
 
+    def _paced_send_media_group(documents: list[tuple[bytes, str, str]], **kwargs: Any) -> SendResult:
+        _pace()
+        return send_media_group(documents, **kwargs)
+
     def _paced_send_sticker(file_id: str, **kwargs: Any) -> SendResult:
         _pace()
         return send_sticker(file_id, **kwargs)
 
+    pdf_cache: dict[str, tuple[bytes, str]] = {}
+
+    def _cached_download(url: str) -> tuple[bytes, str]:
+        if url not in pdf_cache:
+            pdf_cache[url] = download_pdf(url)
+        return pdf_cache[url]
+
     openf1_hook = make_openf1_hook(
         send_rich_fn=_paced_send_rich,
         send_plain_fn=_paced_send_plain,
+        send_media_group_fn=_paced_send_media_group,
+        download_pdf_fn=_cached_download,
         sessions_cache=openf1_sessions,
         session_data_cache=openf1_bundles,
         finishing_order_by_round={target_round: finish_order},
@@ -413,12 +449,6 @@ def run_replay(
     cur_utc = datetime(start_d.year, start_d.month, start_d.day, 0, 0, tzinfo=timezone.utc)
     end_utc = datetime(end_d.year, end_d.month, end_d.day, 23, 59, tzinfo=timezone.utc)
     total_fia_sent = 0
-    pdf_cache: dict[str, tuple[bytes, str]] = {}
-
-    def _cached_download(url: str) -> tuple[bytes, str]:
-        if url not in pdf_cache:
-            pdf_cache[url] = download_pdf(url)
-        return pdf_cache[url]
 
     while cur_utc <= end_utc:
         sim_now = cur_utc
@@ -428,6 +458,7 @@ def run_replay(
         race_ready = race_avail_utc is not None and sim_now >= race_avail_utc
 
         visible_fia = [doc for pub_dt, doc in all_fia_docs if pub_dt <= sim_now]
+        visible_yt = [v for v in all_yt_videos if v.published_utc is not None and v.published_utc <= sim_now]
         fia_remaining = max(0, MAX_REPLAY_FIA_DOCS - total_fia_sent)
 
         step_state_override = replay_state if dry_run else None
@@ -443,9 +474,11 @@ def run_replay(
             allow_preview_on_date=start_d,
             fia_max_remaining=fia_remaining,
             quali_split_delay=0.0 if dry_run else 5.0,
+            skip_calendar_change_check=True,
             fetch_schedule_fn=lambda _: schedule_raw,
             fetch_calendar_fn=lambda _: next_cal or active_cal,
             fetch_drivers_fn=lambda _: car_map,
+            fetch_openf1_car_map_fn=lambda _: car_map,
             fetch_race_fn=lambda r=race_ready: race_data if r else {"MRData": {"RaceTable": {"Races": []}}},
             fetch_qualifying_fn=lambda q=quali_ready: quali_data if q else {"MRData": {"RaceTable": {"Races": []}}},
             fetch_sprint_qualifying_fn=lambda: None,
@@ -455,12 +488,16 @@ def run_replay(
             fetch_history_fn=lambda cid, yr: history_data,
             fetch_weather_fn=lambda la, lo, sd, ed: weather_data or {"daily": {}},
             fetch_fia_docs_fn=lambda **_: visible_fia,
+            fetch_youtube_fn=lambda y=visible_yt: y,
             download_pdf_fn=_cached_download,
             send_rich_fn=_paced_send_rich,
             send_plain_fn=_paced_send_plain,
+            edit_plain_fn=_paced_edit_plain,
             edit_rich_fn=_paced_edit_rich,
             pin_fn=_paced_pin,
+            unpin_fn=_paced_unpin,
             send_doc_fn=_paced_send_doc,
+            send_media_group_fn=_paced_send_media_group,
             send_sticker_fn=_paced_send_sticker,
             openf1_hook_fn=openf1_hook,
         )
@@ -486,6 +523,7 @@ def run_replay(
                 season,
                 target_round,
                 visible_fia,
+                visible_yt,
                 fia_remaining,
             )
             total_fia_sent += len(report.fia_docs_sent)
@@ -545,6 +583,7 @@ def _advance_dry_run_state(
     season: int,
     target_round: int,
     visible_fia: list[FIADocument],
+    visible_yt: list[YouTubeVideo],
     fia_remaining: int,
 ) -> None:
     """Update in-memory BotState during --replay --dry-run so each post fires once."""
@@ -563,14 +602,17 @@ def _advance_dry_run_state(
         state.posted_title_fights.append(f"{season}-R{target_round}-race")
     if "monday_recap_countdown" in types or "weekend_recap" in types:
         state.posted_recaps.append(f"{season}-R{target_round}")
+        state.last_health_post_date = now_eat.strftime("%Y-%m-%d")
     if "monday_recap_countdown" in types or "countdown" in types:
         state.last_countdown_date = now_eat.strftime("%Y-%m-%d")
+    if "weekly_health" in types:
+        state.last_health_post_date = now_eat.strftime("%Y-%m-%d")
     if "starting_grid" in types:
         state.posted_grids.append(f"{season}-R{target_round}-race")
-    if ("next_race" in types or "calendar" in types) and next_cal:
-        nh, nsh = compute_calendar_hashes(next_cal)
-        state.calendar_hash = nh
-        state.calendar_structure_hash = nsh
+
+    for v in visible_yt:
+        if v.video_id not in state.posted_youtube_videos:
+            state.posted_youtube_videos.append(v.video_id)
 
     for ev in active_cal.get("events", []):
         if ev.get("round") != target_round:
@@ -580,17 +622,17 @@ def _advance_dry_run_state(
             if not start_utc or not has_time:
                 continue
             delta_min = (start_utc - sim_now).total_seconds() / 60.0
+            dur_min = SESSION_DURATION_MIN.get(sess_key, 60)
+            s_key = f"{season}-R{target_round}-{sess_key}"
             if 0 < delta_min <= 60 and "session_reminder" in types:
-                k = f"{season}-R{target_round}-{sess_key}-reminder"
-                if k not in state.posted_reminders:
-                    state.posted_reminders.append(k)
+                state.session_status_messages[s_key] = {"message_id": 900, "stage": "reminder"}
             elif -15 <= delta_min <= 0 and "session_live" in types:
-                k = f"{season}-R{target_round}-{sess_key}-live"
-                if k not in state.posted_live:
-                    state.posted_live.append(k)
+                state.session_status_messages[s_key] = {"message_id": 900, "stage": "live"}
+            elif delta_min <= -dur_min and "session_finished" in types:
+                if s_key in state.session_status_messages:
+                    state.session_status_messages[s_key]["stage"] = "finished"
 
-            dur_min = SESSION_DURATION_MIN.get(sess_key, 65)
-            ready_after = start_utc + timedelta(minutes=dur_min)
+            ready_after = start_utc + timedelta(minutes=dur_min + 5)
             if sim_now >= ready_after:
                 if "practice_result" in types and sess_key in ("fp1", "fp2", "fp3"):
                     pk = f"{season}-R{target_round}-{sess_key}"
@@ -605,19 +647,30 @@ def _advance_dry_run_state(
                     if sk not in state.posted_strategies:
                         state.posted_strategies.append(sk)
 
-    # Mirror FIA summons threads & seen docs in dry-run
+    # Mirror grouped FIA summons threads & seen docs in dry-run
     seen = set(state.posted_fia_docs)
-    unseen = [d for d in reversed(visible_fia) if d.pdf_url not in seen]
-    posted_here = 0
-    step_cap = min(5, max(0, fia_remaining))
-    for doc in unseen:
+    unseen_raw = [d for d in reversed(visible_fia) if d.pdf_url not in seen]
+    notable = []
+    for doc in unseen_raw:
+        if is_deleted_lap_times_doc(doc):
+            if "deleted_laps_media_group" in types:
+                state.posted_fia_docs.append(doc.pdf_url)
+                seen.add(doc.pdf_url)
+            continue
         if not is_notable_fia_document(doc):
             state.posted_fia_docs.append(doc.pdf_url)
             seen.add(doc.pdf_url)
-        elif posted_here < step_cap:
+        else:
+            notable.append(doc)
+    groups = group_incident_fia_docs(notable)
+    posted_here = 0
+    step_cap = min(5, max(0, fia_remaining))
+    for grp in groups:
+        if posted_here >= step_cap:
+            break
+        gid = 1000 + len(state.posted_fia_docs)
+        for doc in grp:
             state.posted_fia_docs.append(doc.pdf_url)
             seen.add(doc.pdf_url)
-            record_summons_thread(doc, 1000 + len(state.posted_fia_docs), state.fia_summons_threads)
+            record_summons_thread(doc, gid, state.fia_summons_threads)
             posted_here += 1
-        else:
-            break

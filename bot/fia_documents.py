@@ -124,6 +124,157 @@ def record_summons_thread(doc: FIADocument, message_id: int, summons_threads: di
         summons_threads[key] = message_id
 
 
+def is_deleted_lap_times_doc(doc: FIADocument) -> bool:
+    """Return True if the document is a Deleted Lap Times list (never posted standalone)."""
+    return "deleted lap" in doc.title.lower()
+
+
+def match_deleted_lap_session_key(doc: FIADocument) -> str | None:
+    """Map a Deleted Lap Times document title to its calendar session key."""
+    t = doc.title.lower()
+    if "practice 1" in t or "fp1" in t:
+        return "fp1"
+    if "practice 2" in t or "fp2" in t:
+        return "fp2"
+    if "practice 3" in t or "fp3" in t:
+        return "fp3"
+    if "sprint qualifying" in t or "sprint shootout" in t:
+        return "sprintQualifying"
+    if "sprint" in t:
+        return "sprint"
+    if "qualifying" in t:
+        return "qualifying"
+    if "race" in t:
+        return "gp"
+    return None
+
+
+def extract_deleted_lap_rows(
+    pdf_bytes: bytes,
+    car_map: dict[str, str] | None = None,
+) -> list[list[str]]:
+    """Extract [Car, Driver, Lap, Turn, Time Deleted] rows from a Deleted Lap Times PDF."""
+    try:
+        text = extract_pdf_text(pdf_bytes)
+    except Exception:
+        return []
+    rows: list[list[str]] = []
+    for raw_line in text.splitlines():
+        line = " ".join(raw_line.split())
+        m = re.search(
+            r"\b(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\- ]{2,28}?)\s+.*?\b(\d:\d{2}\.\d{3})\b",
+            line,
+        )
+        if m:
+            car_no = m.group(1)
+            drv = (car_map or {}).get(car_no) or m.group(2).strip()
+            lap_m = re.search(r"\bLap\s+(\d{1,2})\b", line, flags=re.IGNORECASE)
+            turn_m = re.search(r"\b(?:Turn|T)\s*(\d{1,2})\b", line, flags=re.IGNORECASE)
+            lap_s = lap_m.group(1) if lap_m else "—"
+            turn_s = f"T{turn_m.group(1)}" if turn_m else "—"
+            rows.append([f"#{car_no}", drv, lap_s, turn_s, m.group(3)])
+            if len(rows) >= 15:
+                break
+    return rows
+
+
+def _doc_incident_group_key(doc: FIADocument) -> str | None:
+    """Return a grouping key for summons/decision docs referring to the same car pair."""
+    cars = extract_cars_from_text(doc.title)
+    if len(cars) < 2:
+        return None
+    t = doc.title.lower()
+    kind = "summons" if "summons" in t else (
+        "decision" if any(k in t for k in ("decision", "infringement", "penalty")) else "other"
+    )
+    gp = doc.grand_prix.lower().replace(" grand prix", "").strip()
+    return f"{gp}|{kind}|{','.join(cars)}"
+
+
+def group_incident_fia_docs(docs: list[FIADocument]) -> list[list[FIADocument]]:
+    """Group FIA docs about the same incident (same car pair) published within 15 min."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+    def _pub_dt(d: FIADocument) -> _dt | None:
+        m = re.search(r"(\d{2})\.(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})", d.published or "")
+        if not m:
+            return None
+        return _dt(2000 + int(m.group(3)), int(m.group(2)), int(m.group(1)), int(m.group(4)), int(m.group(5)), tzinfo=_tz.utc)
+
+    groups: list[list[FIADocument]] = []
+    group_meta: list[tuple[str | None, _dt | None]] = []
+
+    for doc in docs:
+        key = _doc_incident_group_key(doc)
+        dt = _pub_dt(doc)
+        placed = False
+        if key is not None:
+            for idx, (g_key, g_dt) in enumerate(group_meta):
+                if g_key == key:
+                    if dt is None or g_dt is None or abs((dt - g_dt).total_seconds()) <= 15 * 60:
+                        groups[idx].append(doc)
+                        placed = True
+                        break
+        if not placed:
+            groups.append([doc])
+            group_meta.append((key, dt))
+    return groups
+
+
+def build_grouped_fia_reply(
+    docs_and_pdfs: list[tuple[FIADocument, bytes]],
+    *,
+    car_map: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    """Build ONE rich reply (and plain fallback) covering a grouped incident (1 row per driver/car)."""
+    if len(docs_and_pdfs) == 1:
+        doc, pdf_b = docs_and_pdfs[0]
+        return build_fia_reply(doc, pdf_b, car_map=car_map)
+
+    first_doc = docs_and_pdfs[0][0]
+    kind = "Summons" if "summons" in first_doc.title.lower() else "Stewards' Decisions"
+    all_cars = sorted({c for d, _ in docs_and_pdfs for c in extract_cars_from_text(d.title)})
+    car_desc = ", ".join(
+        f"Car {c} ({car_map[c]})" if (car_map and c in car_map) else f"Car {c}"
+        for c in all_cars
+    )
+    header = f"📄 {kind} — {car_desc}" if car_desc else f"📄 {kind}"
+
+    table_rows: list[list[str]] = []
+    plain_lines = [f"<b>{_esc(header)}</b>"]
+
+    for doc, pdf_b in docs_and_pdfs:
+        try:
+            text = extract_pdf_text(pdf_b)
+        except Exception:
+            text = ""
+        fields = _extract_stewards_fields(text) if text else {}
+        car_no = ""
+        drv = ""
+        if "no_driver" in fields:
+            m = re.match(r"^(\d+)\s*[-–]\s*(.+)$", fields["no_driver"])
+            if m:
+                car_no, drv = m.group(1), m.group(2).strip()
+            else:
+                drv = fields["no_driver"]
+        if not car_no:
+            cars = extract_cars_from_text(doc.title)
+            car_no = cars[0] if cars else "—"
+        if not drv and car_map and car_no in car_map:
+            drv = car_map[car_no]
+        summary_col = fields.get("decision") or fields.get("fact") or enrich_car_numbers(doc.title, car_map)
+        table_rows.append([f"#{car_no}", drv or "—", fields.get("session") or "—", summary_col[:120]])
+        plain_lines.append(f"• #{_esc(car_no)} {_esc(drv or '—')}: {_esc(summary_col[:120])}")
+
+    rich_html = "\n".join(
+        [
+            f"<h1>{_esc(header)}</h1>",
+            _render_rich_grid_table(["Car", "Driver", "Session", "Summary"], table_rows),
+        ]
+    )
+    return rich_html[:30000], "\n".join(plain_lines)[:4090]
+
+
 def is_notable_fia_document(doc: FIADocument) -> bool:
     """Return True if an FIA document should be posted to the channel."""
     t = doc.title.lower()

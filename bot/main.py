@@ -33,7 +33,7 @@ from bot.formatter import (
 )
 from bot.openf1_hook import make_openf1_hook
 from bot.replay import ReplaySummary, cleanup_replay, run_replay
-from bot.runner import RunReport, run_poll
+from bot.runner import RunReport, run_poll, send_rate_limited_bot_status
 from bot.simulator import run_simulation
 from bot.telegram import TelegramError, send_document, send_message, send_rich_message
 from bot.watcher import run_with_watcher
@@ -272,6 +272,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Delete every message ID recorded in state_replay.json from the channel and clear it.",
     )
     parser.add_argument(
+        "--test-status-alert",
+        action="store_true",
+        help="Send one silent test '🛠 Bot status' alert to the channel.",
+    )
+    parser.add_argument(
         "--watch",
         action="store_true",
         help="With --run, stay in a 60s watcher loop if a session starts within 10 minutes.",
@@ -294,6 +299,14 @@ def main(argv: list[str] | None = None) -> int:
         help="With --dry-run or --send, also include the N most recent official F1 FIA documents.",
     )
     args = parser.parse_args(argv)
+
+    if args.test_status_alert:
+        res = send_rate_limited_bot_status("TestAlert", "health_check", force=True)
+        if res and res.ok:
+            print(f"Sent test Bot status alert (message_id={res.message_id})")
+            return 0
+        print(f"Failed sending test Bot status alert: {res.error if res else 'skipped'}", file=sys.stderr)
+        return 1
 
     if args.cleanup_replay:
         deleted, errors = cleanup_replay()
@@ -320,15 +333,21 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if report.errors and not report.state_written and not args.dry_run else 0
 
     if args.run:
-        if args.watch:
-            return run_with_watcher(dry_run=args.dry_run, auto_git_push=args.auto_git_push)
-        report = run_poll(
-            force_baseline=False,
-            dry_run=args.dry_run,
-            openf1_hook_fn=make_openf1_hook(),
-        )
-        _print_run_report(report)
-        return 0
+        try:
+            if args.watch:
+                return run_with_watcher(dry_run=args.dry_run, auto_git_push=args.auto_git_push)
+            report = run_poll(
+                force_baseline=False,
+                dry_run=args.dry_run,
+                openf1_hook_fn=make_openf1_hook(),
+            )
+            _print_run_report(report)
+            return 0
+        except Exception as exc:
+            logging.error("Unhandled error in --run: %s", type(exc).__name__)
+            if not args.dry_run:
+                send_rate_limited_bot_status(type(exc).__name__, "run_poll")
+            return 1
 
     if not args.dry_run and not args.send:
         parser.print_help()
