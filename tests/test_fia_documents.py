@@ -50,13 +50,14 @@ def test_summarize_stewards_decision_pdf() -> None:
     )
     summary = summarize_fia_pdf(doc, pdf_bytes)
     assert "Lando Norris" in summary
-    assert "Car #1" in summary
+    assert "#1" in summary
     assert "McLaren" in summary
     assert "Race" in summary
     assert "Fact:" in summary
     assert "Infringement:" in summary
     assert "5 second time penalty" in summary
-    assert "Reason:" in summary
+    assert "What it means:" in summary
+    assert "5 seconds added to their race time" in summary
 
 
 def test_summarize_classification_pdf() -> None:

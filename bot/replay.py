@@ -1,9 +1,9 @@
-"""Historical race-week replay engine (--replay START_DATE END_DATE)."""
+"""Historical race-week replay engine (--replay START_DATE END_DATE) and --cleanup-replay."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
 import re
@@ -20,6 +20,7 @@ from bot.f1_data import (
     fetch_round_results,
     fetch_round_sprint,
     fetch_season_calendar,
+    fetch_season_drivers,
     fetch_season_schedule,
     normalize_jolpica_schedule,
 )
@@ -29,14 +30,25 @@ from bot.fia_documents import (
     download_pdf,
     fetch_f1_documents,
     is_notable_fia_document,
+    record_summons_thread,
 )
 from bot.formatter import (
     EAT_TZ,
-    TelegramPost,
     _parse_iso_utc,
     format_standings_post,
 )
-from bot.runner import _prefix_post, run_poll
+from bot.openf1 import (
+    OpenF1Error,
+    fetch_drivers as openf1_fetch_drivers,
+    fetch_laps as openf1_fetch_laps,
+    fetch_pit_stops as openf1_fetch_pit_stops,
+    fetch_race_control as openf1_fetch_race_control,
+    fetch_sessions as openf1_fetch_sessions,
+    fetch_stints as openf1_fetch_stints,
+    match_openf1_session,
+)
+from bot.openf1_hook import make_openf1_hook
+from bot.runner import _prefix_post, _record_msg_id, run_poll
 from bot.state import (
     BotState,
     compute_calendar_hashes,
@@ -46,11 +58,13 @@ from bot.state import (
 )
 from bot.telegram import (
     SendResult,
+    delete_message,
     edit_rich_message,
     pin_chat_message,
     send_document,
     send_message,
     send_rich_message,
+    send_sticker,
     unpin_chat_message,
 )
 
@@ -107,6 +121,78 @@ def _first_line_preview(html_text: str) -> str:
     return _strip_html_tags(first)
 
 
+def cleanup_replay(
+    *,
+    state_path: Path = REPLAY_STATE_PATH,
+    extra_ids: list[int] | None = None,
+    delay: float = 0.4,
+) -> tuple[int, list[str]]:
+    """Delete every message ID recorded in state_replay.json, then clear it."""
+    state = load_state(state_path)
+    ids: list[int] = []
+    if state is not None:
+        ids.extend(state.sent_message_ids)
+        if state.pinned_standings_message_id is not None:
+            ids.append(state.pinned_standings_message_id)
+    if extra_ids:
+        ids.extend(extra_ids)
+
+    unique_ids = sorted(set(int(i) for i in ids if int(i) > 0))
+    deleted = 0
+    errors: list[str] = []
+
+    for idx, mid in enumerate(unique_ids):
+        if idx > 0 and delay > 0:
+            time.sleep(delay)
+        res = delete_message(mid)
+        if res.ok:
+            deleted += 1
+        else:
+            errors.append(f"msg {mid}: {res.error}")
+
+    if state_path.exists():
+        save_state(BotState(), state_path)
+
+    return deleted, errors
+
+
+def _prefetch_openf1_for_event(
+    season: int,
+    target_event: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+    """Fetch OpenF1 sessions and session bundles once upfront for the replayed GP."""
+    try:
+        sessions = openf1_fetch_sessions(season)
+    except OpenF1Error as exc:
+        logger.warning("Could not fetch OpenF1 sessions for %s: %s", season, exc)
+        return [], {}
+
+    bundles: dict[int, dict[str, Any]] = {}
+    for sess_key, iso_val in (target_event.get("sessions") or {}).items():
+        start_utc, has_t = _parse_iso_utc(iso_val)
+        if not start_utc or not has_t:
+            continue
+        matched = match_openf1_session(sessions, start_utc, sess_key)
+        if not matched or not matched.get("session_key"):
+            continue
+        sk = int(matched["session_key"])
+        try:
+            bundle: dict[str, Any] = {
+                "drivers": openf1_fetch_drivers(sk),
+                "race_control": openf1_fetch_race_control(sk),
+            }
+            if sess_key in ("fp1", "fp2", "fp3"):
+                bundle["laps"] = openf1_fetch_laps(sk)
+            if sess_key in ("gp", "sprint"):
+                bundle["stints"] = openf1_fetch_stints(sk)
+                bundle["pit"] = openf1_fetch_pit_stops(sk)
+            bundles[sk] = bundle
+        except OpenF1Error as exc:
+            logger.warning("OpenF1 partial fetch failed for %s (key=%s): %s", sess_key, sk, exc)
+
+    return sessions, bundles
+
+
 def run_replay(
     start_date_str: str,
     end_date_str: str,
@@ -130,6 +216,11 @@ def run_replay(
     except F1DataError:
         next_cal = None
 
+    try:
+        car_map = fetch_season_drivers(season)
+    except F1DataError:
+        car_map = {}
+
     races = schedule_raw.get("MRData", {}).get("RaceTable", {}).get("Races", [])
     target_race: dict[str, Any] | None = None
     for r in races:
@@ -152,13 +243,11 @@ def run_replay(
     lat = float(loc["lat"]) if loc.get("lat") else None
     lon = float(loc["long"]) if loc.get("long") else None
 
-    # Standings before (round - 1) and after (round)
     d_stand_before = fetch_round_driver_standings(season, prev_round)
     c_stand_before = fetch_round_constructor_standings(season, prev_round)
     d_stand_after = fetch_round_driver_standings(season, target_round)
     c_stand_after = fetch_round_constructor_standings(season, target_round)
 
-    # Qualifying, Race, Sprint (if any) for target round
     quali_data = fetch_round_qualifying(season, target_round)
     race_data = fetch_round_results(season, target_round)
     try:
@@ -166,10 +255,17 @@ def run_replay(
     except F1DataError:
         sprint_data = {"MRData": {"RaceTable": {"Races": []}}}
 
-    # Previous year circuit history
+    # Finishing order car numbers for tyre strategy top-10 ordering
+    finish_order: list[int] = []
+    r_list = race_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    if r_list:
+        for item in r_list[0].get("Results", []):
+            num_s = str(item.get("number") or "")
+            if num_s.isdigit():
+                finish_order.append(int(num_s))
+
     history_data = fetch_circuit_last_year_history(circuit_id, season - 1) if circuit_id else None
 
-    # Historical Open-Meteo weather for Fri-Sun
     active_cal = normalize_jolpica_schedule(schedule_raw)
     target_event = next(
         (ev for ev in active_cal["events"] if ev.get("round") == target_round),
@@ -187,7 +283,11 @@ def run_replay(
             except F1DataError:
                 weather_data = None
 
-    # FIA documents for this GP with their real publication timestamps
+    # Pre-fetch OpenF1 data for all sessions of this GP
+    openf1_sessions, openf1_bundles = (
+        _prefetch_openf1_for_event(season, target_event) if target_event else ([], {})
+    )
+
     all_fia_docs: list[tuple[datetime, FIADocument]] = []
     try:
         raw_docs = fetch_f1_documents(limit=None)
@@ -201,7 +301,6 @@ def run_replay(
         logger.warning("Could not fetch FIA docs for replay: %s", exc)
         summary.errors.append(str(exc))
 
-    # Session completion timestamps for gating results
     quali_sess = target_race.get("Qualifying") or {}
     quali_start_utc, _ = _parse_iso_utc(
         f"{quali_sess.get('date')}T{quali_sess.get('time', '14:00:00Z')}" if quali_sess.get("date") else None
@@ -229,7 +328,6 @@ def run_replay(
     if not dry_run:
         save_state(replay_state, state_path)
 
-    # Rate-limited Telegram wrappers (3s sleep between sends, never retry on timeout)
     send_count = 0
 
     def _pace() -> None:
@@ -258,8 +356,20 @@ def run_replay(
         _pace()
         return send_document(pdf_bytes, filename, caption, **kwargs)
 
-    # 3. Post & pin initial Round 22 replay standings at start of race week (06:00 EAT on start_d)
-    init_standings_time = datetime(start_d.year, start_d.month, start_d.day, 3, 0, tzinfo=timezone.utc)
+    def _paced_send_sticker(file_id: str, **kwargs: Any) -> SendResult:
+        _pace()
+        return send_sticker(file_id, **kwargs)
+
+    openf1_hook = make_openf1_hook(
+        send_rich_fn=_paced_send_rich,
+        send_plain_fn=_paced_send_plain,
+        sessions_cache=openf1_sessions,
+        session_data_cache=openf1_bundles,
+        finishing_order_by_round={target_round: finish_order},
+    )
+
+    # 3. Post & pin initial Round 22 replay standings at 09:00 EAT on start_d
+    init_standings_time = datetime(start_d.year, start_d.month, start_d.day, 6, 0, tzinfo=timezone.utc)
     init_standings_posts = format_standings_post(
         d_stand_before, c_stand_before, as_of_date=start_d.strftime("%Y-%m-%d")
     )
@@ -267,7 +377,7 @@ def run_replay(
         st_post = _prefix_post(init_standings_posts[0], REPLAY_PREFIX)
         eat_lbl = init_standings_time.astimezone(EAT_TZ).strftime("%a %d %b %H:%M EAT")
         if dry_run:
-            replay_state.pinned_standings_message_id = -1  # placeholder for dry-run
+            replay_state.pinned_standings_message_id = -1
             summary.entries.append(
                 ReplayLogEntry(
                     sim_time_eat=eat_lbl,
@@ -281,6 +391,7 @@ def run_replay(
             res = _paced_send_rich(st_post.rich_html or st_post.text, st_post.text, disable_notification=True)
             if res.ok and res.message_id is not None:
                 replay_state.pinned_standings_message_id = res.message_id
+                _record_msg_id(replay_state, res.message_id)
                 summary.pinned_standings_id = res.message_id
                 _paced_pin(res.message_id, disable_notification=True)
                 save_state(replay_state, state_path)
@@ -297,15 +408,6 @@ def run_replay(
             else:
                 err = res.error or "unknown error"
                 summary.errors.append(f"Initial R22 standings failed: {err}")
-                summary.entries.append(
-                    ReplayLogEntry(
-                        sim_time_eat=eat_lbl,
-                        post_type="standings (initial R22, SEND+PIN)",
-                        notification="SILENT",
-                        first_line=_first_line_preview(st_post.text),
-                        delivery=f"ERROR: {err}",
-                    )
-                )
 
     # 4. Step through the week (15-min steps Mon-Thu, 5-min steps Fri-Sun)
     cur_utc = datetime(start_d.year, start_d.month, start_d.day, 0, 0, tzinfo=timezone.utc)
@@ -328,7 +430,6 @@ def run_replay(
         visible_fia = [doc for pub_dt, doc in all_fia_docs if pub_dt <= sim_now]
         fia_remaining = max(0, MAX_REPLAY_FIA_DOCS - total_fia_sent)
 
-        # In live mode, read from state_replay.json; in dry-run, use in-memory replay_state
         step_state_override = replay_state if dry_run else None
 
         report = run_poll(
@@ -341,8 +442,10 @@ def run_replay(
             recorded_weather=True,
             allow_preview_on_date=start_d,
             fia_max_remaining=fia_remaining,
+            quali_split_delay=0.0 if dry_run else 5.0,
             fetch_schedule_fn=lambda _: schedule_raw,
             fetch_calendar_fn=lambda _: next_cal or active_cal,
+            fetch_drivers_fn=lambda _: car_map,
             fetch_race_fn=lambda r=race_ready: race_data if r else {"MRData": {"RaceTable": {"Races": []}}},
             fetch_qualifying_fn=lambda q=quali_ready: quali_data if q else {"MRData": {"RaceTable": {"Races": []}}},
             fetch_sprint_qualifying_fn=lambda: None,
@@ -358,10 +461,11 @@ def run_replay(
             edit_rich_fn=_paced_edit_rich,
             pin_fn=_paced_pin,
             send_doc_fn=_paced_send_doc,
+            send_sticker_fn=_paced_send_sticker,
+            openf1_hook_fn=openf1_hook,
         )
 
         if dry_run:
-            # Mirror state updates in memory so dry-run doesn't repeat posts on subsequent ticks
             for post in report.planned_posts:
                 notif = "SILENT" if post.disable_notification else "LOUD"
                 summary.entries.append(
@@ -387,7 +491,7 @@ def run_replay(
             total_fia_sent += len(report.fia_docs_sent)
         else:
             for item in report.posts_sent:
-                notif = "SILENT" if "/SILENT" in item else "LOUD"
+                notif = "SILENT" if "SILENT" in item else "LOUD"
                 ptype = item.split(" ")[0]
                 summary.entries.append(
                     ReplayLogEntry(
@@ -399,12 +503,13 @@ def run_replay(
                     )
                 )
             for item in report.fia_docs_sent:
+                notif = "SILENT" if "[SILENT]" in item else "LOUD"
                 summary.entries.append(
                     ReplayLogEntry(
                         sim_time_eat=eat_lbl,
-                        post_type="fia_document + reply",
-                        notification="LOUD/SILENT",
-                        first_line=f"{REPLAY_PREFIX}{item.split(' (')[0]}",
+                        post_type="fia_document + rich reply",
+                        notification=notif,
+                        first_line=f"{REPLAY_PREFIX}{item.split(' [')[0]}",
                         delivery=item,
                     )
                 )
@@ -424,7 +529,9 @@ def run_replay(
         unpin_res = unpin_chat_message(summary.pinned_standings_id)
         summary.unpinned_ok = unpin_res.ok
         if not unpin_res.ok:
-            summary.errors.append(f"Failed to unpin replay standings #{summary.pinned_standings_id}: {unpin_res.error}")
+            summary.errors.append(
+                f"Failed to unpin replay standings #{summary.pinned_standings_id}: {unpin_res.error}"
+            )
 
     return summary
 
@@ -448,15 +555,15 @@ def _advance_dry_run_state(
         state.posted_previews.append(f"{season}-R{target_round}")
     if "weather" in types:
         state.posted_weather.append(f"{season}-R{target_round}")
-    if "qualifying_result" in types:
+    if any(t.startswith("qualifying_q") for t in types):
         state.last_qualifying = make_round_ref(season, target_round)
     if "race_result" in types:
         state.last_race = make_round_ref(season, target_round)
-    if "title_fight" in types:
+    if "standings_update_reply" in types:
         state.posted_title_fights.append(f"{season}-R{target_round}-race")
-    if "weekend_recap" in types:
+    if "monday_recap_countdown" in types or "weekend_recap" in types:
         state.posted_recaps.append(f"{season}-R{target_round}")
-    if "countdown" in types:
+    if "monday_recap_countdown" in types or "countdown" in types:
         state.last_countdown_date = now_eat.strftime("%Y-%m-%d")
     if "starting_grid" in types:
         state.posted_grids.append(f"{season}-R{target_round}-race")
@@ -465,7 +572,6 @@ def _advance_dry_run_state(
         state.calendar_hash = nh
         state.calendar_structure_hash = nsh
 
-    # Mark reminders and live alerts that were triggered at this tick
     for ev in active_cal.get("events", []):
         if ev.get("round") != target_round:
             continue
@@ -483,7 +589,7 @@ def _advance_dry_run_state(
                 if k not in state.posted_live:
                     state.posted_live.append(k)
 
-    # Mark seen FIA docs (non-notable + up to step_cap notable)
+    # Mirror FIA summons threads & seen docs in dry-run
     seen = set(state.posted_fia_docs)
     unseen = [d for d in reversed(visible_fia) if d.pdf_url not in seen]
     posted_here = 0
@@ -495,6 +601,7 @@ def _advance_dry_run_state(
         elif posted_here < step_cap:
             state.posted_fia_docs.append(doc.pdf_url)
             seen.add(doc.pdf_url)
+            record_summons_thread(doc, 1000 + len(state.posted_fia_docs), state.fia_summons_threads)
             posted_here += 1
         else:
             break

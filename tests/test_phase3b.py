@@ -55,18 +55,21 @@ def test_simulate_quali_evening() -> None:
     # Chinese GP 2026 Qualifying starts 2026-03-14T07:00:00Z; at 09:00Z it's finished
     rep = run_simulation("2026-03-14T09:00:00Z")
     types = [p.post_type for p in rep.planned_posts]
-    assert "qualifying_result" in types
+    assert "qualifying_q1" in types
+    assert "qualifying_q2" in types
+    assert "qualifying_q3" in types
     assert "sprint_result" in types
     assert "standings" in types
     assert "standings_update_reply" in types
-    assert "title_fight" in types
+    assert "title_fight" not in types  # Merged into standings_update_reply!
 
-    quali = next(p for p in rep.planned_posts if p.post_type == "qualifying_result")
-    assert quali.disable_notification is False  # LOUD
-    assert "Knocked out in Q1" in quali.text
-    assert "Knocked out in Q2" in quali.text
-    assert "🏁" in quali.text and "Pole:" in quali.text
-    assert quali.rich_html is not None and "<table bordered striped>" in quali.rich_html
+    q3 = next(p for p in rep.planned_posts if p.post_type == "qualifying_q3")
+    assert q3.disable_notification is False  # LOUD
+    assert "🏁" in q3.text and "Pole:" in q3.text
+    assert q3.rich_html is not None and "<table bordered striped>" in q3.rich_html
+
+    reply = next(p for p in rep.planned_posts if p.post_type == "standings_update_reply")
+    assert "Points still available:" in reply.text
 
     sprint = next(p for p in rep.planned_posts if p.post_type == "sprint_result")
     assert sprint.disable_notification is False  # LOUD
@@ -92,13 +95,13 @@ def test_simulate_race_morning() -> None:
 
 
 def test_simulate_post_race() -> None:
-    # Chinese GP 2026 Race starts 2026-03-15T07:00:00Z; at 09:30Z -> Race results + Movers + Pinned Standings + Title Fight
+    # Chinese GP 2026 Race starts 2026-03-15T07:00:00Z; at 09:30Z -> Race results + Movers + Pinned Standings + Merged Title Reply
     rep = run_simulation("2026-03-15T09:30:00Z")
     types = [p.post_type for p in rep.planned_posts]
     assert "race_result" in types
     assert "standings" in types
     assert "standings_update_reply" in types
-    assert "title_fight" in types
+    assert "title_fight" not in types  # Merged into standings_update_reply!
 
     race = next(p for p in rep.planned_posts if p.post_type == "race_result")
     assert race.disable_notification is False  # LOUD
@@ -109,15 +112,12 @@ def test_simulate_post_race() -> None:
     assert reply.disable_notification is False  # LOUD
     assert "📊" in reply.text
     assert "Standings updated after the Chinese Grand Prix" in reply.text
-
-    tf = next(p for p in rep.planned_posts if p.post_type == "title_fight")
-    assert tf.disable_notification is False  # LOUD
-    assert "Points still available:" in tf.text
+    assert "Points still available:" in reply.text
 
 
 def test_simulate_race_week_preview_weather_and_recap() -> None:
-    # Monday of Chinese GP race week, 07:00 EAT (04:00 UTC) -> Preview (SILENT, Rich)
-    prev_rep = run_simulation("2026-03-09T04:00:00Z")
+    # Monday of Chinese GP race week, 09:00 EAT (06:00 UTC) -> Preview (SILENT, Rich)
+    prev_rep = run_simulation("2026-03-09T06:00:00Z")
     previews = [p for p in prev_rep.planned_posts if p.post_type == "race_week_preview"]
     assert len(previews) == 1
     assert previews[0].disable_notification is True
@@ -126,23 +126,20 @@ def test_simulate_race_week_preview_weather_and_recap() -> None:
     assert "Sprint Weekend: <b>Yes</b>" in previews[0].text
     assert "Oscar Piastri" in previews[0].text
 
-    # Thursday of Chinese GP race week -> Weather (SILENT, Rich table)
+    # Thursday of Chinese GP race week, 09:00 EAT (06:00 UTC) -> Weather (SILENT, Rich table)
     w_rep = run_simulation("2026-03-12T06:00:00Z")
     weathers = [p for p in w_rep.planned_posts if p.post_type == "weather"]
     assert len(weathers) == 1
     assert weathers[0].disable_notification is True
     assert weathers[0].rich_html is not None and "<table bordered striped>" in weathers[0].rich_html
 
-    # Monday after Chinese GP, 07:00 EAT -> Weekend Recap + Countdown (both SILENT)
-    mon_rep = run_simulation("2026-03-16T04:00:00Z")
-    recaps = [p for p in mon_rep.planned_posts if p.post_type == "weekend_recap"]
-    countdowns = [p for p in mon_rep.planned_posts if p.post_type == "countdown"]
-    assert len(recaps) == 1
-    assert recaps[0].disable_notification is True
-    assert "Weekend Recap" in recaps[0].text
-    assert len(countdowns) == 1
-    assert countdowns[0].disable_notification is True
-    assert "🏁" in countdowns[0].text and "Next:" in countdowns[0].text
+    # Monday after Chinese GP, 09:00 EAT (06:00 UTC) -> ONE merged Monday post (Recap + Countdown, SILENT)
+    mon_rep = run_simulation("2026-03-16T06:00:00Z")
+    merged = [p for p in mon_rep.planned_posts if p.post_type == "monday_recap_countdown"]
+    assert len(merged) == 1
+    assert merged[0].disable_notification is True
+    assert "Weekend Recap" in merged[0].text
+    assert "🏁" in merged[0].text and "Next:" in merged[0].text
 
 
 def test_title_fight_math_states() -> None:
@@ -209,8 +206,10 @@ def test_pinned_standings_edit_fallback_and_dedup(tmp_path: Path) -> None:
     run_poll(
         state_path=state_file,
         now=datetime(2026, 12, 6, 16, 0, tzinfo=timezone.utc),
+        enable_stickers_override=False,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
         fetch_sprint_qualifying_fn=lambda: None,
@@ -238,8 +237,10 @@ def test_pinned_standings_edit_fallback_and_dedup(tmp_path: Path) -> None:
     rep2 = run_poll(
         state_path=state_file,
         now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        enable_stickers_override=False,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
         fetch_sprint_qualifying_fn=lambda: None,

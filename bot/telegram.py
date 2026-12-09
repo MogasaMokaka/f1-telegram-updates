@@ -105,6 +105,7 @@ def send_rich_message(
     rich_html: str,
     fallback_html: str,
     *,
+    reply_to_message_id: int | None = None,
     disable_notification: bool = False,
     timeout: int = SEND_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
@@ -118,6 +119,8 @@ def send_rich_message(
         "rich_message": {"html": rich_html},
         "disable_notification": bool(disable_notification),
     }
+    if reply_to_message_id is not None:
+        payload["reply_parameters"] = {"message_id": reply_to_message_id}
 
     client = session or requests
     try:
@@ -134,6 +137,7 @@ def send_rich_message(
         logger.warning("Rich message failed (%s); falling back to <pre> HTML.", reason)
         fb = send_message(
             fallback_html,
+            reply_to_message_id=reply_to_message_id,
             disable_notification=disable_notification,
             timeout=timeout,
             session=session,
@@ -155,6 +159,7 @@ def send_rich_message(
     logger.warning("sendRichMessage returned error (%s); falling back to <pre> HTML.", reason)
     fb = send_message(
         fallback_html,
+        reply_to_message_id=reply_to_message_id,
         disable_notification=disable_notification,
         timeout=timeout,
         session=session,
@@ -304,6 +309,7 @@ def send_document(
     filename: str,
     caption: str,
     *,
+    reply_to_message_id: int | None = None,
     disable_notification: bool = False,
     timeout: int = DOCUMENT_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
@@ -312,12 +318,15 @@ def send_document(
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/sendDocument"
 
-    data = {
+    data: dict[str, Any] = {
         "chat_id": channel_id,
         "caption": caption,
         "parse_mode": "HTML",
         "disable_notification": "true" if disable_notification else "false",
     }
+    if reply_to_message_id is not None:
+        import json as _json
+        data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
     files = {
         "document": (filename, pdf_bytes, "application/pdf"),
     }
@@ -336,3 +345,73 @@ def send_document(
         return SendResult(ok=False, error=f"Network error contacting Telegram: {safe_msg}")
 
     return _parse_telegram_response(response, used_rich=False)
+
+
+def send_sticker(
+    sticker_file_id: str,
+    *,
+    disable_notification: bool = False,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Send an animated sticker by file_id to the Telegram channel."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/sendSticker"
+
+    payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "sticker": sticker_file_id,
+        "disable_notification": bool(disable_notification),
+    }
+
+    client = session or requests
+    try:
+        response = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"sendSticker timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error sending sticker: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
+def delete_message(
+    message_id: int,
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Delete a message from the Telegram channel."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/deleteMessage"
+
+    payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "message_id": message_id,
+    }
+
+    client = session or requests
+    try:
+        response = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"deleteMessage timed out after {timeout}s.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error deleting message: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
+def stickers_enabled() -> bool:
+    """Return True if ENABLE_STICKERS=true in environment or .env."""
+    load_dotenv()
+    return os.getenv("ENABLE_STICKERS", "").strip().lower() in {"1", "true", "yes", "on"}

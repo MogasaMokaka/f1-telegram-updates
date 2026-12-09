@@ -494,3 +494,28 @@ def fetch_round_driver_standings(season: int | str, round_num: int | str) -> dic
 def fetch_round_constructor_standings(season: int | str, round_num: int | str) -> dict[str, Any]:
     """Fetch constructor championship standings after a specific season and round."""
     return _fetch_json(f"{season}/{round_num}/constructorstandings.json", params={"limit": 100})
+
+
+def fetch_season_drivers(
+    season: str | int = "current",
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    retries: int = DEFAULT_RETRIES,
+    session: requests.Session | None = None,
+) -> dict[str, str]:
+    """Fetch Jolpica season drivers and return {permanentNumber: 'Given Family'}."""
+    data = _fetch_json(
+        f"{season}/drivers.json",
+        params={"limit": 100},
+        timeout=timeout,
+        retries=retries,
+        session=session,
+    )
+    drivers = data.get("MRData", {}).get("DriverTable", {}).get("Drivers", [])
+    mapping: dict[str, str] = {}
+    for drv in drivers:
+        num = str(drv.get("permanentNumber") or "").strip()
+        full = f"{drv.get('givenName', '')} {drv.get('familyName', '')}".strip()
+        if num and full:
+            mapping[num] = full
+    return mapping

@@ -37,6 +37,12 @@ class BotState:
     posted_title_fights: list[str] = field(default_factory=list)
     last_countdown_date: str | None = None
     pinned_standings_message_id: int | None = None
+    # Part A & Phase 3c tracking fields
+    fia_summons_threads: dict[str, int] = field(default_factory=dict)
+    posted_practices: list[str] = field(default_factory=list)
+    posted_session_recaps: list[str] = field(default_factory=list)
+    posted_strategies: list[str] = field(default_factory=list)
+    sent_message_ids: list[int] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +64,11 @@ class BotState:
             "posted_title_fights": list(self.posted_title_fights),
             "last_countdown_date": self.last_countdown_date,
             "pinned_standings_message_id": self.pinned_standings_message_id,
+            "fia_summons_threads": dict(self.fia_summons_threads),
+            "posted_practices": list(self.posted_practices),
+            "posted_session_recaps": list(self.posted_session_recaps),
+            "posted_strategies": list(self.posted_strategies),
+            "sent_message_ids": list(self.sent_message_ids),
         }
 
     @classmethod
@@ -81,6 +92,13 @@ class BotState:
             posted_title_fights=list(data.get("posted_title_fights") or []),
             last_countdown_date=data.get("last_countdown_date"),
             pinned_standings_message_id=data.get("pinned_standings_message_id"),
+            fia_summons_threads={
+                str(k): int(v) for k, v in (data.get("fia_summons_threads") or {}).items()
+            },
+            posted_practices=list(data.get("posted_practices") or []),
+            posted_session_recaps=list(data.get("posted_session_recaps") or []),
+            posted_strategies=list(data.get("posted_strategies") or []),
+            sent_message_ids=[int(x) for x in (data.get("sent_message_ids") or [])],
         )
 
 

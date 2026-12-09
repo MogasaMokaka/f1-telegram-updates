@@ -1,4 +1,4 @@
-"""FIA Formula One official documents scraper and PDF summarizer."""
+"""FIA Formula One official documents scraper, threading, loudness, and Rich PDF summarizer."""
 
 from __future__ import annotations
 
@@ -23,8 +23,15 @@ UNAVAILABLE_SUMMARY = "Summary unavailable, see the document above."
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) f1-telegram-updates/1.0"
 
 _DOC_NUM_RE = re.compile(r"^Doc(?:ument)?\s+(\d+)\s*[-–:]\s*(.+)$", re.IGNORECASE)
+_CAR_MENTION_RE = re.compile(r"\bCar\s+(\d{1,3})\b(?!\s*\()", re.IGNORECASE)
 _CLASSIFICATION_ROW_RE = re.compile(
-    r"^([123])\s+(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+)+)(?:\s*\*)?$"
+    r"^(\d{1,2})\s+(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+)+)(?:\s*\*)?$"
+)
+_GRID_ROW_RE = _CLASSIFICATION_ROW_RE
+_DELETED_LAP_RE = re.compile(
+    r"(?:^|\b)(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+)+)\s+"
+    r"(?:.*?\b(\d{1,2})\b.*?)?(?:Turn\s*(\d{1,2})|T(\d{1,2}))?.*?\b(\d:\d{2}\.\d{3})\b",
+    re.IGNORECASE,
 )
 
 
@@ -43,16 +50,82 @@ class FIADocument:
     pdf_url: str
 
 
-def is_notable_fia_document(doc: FIADocument) -> bool:
-    """Return True if an FIA document should be posted to the channel.
+def _esc(value: str) -> str:
+    return html.escape(str(value), quote=False)
 
-    Allowed categories:
-    - Stewards' decisions
-    - Penalties / infringements
-    - Summons
-    - Race director notes
-    - Final/provisional race, sprint, and qualifying classifications
-    """
+
+def _render_rich_kv_table(rows: list[tuple[str, str]]) -> str:
+    parts = ["<table bordered striped>"]
+    for k, v in rows:
+        parts.append(f"<tr><th>{_esc(k)}</th><td>{_esc(v)}</td></tr>")
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
+def _render_rich_grid_table(headers: list[str], rows: list[list[str]]) -> str:
+    parts = ["<table bordered striped>"]
+    parts.append("<tr>" + "".join(f"<th>{_esc(h)}</th>" for h in headers) + "</tr>")
+    for row in rows:
+        parts.append("<tr>" + "".join(f"<td>{_esc(cell)}</td>" for cell in row) + "</tr>")
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
+def enrich_car_numbers(text: str, car_map: dict[str, str] | None) -> str:
+    """Replace 'Car 27' with 'Car 27 (Nico Hülkenberg)' using Jolpica's permanentNumber map."""
+    if not car_map or not text:
+        return text
+
+    def _repl(m: re.Match[str]) -> str:
+        num = m.group(1)
+        drv = car_map.get(num)
+        return f"Car {num} ({drv})" if drv else m.group(0)
+
+    return _CAR_MENTION_RE.sub(_repl, text)
+
+
+def extract_cars_from_text(text: str) -> list[str]:
+    """Return sorted unique car numbers mentioned as 'Car N'."""
+    return sorted(set(re.findall(r"\bCar\s+(\d{1,3})\b", text or "", flags=re.IGNORECASE)))
+
+
+def _summons_thread_keys(grand_prix: str, cars: list[str]) -> list[str]:
+    gp_key = grand_prix.lower().replace(" grand prix", "").strip()
+    keys: list[str] = []
+    if len(cars) >= 2:
+        keys.append(f"{gp_key}|cars:{','.join(cars)}")
+    for c in cars:
+        keys.append(f"{gp_key}|car:{c}")
+    return keys
+
+
+def find_summons_thread_id(doc: FIADocument, summons_threads: dict[str, int]) -> int | None:
+    """Return an earlier summons message_id if this decision/infringement matches the same car(s)."""
+    t = doc.title.lower()
+    if "summons" in t or "deleted lap" in t:
+        return None
+    if not any(kw in t for kw in ("decision", "infringement", "penalty", "penalties")):
+        return None
+    cars = extract_cars_from_text(doc.title)
+    if not cars:
+        return None
+    for key in _summons_thread_keys(doc.grand_prix, cars):
+        if key in summons_threads:
+            return summons_threads[key]
+    return None
+
+
+def record_summons_thread(doc: FIADocument, message_id: int, summons_threads: dict[str, int]) -> None:
+    """Store a summons post's message_id keyed by GP + car number(s) for later decision threading."""
+    if "summons" not in doc.title.lower():
+        return
+    cars = extract_cars_from_text(doc.title)
+    for key in _summons_thread_keys(doc.grand_prix, cars):
+        summons_threads[key] = message_id
+
+
+def is_notable_fia_document(doc: FIADocument) -> bool:
+    """Return True if an FIA document should be posted to the channel."""
     t = doc.title.lower()
 
     if any(kw in t for kw in ("decision", "infringement", "penalty", "penalties", "summons")):
@@ -70,10 +143,77 @@ def is_notable_fia_document(doc: FIADocument) -> bool:
     return False
 
 
-def is_loud_fia_document(doc: FIADocument) -> bool:
-    """Return True for FIA penalty/stewards' decision docs (LOUD); False for other FIA docs (SILENT)."""
+def is_loud_fia_document(doc: FIADocument, pdf_text: str | None = None) -> bool:
+    """Return True ONLY for FIA decisions with an actual sporting/financial penalty.
+
+    SILENT: deleted lap times, race director notes, summons, reprimands, no further action.
+    LOUD: decisions/infringements with a time/grid/drive-through/stop-go/DSQ/fine penalty.
+    """
     t = doc.title.lower()
-    return any(kw in t for kw in ("decision", "infringement", "penalty", "penalties"))
+    if any(kw in t for kw in ("deleted lap", "race director", "summons", "reprimand", "no further action")):
+        return False
+
+    if not any(kw in t for kw in ("decision", "infringement", "penalty", "penalties")):
+        return False
+
+    if pdf_text:
+        fields = _extract_stewards_fields(pdf_text)
+        decision = fields.get("decision", "").lower()
+        if decision:
+            if "no further action" in decision or "reprimand" in decision:
+                return False
+            if any(
+                kw in decision
+                for kw in ("penalty", "disqualif", "fine", "fined", "drive-through", "drive through", "stop", "drop of", "grid")
+            ):
+                return True
+            return False
+
+    return True
+
+
+def what_it_means_from_decision(decision_text: str) -> str | None:
+    """Pure rule-based plain-English explanation of a Stewards' Decision (no AI)."""
+    if not decision_text:
+        return None
+    d = " ".join(decision_text.split())
+    low = d.lower()
+
+    if "no further action" in low:
+        return "No penalty issued."
+
+    # Time penalty
+    m_time = re.search(r"(\d+)\s*[- ]?second(?:s)?\s+time\s+penalty", low)
+    if m_time:
+        secs = m_time.group(1)
+        return f"{secs} seconds added to their race time."
+
+    # Grid penalty
+    m_grid = re.search(r"drop\s+of\s+(\d+)\s+grid\s+position|(\d+)\s*[- ]?place\s+grid\s+penalty", low)
+    if m_grid:
+        places = m_grid.group(1) or m_grid.group(2)
+        session = "the Sprint" if "sprint" in low else "the next Race"
+        return f"Starts {places} places lower in {session}."
+
+    # Stop-and-go
+    if "stop and go" in low or "stop-and-go" in low or re.search(r"\d+\s*second\s+stop", low):
+        return "Must serve a stop-and-go penalty in the pit lane."
+
+    # Drive-through
+    if "drive-through" in low or "drive through" in low:
+        return "Must drive through the pit lane without stopping."
+
+    # Reprimand
+    if "reprimand" in low:
+        return "Official warning, no sporting penalty."
+
+    # Fine
+    m_fine = re.search(r"(?:fine\s+of|fined)\s+(€?\s*[\d,]+(?:\s*euros?)?)", d, flags=re.IGNORECASE)
+    if m_fine:
+        amt = m_fine.group(1).strip()
+        return f"Financial fine ({amt}), no sporting penalty."
+
+    return None
 
 
 def find_starting_grid_doc(
@@ -103,11 +243,6 @@ def find_starting_grid_doc(
     return candidates[0][1]
 
 
-_GRID_ROW_RE = re.compile(
-    r"^(\d{1,2})\s+(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+)+)(?:\s*\*)?$"
-)
-
-
 def parse_starting_grid_pdf(pdf_bytes: bytes) -> list[dict[str, str]]:
     """Extract starting grid rows (pos, car_no, driver) from an FIA Starting Grid PDF."""
     try:
@@ -126,10 +261,6 @@ def parse_starting_grid_pdf(pdf_bytes: bytes) -> list[dict[str, str]]:
                 rows.append({"pos": pos, "car_no": car_no, "driver": driver})
     rows.sort(key=lambda r: int(r["pos"]))
     return rows
-
-
-def _esc(value: str) -> str:
-    return html.escape(value, quote=False)
 
 
 def find_f1_documents_url(championship_html: str) -> str:
@@ -221,7 +352,6 @@ def fetch_f1_documents(
         if index_resp.ok:
             f1_url = find_f1_documents_url(index_resp.text)
     except requests.RequestException:
-        # Fall back directly to the official F1 championship documents page if the index times out.
         pass
 
     last_exc: Exception | None = None
@@ -256,10 +386,11 @@ def download_pdf(
     return resp.content, path_name
 
 
-def format_document_caption(doc: FIADocument) -> str:
+def format_document_caption(doc: FIADocument, *, car_map: dict[str, str] | None = None) -> str:
     """Format a Telegram sendDocument HTML caption strictly under 1024 characters."""
+    display_title = enrich_car_numbers(doc.title, car_map)
     lines = [
-        f"📄 <b>{_esc(doc.title)}</b>",
+        f"📄 <b>{_esc(display_title)}</b>",
         f"🏁 {_esc(doc.grand_prix)}",
     ]
     meta_parts: list[str] = []
@@ -285,7 +416,6 @@ def extract_pdf_text(pdf_bytes: bytes) -> str:
         if raw:
             pages_text.append(raw)
     combined = "\n".join(pages_text)
-    # Normalize non-breaking spaces and carriage returns
     combined = combined.replace("\xa0", " ").replace("\r\n", "\n").replace("\r", "\n")
     return combined.strip()
 
@@ -315,11 +445,9 @@ def _extract_stewards_fields(text: str) -> dict[str, str]:
         ("reason", r"Reason"),
     ]
 
-    # Find the section starting at "No / Driver" if present so header "Time" isn't confused
     start_match = re.search(r"(?m)^No\s*/\s*Driver\b", text)
     body = text[start_match.start() :] if start_match else text
 
-    # Stop before standard FIA footer ("Competitors are reminded that they have the right to appeal")
     footer_match = re.search(
         r"(?i)Competitors\s+are\s+reminded\s+that\s+they\s+have\s+the\s+right\s+to\s+appeal",
         body,
@@ -330,78 +458,187 @@ def _extract_stewards_fields(text: str) -> dict[str, str]:
     label_union = "|".join(pat for _, pat in field_patterns)
     extracted: dict[str, str] = {}
     for key, pat in field_patterns:
-        pattern = re.compile(
-            rf"(?ms)^{pat}\s+(.+?)(?=^(?:{label_union})\b|\Z)"
-        )
+        pattern = re.compile(rf"(?ms)^{pat}\s+(.+?)(?=^(?:{label_union})\b|\Z)")
         m = pattern.search(body)
         if m:
             val = " ".join(m.group(1).split()).strip()
             if val:
                 extracted[key] = val
 
+    # Extract penalty points if mentioned in Decision or Reason
+    combined_dr = f"{extracted.get('decision', '')} {extracted.get('reason', '')}"
+    m_pp = re.search(r"(\d+)\s+penalty\s+point(?:s)?(?:\s*\(total[^)]*\))?", combined_dr, flags=re.IGNORECASE)
+    if m_pp:
+        extracted["penalty_points"] = m_pp.group(0).strip()
+
     return extracted
 
 
-def _summarize_stewards_decision(doc: FIADocument, text: str) -> str | None:
+def _build_stewards_reply(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+) -> tuple[str, str] | None:
     fields = _extract_stewards_fields(text)
     if not any(k in fields for k in ("fact", "infringement", "decision", "no_driver")):
         return None
 
-    lines = [f"⚖️ <b>Stewards' Summary — {_esc(doc.title)}</b>"]
-
+    driver_name = ""
+    car_no = ""
     if "no_driver" in fields:
-        raw_nd = fields["no_driver"]
-        m = re.match(r"^(\d+)\s*[-–]\s*(.+)$", raw_nd)
+        m = re.match(r"^(\d+)\s*[-–]\s*(.+)$", fields["no_driver"])
         if m:
-            lines.append(f"<b>Driver:</b> {_esc(m.group(2).strip())} (Car #{_esc(m.group(1))})")
+            car_no, driver_name = m.group(1).strip(), m.group(2).strip()
         else:
-            lines.append(f"<b>Driver / Car:</b> {_esc(raw_nd)}")
+            driver_name = fields["no_driver"]
+    if car_no and not driver_name and car_map:
+        driver_name = car_map.get(car_no, "")
 
+    decision = fields.get("decision", "")
+    dec_low = decision.lower()
+    if driver_name:
+        if "no further action" in dec_low:
+            header_plain = f"📄 {driver_name} — No further action"
+        elif "reprimand" in dec_low:
+            header_plain = f"📄 {driver_name} — Reprimand"
+        elif decision:
+            header_plain = f"⚠️ {driver_name} — {decision[:80]}"
+        else:
+            header_plain = f"📄 {enrich_car_numbers(doc.title, car_map)}"
+    else:
+        header_plain = f"📄 {enrich_car_numbers(doc.title, car_map)}"
+
+    kv_rows: list[tuple[str, str]] = []
+    if driver_name:
+        kv_rows.append(("Driver", driver_name))
+    if car_no:
+        kv_rows.append(("Car", f"#{car_no}"))
     if "competitor" in fields:
-        lines.append(f"<b>Competitor:</b> {_esc(fields['competitor'])}")
+        kv_rows.append(("Team", fields["competitor"]))
     if "session" in fields:
-        lines.append(f"<b>Session:</b> {_esc(fields['session'])}")
+        kv_rows.append(("Session", fields["session"]))
+    if "time" in fields:
+        kv_rows.append(("Time", fields["time"]))
     if "fact" in fields:
-        lines.append(f"<b>Fact:</b> {_esc(fields['fact'])}")
+        kv_rows.append(("Fact", fields["fact"]))
     if "infringement" in fields:
-        lines.append(f"<b>Infringement:</b> {_esc(fields['infringement'])}")
-    if "decision" in fields:
-        lines.append(f"<b>Decision:</b> {_esc(fields['decision'])}")
+        kv_rows.append(("Infringement", fields["infringement"]))
+    if decision:
+        kv_rows.append(("Decision", decision))
+    if "penalty_points" in fields:
+        kv_rows.append(("Penalty points", fields["penalty_points"]))
+
+    meaning = what_it_means_from_decision(decision)
+
+    rich_parts = [f"<h1>{_esc(header_plain)}</h1>"]
+    if kv_rows:
+        rich_parts.append(_render_rich_kv_table(kv_rows))
+    if meaning:
+        rich_parts.append(f"<p><b>What it means:</b> {_esc(meaning)}</p>")
+    rich_html = "\n".join(rich_parts)
+
+    # Plain fallback
+    plain_lines = [f"<b>{_esc(header_plain)}</b>"]
+    for k, v in kv_rows:
+        plain_lines.append(f"<b>{_esc(k)}:</b> {_esc(v)}")
+    if meaning:
+        plain_lines.append(f"<b>What it means:</b> {_esc(meaning)}")
     if "reason" in fields:
-        short_reason = _shorten_sentences(fields["reason"], max_sentences=3)
-        if short_reason:
-            lines.append(f"<b>Reason:</b> {_esc(short_reason)}")
+        short_r = _shorten_sentences(fields["reason"], max_sentences=2)
+        if short_r:
+            plain_lines.append(f"<b>Reason:</b> {_esc(short_r)}")
+    plain_html = "\n".join(plain_lines)
+    return rich_html, plain_html
 
-    return "\n".join(lines)
+
+def _build_deleted_laps_reply(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+) -> tuple[str, str] | None:
+    if "deleted lap" not in doc.title.lower():
+        return None
+
+    rows: list[list[str]] = []
+    for raw_line in text.splitlines():
+        line = " ".join(raw_line.split())
+        # Common FIA deleted lap format: "<lap> <car_no> <DRIVER> <time_of_day> <turn/offence> <lap_time>"
+        m = re.search(
+            r"\b(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\- ]{2,28}?)\s+.*?\b(\d:\d{2}\.\d{3})\b",
+            line,
+        )
+        if m:
+            car_no = m.group(1)
+            drv = (car_map or {}).get(car_no) or m.group(2).strip()
+            lap_m = re.search(r"\bLap\s+(\d{1,2})\b", line, flags=re.IGNORECASE)
+            turn_m = re.search(r"\b(?:Turn|T)\s*(\d{1,2})\b", line, flags=re.IGNORECASE)
+            lap_s = lap_m.group(1) if lap_m else "—"
+            turn_s = f"T{turn_m.group(1)}" if turn_m else "—"
+            time_del = m.group(3)
+            rows.append([f"#{car_no}", drv, lap_s, turn_s, time_del])
+            if len(rows) >= 20:
+                break
+
+    header = f"📄 {enrich_car_numbers(doc.title, car_map)}"
+    if not rows:
+        return None
+
+    rich_html = "\n".join(
+        [
+            f"<h1>{_esc(header)}</h1>",
+            _render_rich_grid_table(["Car", "Driver", "Lap", "Turn", "Time Deleted"], rows),
+        ]
+    )
+    plain_lines = [f"<b>{_esc(header)}</b>"]
+    for r in rows[:10]:
+        plain_lines.append(f"• {_esc(r[0])} {_esc(r[1])} — {_esc(r[4])} ({_esc(r[3])})")
+    return rich_html, "\n".join(plain_lines)
 
 
-def _summarize_classification(doc: FIADocument, text: str) -> str | None:
+def _build_classification_reply(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+) -> tuple[str, str] | None:
     if "classification" not in doc.title.lower() and "classification" not in text[:500].lower():
         return None
 
-    top3: list[tuple[str, str, str]] = []
+    rows: list[list[str]] = []
     seen_pos: set[str] = set()
     for raw_line in text.splitlines():
         line = " ".join(raw_line.split())
         m = _CLASSIFICATION_ROW_RE.match(line)
         if m:
             pos, car_no, driver_name = m.group(1), m.group(2), m.group(3).strip()
-            if pos not in seen_pos:
+            if pos not in seen_pos and int(pos) <= 10:
                 seen_pos.add(pos)
-                top3.append((pos, car_no, driver_name))
-                if len(top3) == 3:
+                mapped = (car_map or {}).get(car_no) or driver_name
+                rows.append([pos, f"#{car_no}", mapped])
+                if len(rows) == 10:
                     break
 
-    lines = [f"📋 <b>{_esc(doc.title)}</b> ({_esc(doc.grand_prix)})"]
-    if top3:
-        lines.append("<b>Top 3:</b>")
-        medals = {"1": "🥇", "2": "🥈", "3": "🥉"}
-        for pos, car_no, driver_name in top3:
-            lines.append(f"{medals.get(pos, pos + '.')} {_esc(driver_name)} (#{_esc(car_no)})")
-    return "\n".join(lines)
+    header = f"📋 {doc.title} ({doc.grand_prix})"
+    if not rows:
+        return f"<h1>{_esc(header)}</h1>", f"<b>{_esc(header)}</b>"
+
+    rich_html = "\n".join(
+        [
+            f"<h1>{_esc(header)}</h1>",
+            _render_rich_grid_table(["Pos", "Car", "Driver"], rows),
+        ]
+    )
+    medals = {"1": "🥇", "2": "🥈", "3": "🥉"}
+    plain_lines = [f"<b>{_esc(header)}</b>", "<b>Top 3:</b>"]
+    for pos, car_s, drv in rows[:3]:
+        plain_lines.append(f"{medals.get(pos, pos + '.')} {_esc(drv)} ({_esc(car_s)})")
+    return rich_html, "\n".join(plain_lines)
 
 
-def _summarize_generic(doc: FIADocument, text: str) -> str:
+def _build_generic_reply(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+) -> tuple[str, str]:
     skip_prefixes = (
         "from ",
         "to ",
@@ -414,7 +651,6 @@ def _summarize_generic(doc: FIADocument, text: str) -> str:
         "the stewards",
         "page ",
     )
-    # If there is an "Enclosed ..." cover sheet line followed by a blank line, start after the cover sheet.
     body_text = text
     enclosed_match = re.search(r"(?im)^Enclosed\b.*?(?:\n\s*\n)", text, flags=re.DOTALL)
     if enclosed_match:
@@ -425,16 +661,13 @@ def _summarize_generic(doc: FIADocument, text: str) -> str:
     meaningful: list[str] = []
     for raw_line in body_text.splitlines():
         line = " ".join(raw_line.split())
-        if not line:
+        if not line or len(line) < 6:
             continue
         low = line.lower()
         if any(low.startswith(p) for p in skip_prefixes):
             continue
         if re.fullmatch(r"[\d\s.\-/:]+", line):
             continue
-        if len(line) < 6:
-            continue
-        # Skip event header repeat (e.g. "2026 ABU DHABI GRAND PRIX" or date range)
         if doc.grand_prix.lower() in low and len(line) <= len(doc.grand_prix) + 10:
             continue
         if re.fullmatch(r"\d{1,2}\s*-\s*\d{1,2}\s+[A-Za-z]+\s+\d{4}", line):
@@ -444,34 +677,57 @@ def _summarize_generic(doc: FIADocument, text: str) -> str:
             break
 
     if not meaningful:
-        return UNAVAILABLE_SUMMARY
+        return f"<p>{_esc(UNAVAILABLE_SUMMARY)}</p>", UNAVAILABLE_SUMMARY
 
-    lines = [f"📝 <b>Summary — {_esc(doc.title)}</b>"]
+    header = f"📄 {enrich_car_numbers(doc.title, car_map)}"
+    plain_lines = [f"<b>{_esc(header)}</b>"]
+    rich_items: list[str] = []
     for item in meaningful:
         clipped = item[:220] + "…" if len(item) > 220 else item
-        lines.append(f"• {_esc(clipped)}")
-    return "\n".join(lines)
+        plain_lines.append(f"• {_esc(clipped)}")
+        rich_items.append(f"<li>{_esc(clipped)}</li>")
+
+    rich_html = f"<h1>{_esc(header)}</h1>\n<ul>\n" + "\n".join(rich_items) + "\n</ul>"
+    return rich_html, "\n".join(plain_lines)
 
 
-def summarize_fia_pdf(doc: FIADocument, pdf_bytes: bytes) -> str:
-    """Build a factual Telegram HTML summary from PDF bytes (never invents details)."""
+def build_fia_reply(
+    doc: FIADocument,
+    pdf_bytes: bytes,
+    *,
+    car_map: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    """Return (rich_html, plain_fallback_html) for an FIA document reply."""
     try:
         text = extract_pdf_text(pdf_bytes)
     except Exception:
-        return UNAVAILABLE_SUMMARY
+        return f"<p>{_esc(UNAVAILABLE_SUMMARY)}</p>", UNAVAILABLE_SUMMARY
 
     if not text:
-        return UNAVAILABLE_SUMMARY
+        return f"<p>{_esc(UNAVAILABLE_SUMMARY)}</p>", UNAVAILABLE_SUMMARY
 
-    # 1. Stewards' decisions / infringements / penalties
-    stewards_summary = _summarize_stewards_decision(doc, text)
-    if stewards_summary:
-        return stewards_summary[:4090]
+    stewards = _build_stewards_reply(doc, text, car_map)
+    if stewards:
+        return stewards[0][:30000], stewards[1][:4090]
 
-    # 2. Classifications
-    classification_summary = _summarize_classification(doc, text)
-    if classification_summary:
-        return classification_summary[:4090]
+    deleted = _build_deleted_laps_reply(doc, text, car_map)
+    if deleted:
+        return deleted[0][:30000], deleted[1][:4090]
 
-    # 3. Anything else: first meaningful 3-4 lines of body
-    return _summarize_generic(doc, text)[:4090]
+    classification = _build_classification_reply(doc, text, car_map)
+    if classification:
+        return classification[0][:30000], classification[1][:4090]
+
+    generic = _build_generic_reply(doc, text, car_map)
+    return generic[0][:30000], generic[1][:4090]
+
+
+def summarize_fia_pdf(
+    doc: FIADocument,
+    pdf_bytes: bytes,
+    *,
+    car_map: dict[str, str] | None = None,
+) -> str:
+    """Backward-compatible plain HTML summary helper."""
+    _, plain = build_fia_reply(doc, pdf_bytes, car_map=car_map)
+    return plain

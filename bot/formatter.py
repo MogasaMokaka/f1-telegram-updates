@@ -60,6 +60,44 @@ TEAM_SHORT_NAMES: dict[str, str] = {
 PODIUM_MEDALS = ("🥇", "🥈", "🥉")
 DNF_POSITION_CODES = {"R", "D", "E", "W", "F", "N"}
 
+# Public Telegram animated sticker set: AnimatedEmojies ("Animated Emoji")
+STICKER_SET_NAME = "AnimatedEmojies"
+STICKER_CHECKERED_FLAG = "CAACAgEAAxUAAWsZZ_e4p4FDhh0Xva3ijjU4uh6UAAKDAgAC_dowRJpdJcex42EaPQQ"
+STICKER_TROPHY = "CAACAgEAAxUAAWsZZ_fOjES-0AAB8UUgRc0F5ukp-wACOQMAAnUeIETJ2Ej04lDt8D0E"
+
+QUIET_HOURS_LOUD_EXEMPT_TYPES = {
+    "race_result",
+    "sprint_result",
+    "qualifying_result",
+    "qualifying_q1",
+    "qualifying_q2",
+    "qualifying_q3",
+    "sprint_qualifying_result",
+    "sprint_qualifying_sq1",
+    "sprint_qualifying_sq2",
+    "sprint_qualifying_sq3",
+}
+
+
+def is_quiet_hours_eat(now_utc: datetime) -> bool:
+    """Return True between 23:00 and 07:00 EAT (Africa/Dar_es_Salaam)."""
+    hour = now_utc.astimezone(EAT_TZ).hour
+    return hour >= 23 or hour < 7
+
+
+def apply_quiet_hours(post: TelegramPost, now_utc: datetime) -> TelegramPost:
+    """Silence any post during 23:00-07:00 EAT except race, sprint, and qualifying results."""
+    if not is_quiet_hours_eat(now_utc):
+        return post
+    if post.post_type in QUIET_HOURS_LOUD_EXEMPT_TYPES or post.disable_notification:
+        return post
+    return TelegramPost(
+        post_type=post.post_type,
+        text=post.text,
+        rich_html=post.rich_html,
+        disable_notification=True,
+    )
+
 
 @dataclass(frozen=True)
 class TelegramPost:
@@ -1436,3 +1474,293 @@ def format_standings_update_reply(gp_name: str) -> TelegramPost:
         rich_html=None,
         disable_notification=False,
     )
+
+
+def format_standings_and_title_reply(
+    gp_name: str,
+    driver_standings_data: dict[str, Any],
+    season_calendar: dict[str, Any],
+    *,
+    current_round: int,
+    after_sprint: bool = False,
+) -> tuple[TelegramPost, bool]:
+    """Build ONE loud reply under pinned standings combining update notice + Title Fight.
+
+    Returns (TelegramPost, is_champion_decided).
+    """
+    header = f"📊 <b>Standings updated after the {_esc(gp_name)}</b>"
+    tf = format_title_fight_post(
+        driver_standings_data,
+        season_calendar,
+        current_round=current_round,
+        after_sprint=after_sprint,
+    )
+    if tf is None:
+        return (
+            TelegramPost(
+                post_type="standings_update_reply",
+                text=header,
+                rich_html=None,
+                disable_notification=False,
+            ),
+            False,
+        )
+
+    is_decided = "Title decided!" in tf.text
+    combined_text = f"{header}\n\n{tf.text}"
+    return (
+        TelegramPost(
+            post_type="standings_update_reply",
+            text=combined_text,
+            rich_html=None,
+            disable_notification=False,
+        ),
+        is_decided,
+    )
+
+
+def format_qualifying_split_posts(
+    qualifying_data: dict[str, Any],
+    *,
+    is_sprint_quali: bool = False,
+    max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
+) -> list[TelegramPost]:
+    """Format qualifying/sprint qualifying as 3 separate Rich Table posts: Q1, Q2, Q3."""
+    races = qualifying_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    if not races:
+        return []
+
+    race = races[0]
+    season = race.get("season", "")
+    round_num = race.get("round", "")
+    race_name = race.get("raceName", "Grand Prix")
+    results: list[dict[str, Any]] = (
+        race.get("QualifyingResults") or race.get("SprintQualifyingResults") or []
+    )
+    if not results:
+        return []
+
+    prefix = "SQ" if is_sprint_quali else "Q"
+    type_prefix = "sprint_qualifying_sq" if is_sprint_quali else "qualifying_q"
+
+    q1_items: list[dict[str, Any]] = []
+    q2_items: list[dict[str, Any]] = []
+    q3_items: list[dict[str, Any]] = []
+
+    for item in results:
+        pos_raw = str(item.get("position") or "")
+        pos_int = int(pos_raw) if pos_raw.isdigit() else 99
+        if pos_int <= 10:
+            q3_items.append(item)
+        elif pos_int <= 15:
+            q2_items.append(item)
+        else:
+            q1_items.append(item)
+
+    posts: list[TelegramPost] = []
+
+    def _build_segment(
+        seg_num: int,
+        title_suffix: str,
+        items: list[dict[str, Any]],
+        time_key: str,
+        highlight_pole: bool = False,
+    ) -> TelegramPost | None:
+        if not items:
+            return None
+        pre_rows: list[list[str]] = []
+        rich_rows: list[list[str]] = []
+        for idx, it in enumerate(items):
+            pos = str(it.get("position", "-"))
+            drv_code = _format_driver_code(it.get("Driver", {}))
+            drv_full = _format_driver_full_name(it.get("Driver", {}))
+            team = _short_team_name(str(it.get("Constructor", {}).get("name", "Unknown")))
+            t_val = str(
+                it.get(time_key)
+                or it.get(f"S{time_key}")
+                or it.get("Q2")
+                or it.get("Q1")
+                or "No time"
+            ).strip() or "No time"
+            pre_rows.append([pos, drv_code, team, t_val])
+            drv_display = f"🏁 {drv_full}" if (highlight_pole and idx == 0) else drv_full
+            rich_rows.append([pos, drv_display, team, t_val])
+
+        seg_label = f"{prefix}{seg_num} — {title_suffix}"
+        hdr, sep, row_lines = _format_table(["#", "Drv", "Team", f"{prefix}{seg_num}"], pre_rows, right_align={0})
+        blocks: list[_Block] = [
+            _TextBlock(f"⏱ <b>{_esc(season)} {_esc(race_name)} — {seg_label}</b> (Round {_esc(round_num)})"),
+            _TableBlock(heading_html="", header_line=hdr, separator_line=sep, row_lines=row_lines),
+        ]
+        rich_parts = [
+            f"<h1>⏱ {_esc(season)} {_esc(race_name)} — {seg_label}</h1>",
+            _render_rich_table(["Pos", "Driver", "Team", f"{prefix}{seg_num}"], rich_rows),
+        ]
+        if highlight_pole and items:
+            pole_drv = _format_driver_full_name(items[0].get("Driver", {}))
+            pole_t = str(items[0].get(time_key) or items[0].get(f"S{time_key}") or items[0].get("Q2") or items[0].get("Q1") or "")
+            pole_line = f"🏁 <b>Pole:</b> {_esc(pole_drv)}" + (f" ({_esc(pole_t)})" if pole_t else "")
+            blocks.append(_TextBlock(pole_line))
+            rich_parts.append(f"<p>{pole_line}</p>")
+
+        return _split_blocks(
+            blocks,
+            post_type=f"{type_prefix}{seg_num}",
+            rich_html="\n".join(rich_parts),
+            disable_notification=False,
+            max_length=max_length,
+        )[0]
+
+    for seg_post in (
+        _build_segment(1, "knocked out", q1_items, "Q1", highlight_pole=False),
+        _build_segment(2, "knocked out", q2_items, "Q2", highlight_pole=False),
+        _build_segment(3, "top 10", q3_items, "Q3", highlight_pole=True),
+    ):
+        if seg_post is not None:
+            posts.append(seg_post)
+    return posts
+
+
+def format_monday_post(
+    *,
+    recap_post: TelegramPost | None = None,
+    countdown_post: TelegramPost | None = None,
+) -> TelegramPost | None:
+    """Combine Monday Weekend Recap + Next Race Countdown into ONE silent post."""
+    parts = [p.text for p in (recap_post, countdown_post) if p is not None]
+    if not parts:
+        return None
+    post_type = "monday_recap_countdown" if (recap_post and countdown_post) else (
+        recap_post.post_type if recap_post else countdown_post.post_type  # type: ignore[union-attr]
+    )
+    return TelegramPost(
+        post_type=post_type,
+        text="\n\n".join(parts),
+        rich_html=None,
+        disable_notification=True,
+    )
+
+
+def format_practice_results_post(
+    gp_name: str,
+    session_label: str,
+    rows: list[dict[str, Any]],
+) -> TelegramPost | None:
+    """Format FP1/FP2/FP3 results from OpenF1 as a SILENT Rich Table + <pre> fallback."""
+    if not rows:
+        return None
+
+    rich_rows: list[list[str]] = []
+    pre_rows: list[list[str]] = []
+    for r in rows:
+        pos = str(r["pos"])
+        drv = str(r["driver"])
+        code = str(r.get("code") or drv[:3].upper())
+        team = _short_team_name(str(r.get("team") or "Unknown"))
+        best = str(r["best_lap"])
+        gap = str(r["gap"])
+        laps = str(r["laps"])
+        rich_rows.append([pos, drv, team, best, gap, laps])
+        pre_rows.append([pos, code, team, best if pos == "1" else gap, laps])
+
+    hdr, sep, pre_lines = _format_table(["#", "Drv", "Team", "Time/Gap", "L"], pre_rows, right_align={0, 4})
+    blocks: list[_Block] = [
+        _TextBlock(f"🏎 <b>{_esc(gp_name)} — {_esc(session_label)} Results</b>"),
+        _TableBlock(heading_html="", header_line=hdr, separator_line=sep, row_lines=pre_lines),
+    ]
+    rich_html = "\n".join(
+        [
+            f"<h1>🏎 {_esc(gp_name)} — {_esc(session_label)} Results</h1>",
+            _render_rich_table(["Pos", "Driver", "Team", "Best Lap", "Gap", "Laps"], rich_rows),
+        ]
+    )
+    return _split_blocks(
+        blocks,
+        post_type="practice_result",
+        rich_html=rich_html,
+        disable_notification=True,
+    )[0]
+
+
+def format_session_recap_post(
+    gp_name: str,
+    session_label: str,
+    notable_events: list[dict[str, Any]],
+) -> TelegramPost | None:
+    """Format a compact SILENT Race Control recap (skipped if nothing notable happened)."""
+    if not notable_events:
+        return None
+
+    lines = [f"🚩 <b>{_esc(gp_name)} — {_esc(session_label)} Recap</b>"]
+    for ev in notable_events[:12]:
+        prefix_parts: list[str] = []
+        if ev.get("lap"):
+            prefix_parts.append(f"Lap {ev['lap']}")
+        if ev.get("date"):
+            dt_utc, has_t = _parse_iso_utc(ev["date"])
+            if dt_utc and has_t:
+                prefix_parts.append(dt_utc.astimezone(EAT_TZ).strftime("%H:%M EAT"))
+        tag = f"<b>{_esc(' · '.join(prefix_parts))}:</b> " if prefix_parts else ""
+        lines.append(f"• {tag}{_esc(ev['message'])}")
+
+    return TelegramPost(
+        post_type="session_recap",
+        text="\n".join(lines),
+        rich_html=None,
+        disable_notification=True,
+    )
+
+
+def format_strategy_and_pit_post(
+    gp_name: str,
+    *,
+    is_sprint: bool = False,
+    strategy_summary: dict[str, Any],
+) -> TelegramPost | None:
+    """Format a SILENT Rich Table of tyre strategies, pit counts, and fastest pit stop."""
+    rows = strategy_summary.get("rows") or []
+    fastest_pit = strategy_summary.get("fastest_pit")
+    if not rows and not fastest_pit:
+        return None
+
+    sess = "Sprint" if is_sprint else "Race"
+    rich_rows: list[list[str]] = []
+    pre_rows: list[list[str]] = []
+    for r in rows:
+        drv = str(r["driver"]) + (" *" if r.get("unusual") else "")
+        code = str(r.get("code") or drv[:3].upper())
+        strat = str(r["strategy"])
+        stops = str(r["stops"])
+        rich_rows.append([drv, strat, stops])
+        pre_rows.append([code, strat.replace(" → ", "-"), stops])
+
+    pit_line = ""
+    if fastest_pit:
+        lap_note = f" (Lap {fastest_pit['lap']})" if fastest_pit.get("lap") else ""
+        pit_line = (
+            f"🔧 <b>Fastest Pit Stop:</b> {_esc(fastest_pit['driver'])} "
+            f"({_esc(_short_team_name(str(fastest_pit.get('team', ''))))}) — "
+            f"{fastest_pit['duration']:.2f}s{lap_note}"
+        )
+
+    blocks: list[_Block] = [_TextBlock(f"🛞 <b>{_esc(gp_name)} — {sess} Tyre Strategy &amp; Pit Stops</b>")]
+    rich_parts = [f"<h1>🛞 {_esc(gp_name)} — {sess} Tyre Strategy &amp; Pit Stops</h1>"]
+
+    if rows:
+        hdr, sep, pre_lines = _format_table(["Drv", "Strategy", "P"], pre_rows, right_align={2})
+        blocks.append(_TableBlock(heading_html="", header_line=hdr, separator_line=sep, row_lines=pre_lines))
+        rich_parts.append(_render_rich_table(["Driver", "Strategy (Laps)", "Stops"], rich_rows))
+        if any(r.get("unusual") for r in rows):
+            blocks.append(_TextBlock("<i>* Unusual strategy outside top 10</i>"))
+            rich_parts.append("<p><i>* Unusual strategy outside top 10</i></p>")
+
+    if pit_line:
+        blocks.append(_TextBlock(pit_line))
+        rich_parts.append(f"<p>{pit_line}</p>")
+
+    return _split_blocks(
+        blocks,
+        post_type="tyre_strategy",
+        rich_html="\n".join(rich_parts),
+        disable_notification=True,
+    )[0]

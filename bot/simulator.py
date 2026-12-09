@@ -225,8 +225,11 @@ def run_simulation(iso_datetime: str) -> RunReport:
         dry_run=True,  # ALWAYS forced True in --simulate
         now=sim_now_utc,
         initial_state_override=sim_state,
+        quali_split_delay=0.0,
+        enable_stickers_override=False,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: sim_race_payload,
         fetch_qualifying_fn=lambda: sim_quali_payload,
         fetch_sprint_qualifying_fn=lambda: sim_sq_payload,

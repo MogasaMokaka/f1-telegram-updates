@@ -169,6 +169,7 @@ def test_baseline_records_everything_and_sends_nothing(tmp_path: Path) -> None:
         now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
         fetch_sprint_qualifying_fn=lambda: None,
@@ -224,9 +225,12 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
     dry_report = run_poll(
         state_path=state_file,
         dry_run=True,
+        quali_split_delay=0.0,
+        enable_stickers_override=False,
         now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload("2026", "23"),
         fetch_sprint_qualifying_fn=lambda: None,
@@ -239,14 +243,14 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
         edit_rich_fn=edit_rich,
         pin_fn=pin_msg,
     )
-    # quali + sprint (+ standings, reply, title_fight) + race (+ standings, reply, title_fight) + next_race
-    assert len(dry_report.posts_sent) == 10
+    # quali_q3 + sprint (+ standings, merged reply) + race (+ standings, merged reply) + next_race = 8
+    assert len(dry_report.posts_sent) == 8
     assert send_rich.call_count == 0
     assert load_state(state_file) == initial_state
 
     # Now live run: simulate timeout (delivery_uncertain) on race -> still marked posted!
     send_rich.side_effect = [
-        SendResult(ok=True, message_id=501, used_rich=True),  # quali
+        SendResult(ok=True, message_id=501, used_rich=True),  # quali_q3
         SendResult(ok=True, message_id=502, used_rich=True),  # sprint
         SendResult(ok=True, message_id=503, used_rich=True),  # standings (pinned)
         SendResult(ok=False, delivery_uncertain=True, error="timeout"),  # race
@@ -255,9 +259,12 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
     live_report = run_poll(
         state_path=state_file,
         dry_run=False,
+        quali_split_delay=0.0,
+        enable_stickers_override=False,
         now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload("2026", "23"),
         fetch_sprint_qualifying_fn=lambda: None,
@@ -313,7 +320,7 @@ def test_fia_per_run_cap_and_skip_marking(tmp_path: Path) -> None:
     sample_pdf = (FIXTURES_DIR / "fia_sample_decision.pdf").read_bytes()
 
     send_doc = MagicMock(return_value=SendResult(ok=True, message_id=600))
-    send_plain = MagicMock(return_value=SendResult(ok=True, message_id=601))
+    send_rich = MagicMock(return_value=SendResult(ok=True, message_id=601, used_rich=True))
 
     report = run_poll(
         state_path=state_file,
@@ -321,6 +328,7 @@ def test_fia_per_run_cap_and_skip_marking(tmp_path: Path) -> None:
         now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
         fetch_sprint_qualifying_fn=lambda: None,
@@ -328,14 +336,14 @@ def test_fia_per_run_cap_and_skip_marking(tmp_path: Path) -> None:
         fetch_fia_docs_fn=lambda **_: docs,
         download_pdf_fn=lambda _: (sample_pdf, "doc.pdf"),
         send_doc_fn=send_doc,
-        send_plain_fn=send_plain,
+        send_rich_fn=send_rich,
     )
 
     assert len(report.fia_docs_sent) == MAX_FIA_POSTS_PER_RUN == 5
     assert len(report.fia_docs_skipped) == 1
     assert report.fia_docs_deferred == 2
     assert send_doc.call_count == 5
-    assert send_plain.call_count == 5
+    assert send_rich.call_count == 5
 
     saved = load_state(state_file)
     assert saved is not None
@@ -372,6 +380,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         now=wed,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
         fetch_sprint_qualifying_fn=lambda: None,
@@ -389,6 +398,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         now=mon_1,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
         fetch_sprint_qualifying_fn=lambda: None,
@@ -405,6 +415,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         now=mon_2,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
         fetch_race_fn=lambda: race,
         fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
         fetch_sprint_qualifying_fn=lambda: None,

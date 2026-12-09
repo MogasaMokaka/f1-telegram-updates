@@ -31,10 +31,12 @@ from bot.formatter import (
     format_race_result_post,
     format_standings_post,
 )
-from bot.replay import ReplaySummary, run_replay
+from bot.openf1_hook import make_openf1_hook
+from bot.replay import ReplaySummary, cleanup_replay, run_replay
 from bot.runner import RunReport, run_poll
 from bot.simulator import run_simulation
 from bot.telegram import TelegramError, send_document, send_message, send_rich_message
+from bot.watcher import run_with_watcher
 
 
 def _fetch_all_posts() -> list[TelegramPost]:
@@ -265,6 +267,21 @@ def main(argv: list[str] | None = None) -> int:
         help="Replay a historical race week (YYYY-MM-DD YYYY-MM-DD) in time order using state_replay.json.",
     )
     parser.add_argument(
+        "--cleanup-replay",
+        action="store_true",
+        help="Delete every message ID recorded in state_replay.json from the channel and clear it.",
+    )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="With --run, stay in a 60s watcher loop if a session starts within 10 minutes.",
+    )
+    parser.add_argument(
+        "--auto-git-push",
+        action="store_true",
+        help="With --watch, commit and push state.json after every post batch.",
+    )
+    parser.add_argument(
         "--send",
         action="store_true",
         help="Send a full snapshot of formatted posts to TELEGRAM_CHANNEL_ID.",
@@ -277,6 +294,15 @@ def main(argv: list[str] | None = None) -> int:
         help="With --dry-run or --send, also include the N most recent official F1 FIA documents.",
     )
     args = parser.parse_args(argv)
+
+    if args.cleanup_replay:
+        deleted, errors = cleanup_replay()
+        print(f"Cleanup complete: deleted {deleted} messages from channel.")
+        if errors:
+            print(f"Errors ({len(errors)}):")
+            for err in errors:
+                print(f"  - {err}")
+        return 0
 
     if args.replay:
         start_d, end_d = args.replay
@@ -294,7 +320,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if report.errors and not report.state_written and not args.dry_run else 0
 
     if args.run:
-        report = run_poll(force_baseline=False, dry_run=args.dry_run)
+        if args.watch:
+            return run_with_watcher(dry_run=args.dry_run, auto_git_push=args.auto_git_push)
+        report = run_poll(
+            force_baseline=False,
+            dry_run=args.dry_run,
+            openf1_hook_fn=make_openf1_hook(),
+        )
         _print_run_report(report)
         return 0
 
