@@ -1,0 +1,11 @@
+name = "f1-telegram-bot-worker"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+DATA_BASE_URL = "https://raw.githubusercontent.com/MogasaMokaka/f1-telegram-updates/master/site/data"
+BOT_USERNAME = "jaqcusf1bot"
+
+# Secrets (set via `npx wrangler secret put <NAME>`, never committed):
+# - TELEGRAM_BOT_TOKEN
+# - TELEGRAM_WEBHOOK_SECRET

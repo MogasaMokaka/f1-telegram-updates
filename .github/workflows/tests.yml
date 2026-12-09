@@ -41,3 +41,6 @@ jobs:
 
       - name: Run tests
         run: python -m pytest
+
+      - name: Run Cloudflare Worker unit tests
+        run: node --test worker/test/commands.test.js

@@ -24,7 +24,12 @@ f1-telegram-updates/
 │   ├── state.py                # Atomic state.json persistence, season rollover, 13-month pruning, source health
 │   ├── simulator.py            # Fixture-backed --simulate harness (2026 & 2027 rollover)
 │   └── replay.py               # Historical race-week --replay engine (uses gitignored state_replay.json) + --cleanup-replay
-├── tests/                      # Pytest suite (68 tests: unit + golden snapshots) + fixtures
+├── site/data/                  # Auto-exported static JSON feeds (standings, last_race, next, calendar, season_stats)
+├── worker/                     # Cloudflare Worker for @jaqcusf1bot interactive Telegram commands
+│   ├── wrangler.toml           # Worker config & public vars (DATA_BASE_URL, BOT_USERNAME)
+│   ├── src/                    # index.js, commands.js, data.js (60s edge cache), telegram.js (Rich + HTML fallback)
+│   └── test/commands.test.js   # Node built-in unit tests for all 9 commands, webhook auth, and rate limiting
+├── tests/                      # Pytest suite (73 tests: unit + golden snapshots) + fixtures
 ├── pyproject.toml              # Ruff & Mypy configuration
 ├── requirements.txt            # Exact pinned runtime Python packages
 ├── requirements-dev.txt        # Exact pinned dev tools (ruff, mypy, types-requests)
@@ -60,6 +65,9 @@ f1-telegram-updates/
   - `TELEGRAM_CHANNEL_ID` — Target channel ID
 - **GitHub Repository Variables / `.env`:**
   - `ENABLE_STICKERS` — `"true"` to send silent animated stickers before Q3/SQ3 pole, race result, and champion posts.
+- **Cloudflare Worker Secrets (`worker/`, set via `npx wrangler secret put <NAME>`):**
+  - `TELEGRAM_BOT_TOKEN` — Telegram Bot API token
+  - `TELEGRAM_WEBHOOK_SECRET` — Random secret token matching `setWebhook`'s `secret_token` (`X-Telegram-Bot-Api-Secret-Token` header)
 
 ## 5. Common CLI Commands
 
@@ -95,6 +103,13 @@ $env:RUN_LIVE_GOLDEN="1"; .venv\Scripts\python.exe -m pytest tests/test_golden.p
 .venv\Scripts\ruff.exe check bot tests
 .venv\Scripts\ruff.exe format --check bot tests
 .venv\Scripts\mypy.exe bot
+
+# Cloudflare Worker (@jaqcusf1bot commands) — tests, deploy, secrets, live logs
+node --test worker/test/commands.test.js
+cd worker; npx wrangler deploy
+cd worker; npx wrangler secret put TELEGRAM_BOT_TOKEN
+cd worker; npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+cd worker; npx wrangler tail
 ```
 
 ## 6. Pausing & Resuming Automation
