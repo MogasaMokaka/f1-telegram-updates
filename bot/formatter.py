@@ -1,4 +1,4 @@
-"""Telegram HTML post formatters for F1 updates."""
+"""Telegram HTML & Rich Message post formatters for F1 updates."""
 
 from __future__ import annotations
 
@@ -8,23 +8,22 @@ import html
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from bot.f1_data import normalize_jolpica_schedule
+
 MAX_TELEGRAM_MESSAGE_LENGTH = 4095
 MAX_PRE_LINE_WIDTH = 34
 MAX_TEAM_NAME_LENGTH = 12
 EAT_TZ = ZoneInfo("Africa/Dar_es_Salaam")
 UTC_TZ = timezone.utc
 
-JOLPICA_SITE_URL = "https://jolpi.ca"
-F1_RESULTS_URL = "https://www.formula1.com/en/results"
-F1_SCHEDULE_URL = "https://www.formula1.com/en/racing"
-
 SESSION_LABELS: list[tuple[str, str]] = [
-    ("FirstPractice", "FP1"),
-    ("SecondPractice", "FP2"),
-    ("ThirdPractice", "FP3"),
-    ("SprintQualifying", "Sprint Q"),
-    ("Sprint", "Sprint"),
-    ("Qualifying", "Quali"),
+    ("fp1", "FP1"),
+    ("fp2", "FP2"),
+    ("fp3", "FP3"),
+    ("sprintQualifying", "Sprint Q"),
+    ("sprint", "Sprint"),
+    ("qualifying", "Quali"),
+    ("gp", "Race"),
 ]
 
 TEAM_SHORT_NAMES: dict[str, str] = {
@@ -53,23 +52,12 @@ DNF_POSITION_CODES = {"R", "D", "E", "W", "F", "N"}
 
 
 @dataclass(frozen=True)
-class InlineButton:
-    """Represents a Telegram inline URL button."""
-
-    text: str
-    url: str
-
-    def to_dict(self) -> dict[str, str]:
-        return {"text": self.text, "url": self.url}
-
-
-@dataclass(frozen=True)
 class TelegramPost:
-    """A single formatted Telegram HTML message and its inline URL buttons."""
+    """A formatted Telegram post with optional native Rich Message HTML and <pre> fallback."""
 
     post_type: str
     text: str
-    buttons: list[InlineButton]
+    rich_html: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,7 +87,7 @@ _Block = _TextBlock | _TableBlock
 
 
 def _esc(value: Any) -> str:
-    """Escape text for Telegram HTML parse_mode."""
+    """Escape text for Telegram HTML parse_mode and Rich Message HTML."""
     return html.escape(str(value), quote=False)
 
 
@@ -133,6 +121,16 @@ def _format_driver_full_name(driver: dict[str, Any]) -> str:
     return full or _format_driver_code(driver)
 
 
+def _render_rich_table(headers: list[str], rows: list[list[str]]) -> str:
+    """Build a native Telegram Rich Message HTML <table>."""
+    parts = ["<table bordered striped>"]
+    parts.append("<tr>" + "".join(f"<th>{_esc(h)}</th>" for h in headers) + "</tr>")
+    for row in rows:
+        parts.append("<tr>" + "".join(f"<td>{_esc(cell)}</td>" for cell in row) + "</tr>")
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
 def _format_table(
     headers: list[str],
     rows: list[list[str]],
@@ -149,7 +147,6 @@ def _format_table(
     num_gaps = max(0, len(headers) - 1)
     sep = "  " if (sum(widths) + 2 * num_gaps) <= max_width else " "
 
-    # If the table still exceeds max_width, trim the rightmost column cleanly.
     total_width = sum(widths) + len(sep) * num_gaps
     if total_width > max_width and widths:
         excess = total_width - max_width
@@ -180,17 +177,17 @@ def _split_blocks(
     blocks: list[_Block],
     *,
     post_type: str,
-    buttons: list[InlineButton],
+    rich_html: str | None = None,
     max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
 ) -> list[TelegramPost]:
-    """Assemble blocks into one or more TelegramPosts, never cutting mid-table."""
+    """Assemble fallback blocks into one or more TelegramPosts, never cutting mid-table."""
     rendered_all = "\n\n".join(
         block.html_text if isinstance(block, _TextBlock) else block.render()
         for block in blocks
         if (block.html_text if isinstance(block, _TextBlock) else True)
     )
     if len(rendered_all) <= max_length:
-        return [TelegramPost(post_type=post_type, text=rendered_all, buttons=list(buttons))]
+        return [TelegramPost(post_type=post_type, text=rendered_all, rich_html=rich_html)]
 
     part_budget = max_length - 16
     if part_budget <= 40:
@@ -258,12 +255,18 @@ def _split_blocks(
 
     total_parts = len(chunks)
     if total_parts == 1:
-        return [TelegramPost(post_type=post_type, text=chunks[0], buttons=list(buttons))]
+        return [TelegramPost(post_type=post_type, text=chunks[0], rich_html=rich_html)]
 
     posts: list[TelegramPost] = []
     for idx, chunk in enumerate(chunks, start=1):
         labeled = f"{chunk}\n\n<i>(Part {idx}/{total_parts})</i>"
-        posts.append(TelegramPost(post_type=post_type, text=labeled, buttons=list(buttons)))
+        posts.append(
+            TelegramPost(
+                post_type=post_type,
+                text=labeled,
+                rich_html=rich_html if idx == 1 else None,
+            )
+        )
     return posts
 
 
@@ -305,21 +308,16 @@ def format_race_result_post(
     *,
     max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
 ) -> list[TelegramPost]:
-    """Format the latest race results as Telegram HTML post(s)."""
+    """Format the latest race results as native Rich HTML + <pre> fallback."""
     mrdata = race_results_data.get("MRData", {})
     races = mrdata.get("RaceTable", {}).get("Races", [])
-
-    buttons = [
-        InlineButton("Data: Jolpica", JOLPICA_SITE_URL),
-        InlineButton("F1 Results", F1_RESULTS_URL),
-    ]
 
     if not races:
         return [
             TelegramPost(
                 post_type="race_result",
                 text="🏁 <b>Latest F1 Race Results</b>\n\nNo race results available yet.",
-                buttons=buttons,
+                rich_html="<h1>🏁 Latest F1 Race Results</h1>\n<p>No race results available yet.</p>",
             )
         ]
 
@@ -339,16 +337,19 @@ def format_race_result_post(
     if results and str(results[0].get("laps", "")).isdigit():
         winner_laps = int(results[0]["laps"])
 
-    rows: list[list[str]] = []
+    pre_rows: list[list[str]] = []
+    rich_rows: list[list[str]] = []
     fastest_lap_info: tuple[str, str, str] | None = None
 
     for item in results:
         pos = str(item.get("position", "-"))
         driver_code = _format_driver_code(item.get("Driver", {}))
         driver_full = _format_driver_full_name(item.get("Driver", {}))
-        team_short = _short_team_name(str(item.get("Constructor", {}).get("name", "Unknown")))
+        team_raw = str(item.get("Constructor", {}).get("name", "Unknown"))
+        team_short = _short_team_name(team_raw)
         result_str = _format_result_status(item, winner_laps)
-        rows.append([pos, driver_code, team_short, result_str])
+        pre_rows.append([pos, driver_code, team_short, result_str])
+        rich_rows.append([pos, driver_full, team_short, result_str])
 
         fl = item.get("FastestLap")
         if isinstance(fl, dict) and str(fl.get("rank")) == "1":
@@ -361,6 +362,7 @@ def format_race_result_post(
         f"🏁 <b>{_esc(season)} {_esc(race_name)} — Race Results</b>",
         f"Round {_esc(round_num)} • {_esc(race_date)}",
     ]
+    circuit_line = ""
     if circuit_name:
         circuit_line = f"{_esc(circuit_name)}"
         if location_str:
@@ -369,7 +371,7 @@ def format_race_result_post(
 
     hdr, sep, row_lines = _format_table(
         ["#", "Drv", "Team", "Time/Status"],
-        rows,
+        pre_rows,
         right_align={0},
     )
 
@@ -386,20 +388,35 @@ def format_race_result_post(
     podium_parts: list[str] = []
     for medal, item in zip(PODIUM_MEDALS, results[:3]):
         podium_parts.append(f"{medal} {_esc(_format_driver_full_name(item.get('Driver', {})))}")
-    if podium_parts:
-        blocks.append(_TextBlock("  ".join(podium_parts)))
+    podium_line = "  ".join(podium_parts)
+    if podium_line:
+        blocks.append(_TextBlock(podium_line))
 
+    fastest_line = ""
     if fastest_lap_info:
         fl_driver, fl_time, fl_lap = fastest_lap_info
         lap_note = f" (Lap {_esc(fl_lap)})" if fl_lap else ""
-        blocks.append(
-            _TextBlock(f"⚡ <b>Fastest Lap:</b> {_esc(fl_driver)} — {_esc(fl_time)}{lap_note}")
-        )
+        fastest_line = f"⚡ <b>Fastest Lap:</b> {_esc(fl_driver)} — {_esc(fl_time)}{lap_note}"
+        blocks.append(_TextBlock(fastest_line))
+
+    # Build native Rich Message HTML
+    rich_parts = [
+        f"<h1>🏁 {_esc(season)} {_esc(race_name)} — Race Results</h1>",
+        f"<p>Round {_esc(round_num)} • {_esc(race_date)}"
+        + (f" • {circuit_line}" if circuit_line else "")
+        + "</p>",
+        _render_rich_table(["Pos", "Driver", "Team", "Time/Status"], rich_rows),
+    ]
+    if podium_line:
+        rich_parts.append(f"<p>{podium_line}</p>")
+    if fastest_line:
+        rich_parts.append(f"<p>{fastest_line}</p>")
+    rich_html = "\n".join(rich_parts)
 
     return _split_blocks(
         blocks,
         post_type="race_result",
-        buttons=buttons,
+        rich_html=rich_html,
         max_length=max_length,
     )
 
@@ -411,7 +428,7 @@ def format_standings_post(
     as_of_date: str | None = None,
     max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
 ) -> list[TelegramPost]:
-    """Format driver and constructor championship standings as Telegram HTML post(s)."""
+    """Format driver and constructor championship standings as native Rich HTML + <pre> fallback."""
     d_mrdata = driver_standings_data.get("MRData", {})
     c_mrdata = constructor_standings_data.get("MRData", {})
     d_table = d_mrdata.get("StandingsTable", {})
@@ -433,11 +450,6 @@ def format_standings_post(
         or ""
     )
 
-    buttons = [
-        InlineButton("Data: Jolpica", JOLPICA_SITE_URL),
-        InlineButton("F1 Standings", F1_RESULTS_URL),
-    ]
-
     date_str = as_of_date or datetime.now(UTC_TZ).strftime("%Y-%m-%d")
     title = f"🏆 <b>{_esc(season)} F1 Championship Standings — Round {_esc(round_num)}</b>"
 
@@ -445,22 +457,26 @@ def format_standings_post(
     constructor_entries: list[dict[str, Any]] = c_lists[0].get("ConstructorStandings", []) if c_lists else []
 
     blocks: list[_Block] = [_TextBlock(title)]
+    rich_parts = [f"<h1>🏆 {_esc(season)} F1 Championship Standings — Round {_esc(round_num)}</h1>"]
 
     if driver_entries:
-        driver_rows: list[list[str]] = []
+        d_pre_rows: list[list[str]] = []
+        d_rich_rows: list[list[str]] = []
         for entry in driver_entries:
             pos = str(entry.get("position") or entry.get("positionText") or "-")
             driver_code = _format_driver_code(entry.get("Driver", {}))
+            driver_full = _format_driver_full_name(entry.get("Driver", {}))
             constructors = entry.get("Constructors") or []
             raw_team = str(constructors[-1].get("name", "Unknown")) if constructors else "Unknown"
             team_short = _short_team_name(raw_team)
             pts = str(entry.get("points", "0"))
             wins = str(entry.get("wins", "0"))
-            driver_rows.append([pos, driver_code, team_short, pts, wins])
+            d_pre_rows.append([pos, driver_code, team_short, pts, wins])
+            d_rich_rows.append([pos, driver_full, team_short, pts, wins])
 
         d_hdr, d_sep, d_rows = _format_table(
             ["#", "Drv", "Team", "Pts", "W"],
-            driver_rows,
+            d_pre_rows,
             right_align={0, 3, 4},
         )
         blocks.append(
@@ -471,21 +487,26 @@ def format_standings_post(
                 row_lines=d_rows,
             )
         )
+        rich_parts.append("<h2>Drivers' Championship</h2>")
+        rich_parts.append(_render_rich_table(["Pos", "Driver", "Team", "Pts", "Wins"], d_rich_rows))
     else:
         blocks.append(_TextBlock("<b>Drivers' Championship</b>\nNo standings data available."))
+        rich_parts.append("<h2>Drivers' Championship</h2>\n<p>No standings data available.</p>")
 
     if constructor_entries:
-        constructor_rows: list[list[str]] = []
+        c_pre_rows: list[list[str]] = []
+        c_rich_rows: list[list[str]] = []
         for entry in constructor_entries:
             pos = str(entry.get("position") or entry.get("positionText") or "-")
             team_short = _short_team_name(str(entry.get("Constructor", {}).get("name", "Unknown")))
             pts = str(entry.get("points", "0"))
             wins = str(entry.get("wins", "0"))
-            constructor_rows.append([pos, team_short, pts, wins])
+            c_pre_rows.append([pos, team_short, pts, wins])
+            c_rich_rows.append([pos, team_short, pts, wins])
 
         c_hdr, c_sep, c_rows = _format_table(
             ["#", "Team", "Pts", "W"],
-            constructor_rows,
+            c_pre_rows,
             right_align={0, 2, 3},
         )
         blocks.append(
@@ -496,97 +517,189 @@ def format_standings_post(
                 row_lines=c_rows,
             )
         )
+        rich_parts.append("<h2>Constructors' Championship</h2>")
+        rich_parts.append(_render_rich_table(["Pos", "Team", "Pts", "Wins"], c_rich_rows))
     else:
         blocks.append(_TextBlock("<b>Constructors' Championship</b>\nNo standings data available."))
+        rich_parts.append("<h2>Constructors' Championship</h2>\n<p>No standings data available.</p>")
 
     blocks.append(_TextBlock(f"<i>Data as of {_esc(date_str)}</i>"))
+    rich_parts.append(f"<p><i>Data as of {_esc(date_str)}</i></p>")
 
     return _split_blocks(
         blocks,
         post_type="standings",
-        buttons=buttons,
+        rich_html="\n".join(rich_parts),
         max_length=max_length,
     )
 
 
-def _parse_session_utc(date_str: str | None, time_str: str | None) -> tuple[datetime | None, bool]:
-    """Parse Jolpica date and optional time into a UTC datetime."""
-    if not date_str:
+def _as_normalized_calendar(data: dict[str, Any] | None) -> dict[str, Any]:
+    """Accept either a normalized calendar dict or a raw Jolpica schedule dict."""
+    if not data:
+        return {"season": "", "source": "", "events": []}
+    if "events" in data:
+        return data
+    if "MRData" in data:
+        return normalize_jolpica_schedule(data)
+    return {"season": str(data.get("season") or ""), "source": "", "events": []}
+
+
+def _parse_iso_utc(iso_str: str | None) -> tuple[datetime | None, bool]:
+    """Parse ISO date or datetime string into UTC datetime and has_time flag."""
+    if not iso_str:
         return None, False
-    if time_str:
-        normalized = time_str.strip().replace("Z", "+00:00")
+    val = iso_str.strip()
+    if "T" in val:
         try:
-            dt = datetime.fromisoformat(f"{date_str}T{normalized}")
+            dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=UTC_TZ)
             return dt.astimezone(UTC_TZ), True
         except ValueError:
             pass
     try:
-        dt = datetime.fromisoformat(f"{date_str}T23:59:59+00:00")
+        dt = datetime.fromisoformat(f"{val[:10]}T23:59:59+00:00")
         return dt.astimezone(UTC_TZ), False
     except ValueError:
         return None, False
 
 
-def _collect_race_sessions(race: dict[str, Any]) -> list[tuple[datetime | None, bool, str, str]]:
-    """Return sorted list of (dt_utc, has_time, label, raw_date) for a race weekend."""
-    sessions: list[tuple[datetime | None, bool, str, str]] = []
-
-    for key, label in SESSION_LABELS:
-        sess = race.get(key)
-        if isinstance(sess, dict) and sess.get("date"):
-            dt_utc, has_time = _parse_session_utc(sess.get("date"), sess.get("time"))
-            sessions.append((dt_utc, has_time, label, str(sess.get("date"))))
-
-    if race.get("date"):
-        dt_utc, has_time = _parse_session_utc(race.get("date"), race.get("time"))
-        sessions.append((dt_utc, has_time, "Race", str(race.get("date"))))
-
-    sessions.sort(key=lambda item: item[0] or datetime.max.replace(tzinfo=UTC_TZ))
-    return sessions
+def _format_date_range(start_date: str, end_date: str) -> str:
+    """Format YYYY-MM-DD..YYYY-MM-DD as compact readable dates (e.g. '12–14 Mar')."""
+    if not start_date:
+        return "TBC"
+    try:
+        s = datetime.strptime(start_date[:10], "%Y-%m-%d")
+        e = datetime.strptime((end_date or start_date)[:10], "%Y-%m-%d")
+    except ValueError:
+        return start_date if not end_date or start_date == end_date else f"{start_date}–{end_date}"
+    if s.date() == e.date():
+        return s.strftime("%d %b")
+    if s.month == e.month:
+        return f"{s.day:02d}–{e.day:02d} {s.strftime('%b')}"
+    return f"{s.strftime('%d %b')}–{e.strftime('%d %b')}"
 
 
-def _format_race_weekend_blocks(race: dict[str, Any], header_prefix: str) -> list[_Block]:
-    season = race.get("season", "")
-    round_num = race.get("round", "")
-    race_name = race.get("raceName", "Grand Prix")
-    circuit = race.get("Circuit", {})
-    circuit_name = circuit.get("circuitName", "")
-    location = circuit.get("Location", {})
-    loc_parts = [p for p in [location.get("locality"), location.get("country")] if p]
-    location_str = ", ".join(loc_parts)
+def _event_end_utc(event: dict[str, Any]) -> datetime | None:
+    sessions = event.get("sessions") or {}
+    if "gp" in sessions:
+        dt, _ = _parse_iso_utc(sessions["gp"])
+        if dt is not None:
+            return dt
+    dt, _ = _parse_iso_utc(event.get("end_date") or event.get("start_date"))
+    return dt
 
-    header_lines = [
-        f"{header_prefix}<b>{_esc(season)} {_esc(race_name)} (Round {_esc(round_num)})</b>"
-    ]
-    if circuit_name:
-        line = f"📍 {_esc(circuit_name)}"
-        if location_str:
-            line += f" — {_esc(location_str)}"
-        header_lines.append(line)
 
-    sessions = _collect_race_sessions(race)
-    rows: list[list[str]] = []
-    for dt_utc, has_time, label, raw_date in sessions:
-        if dt_utc and has_time:
+def format_next_race_post(
+    current_schedule_data: dict[str, Any],
+    next_season_calendar_data: dict[str, Any] | None = None,
+    *,
+    now: datetime | None = None,
+    max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
+) -> list[TelegramPost]:
+    """Format the next upcoming F1 event (testing or GP) with UTC/EAT times or TBC."""
+    now_utc = (now or datetime.now(UTC_TZ)).astimezone(UTC_TZ)
+    current_cal = _as_normalized_calendar(current_schedule_data)
+    next_cal = _as_normalized_calendar(next_season_calendar_data)
+
+    current_season = current_cal.get("season") or ""
+    next_event: dict[str, Any] | None = None
+    event_season = current_season
+    season_over = False
+
+    for ev in current_cal.get("events", []):
+        end_dt = _event_end_utc(ev)
+        if end_dt is not None and end_dt >= now_utc:
+            next_event = ev
+            break
+
+    if next_event is None:
+        season_over = True
+        for ev in next_cal.get("events", []):
+            end_dt = _event_end_utc(ev)
+            if end_dt is not None and end_dt >= now_utc:
+                next_event = ev
+                event_season = next_cal.get("season") or (
+                    str(int(current_season) + 1) if current_season.isdigit() else ""
+                )
+                break
+
+    if next_event is None:
+        next_season_label = str(int(current_season) + 1) if current_season.isdigit() else "next"
+        header = (
+            f"🏁 <b>The {_esc(current_season)} F1 season is over.</b>"
+            if current_season
+            else "🏁 <b>The current F1 season is over.</b>"
+        )
+        body = f"The {_esc(next_season_label)} F1 calendar is not yet published."
+        return [
+            TelegramPost(
+                post_type="next_race",
+                text=f"{header}\n\n{body}",
+                rich_html=f"<h1>🏁 The {_esc(current_season or 'current')} F1 season is over.</h1>\n<p>{body}</p>",
+            )
+        ]
+
+    name = str(next_event.get("name") or "Grand Prix")
+    round_num = next_event.get("round")
+    venue = str(next_event.get("venue") or "")
+    circuit = str(next_event.get("circuit") or "")
+    dates_str = _format_date_range(
+        str(next_event.get("start_date") or ""),
+        str(next_event.get("end_date") or ""),
+    )
+    is_sprint = bool(next_event.get("is_sprint"))
+    is_tbc = bool(next_event.get("tbc"))
+    sessions = next_event.get("sessions") or {}
+
+    round_tag = f" (Round {round_num})" if round_num is not None else ""
+    sprint_tag = " ⚡ Sprint Weekend" if is_sprint else ""
+
+    title_plain = f"{event_season} {name}{round_tag}".strip()
+    meta_parts = [dates_str]
+    if venue:
+        meta_parts.append(venue)
+    if circuit and circuit.lower() != venue.lower():
+        meta_parts.append(circuit)
+    meta_line = " • ".join(meta_parts) + sprint_tag
+
+    pre_header_lines: list[str] = []
+    rich_parts: list[str] = []
+    if season_over and current_season:
+        pre_header_lines.append(f"🏁 <b>The {_esc(current_season)} F1 season is over.</b>")
+        rich_parts.append(f"<p>🏁 <b>The {_esc(current_season)} F1 season is over.</b></p>")
+
+    pre_header_lines.append(f"🗓 <b>Next Event: {_esc(title_plain)}</b>")
+    pre_header_lines.append(f"📍 {_esc(meta_line)}")
+    rich_parts.append(f"<h1>🗓 Next Event: {_esc(title_plain)}</h1>")
+    rich_parts.append(f"<p>📍 {_esc(meta_line)}</p>")
+
+    blocks: list[_Block] = [_TextBlock("\n".join(pre_header_lines))]
+
+    session_rows_pre: list[list[str]] = []
+    session_rows_rich: list[list[str]] = []
+    if not is_tbc and sessions:
+        parsed_sessions: list[tuple[datetime, str, bool]] = []
+        for key, label in SESSION_LABELS:
+            if key in sessions:
+                dt_utc, has_time = _parse_iso_utc(sessions[key])
+                if dt_utc is not None and has_time:
+                    parsed_sessions.append((dt_utc, label, has_time))
+        parsed_sessions.sort(key=lambda x: x[0])
+
+        for dt_utc, label, _ in parsed_sessions:
             dt_eat = dt_utc.astimezone(EAT_TZ)
             date_lbl = dt_utc.strftime("%d %b")
             utc_str = dt_utc.strftime("%H:%M")
             eat_str = dt_eat.strftime("%H:%M")
             if dt_eat.date() != dt_utc.date():
                 eat_str += "+1"
-            rows.append([date_lbl, label, utc_str, eat_str])
-        else:
-            short_date = dt_utc.strftime("%d %b") if dt_utc else raw_date[:6]
-            rows.append([short_date, label, "TBD", "TBD"])
+            session_rows_pre.append([date_lbl, label, utc_str, eat_str])
+            session_rows_rich.append([dt_utc.strftime("%a %d %b"), label, f"{utc_str} UTC", f"{eat_str} EAT"])
 
-    blocks: list[_Block] = [_TextBlock("\n".join(header_lines))]
-    if rows:
-        hdr, sep, row_lines = _format_table(
-            ["Date", "Session", "UTC", "EAT"],
-            rows,
-        )
+    if session_rows_pre:
+        hdr, sep, row_lines = _format_table(["Date", "Session", "UTC", "EAT"], session_rows_pre)
         blocks.append(
             _TableBlock(
                 heading_html="<b>Session Schedule (EAT = UTC+3)</b>",
@@ -595,79 +708,88 @@ def _format_race_weekend_blocks(race: dict[str, Any], header_prefix: str) -> lis
                 row_lines=row_lines,
             )
         )
-    return blocks
+        rich_parts.append("<h2>Session Schedule (UTC &amp; EAT)</h2>")
+        rich_parts.append(_render_rich_table(["Date", "Session", "UTC", "EAT"], session_rows_rich))
+    else:
+        blocks.append(_TextBlock("<i>Session times TBC</i>"))
+        rich_parts.append("<p><i>Session times TBC</i></p>")
 
-
-def format_next_race_post(
-    current_schedule_data: dict[str, Any],
-    next_season_schedule_data: dict[str, Any] | None = None,
-    *,
-    now: datetime | None = None,
-    max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
-) -> list[TelegramPost]:
-    """Format the next upcoming race with UTC and EAT session times."""
-    now_utc = (now or datetime.now(UTC_TZ)).astimezone(UTC_TZ)
-    mrdata = current_schedule_data.get("MRData", {})
-    race_table = mrdata.get("RaceTable", {})
-    current_season = str(race_table.get("season") or "")
-    races: list[dict[str, Any]] = race_table.get("Races", [])
-
-    buttons = [
-        InlineButton("Data: Jolpica", JOLPICA_SITE_URL),
-        InlineButton("F1 Schedule", F1_SCHEDULE_URL),
-    ]
-
-    next_race: dict[str, Any] | None = None
-    for race in races:
-        race_dt, _ = _parse_session_utc(race.get("date"), race.get("time"))
-        if race_dt is not None and race_dt >= now_utc:
-            next_race = race
-            break
-
-    if next_race is not None:
-        blocks = _format_race_weekend_blocks(next_race, "🗓 <b>Next Race:</b> ")
-        return _split_blocks(
-            blocks,
-            post_type="next_race",
-            buttons=buttons,
-            max_length=max_length,
-        )
-
-    next_season_label = str(int(current_season) + 1) if current_season.isdigit() else "next"
-    season_over_header = (
-        f"🏁 <b>The {_esc(current_season)} F1 season is over.</b>"
-        if current_season
-        else "🏁 <b>The current F1 season is over.</b>"
-    )
-
-    next_races: list[dict[str, Any]] = []
-    if next_season_schedule_data:
-        next_races = (
-            next_season_schedule_data.get("MRData", {})
-            .get("RaceTable", {})
-            .get("Races", [])
-        )
-
-    if next_races:
-        first_race = next_races[0]
-        blocks: list[_Block] = [_TextBlock(season_over_header)]
-        blocks.extend(_format_race_weekend_blocks(first_race, "🗓 <b>Next Season Opener:</b> "))
-        return _split_blocks(
-            blocks,
-            post_type="next_race",
-            buttons=buttons,
-            max_length=max_length,
-        )
-
-    blocks = [
-        _TextBlock(
-            f"{season_over_header}\n\n"
-            f"The {_esc(next_season_label)} F1 calendar is not yet published."
-        )
-    ]
     return _split_blocks(
         blocks,
         post_type="next_race",
-        buttons=buttons,
+        rich_html="\n".join(rich_parts),
+        max_length=max_length,
+    )
+
+
+def _short_gp_name(name: str, max_len: int = 16) -> str:
+    cleaned = name.replace(" Grand Prix", "").strip()
+    return cleaned[:max_len].rstrip()
+
+
+def format_calendar_post(
+    calendar_data: dict[str, Any],
+    *,
+    max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
+) -> list[TelegramPost]:
+    """Format a full season calendar as a native Rich HTML table + <pre> fallback."""
+    cal = _as_normalized_calendar(calendar_data)
+    season = cal.get("season") or ""
+    events = cal.get("events", [])
+
+    if not events:
+        msg = f"The {_esc(season)} F1 calendar is not yet published." if season else "Calendar not yet published."
+        return [
+            TelegramPost(
+                post_type="calendar",
+                text=f"📅 <b>{_esc(season)} F1 Calendar</b>\n\n{msg}",
+                rich_html=f"<h1>📅 {_esc(season)} F1 Calendar</h1>\n<p>{msg}</p>",
+            )
+        ]
+
+    rich_rows: list[list[str]] = []
+    pre_rows: list[list[str]] = []
+    any_tbc = any(ev.get("tbc") for ev in events)
+
+    for ev in events:
+        rd = str(ev["round"]) if ev.get("round") is not None else "—"
+        gp_full = str(ev.get("name") or "Grand Prix")
+        venue = str(ev.get("venue") or "—")
+        dates_str = _format_date_range(
+            str(ev.get("start_date") or ""),
+            str(ev.get("end_date") or ""),
+        )
+        sprint_mark = "✓" if ev.get("is_sprint") else ""
+        rich_rows.append([rd, gp_full, venue, dates_str, sprint_mark])
+        pre_rows.append([rd, _short_gp_name(gp_full, 15), dates_str, sprint_mark])
+
+    hdr, sep, row_lines = _format_table(
+        ["Rd", "Grand Prix", "Dates", "S"],
+        pre_rows,
+        right_align={0},
+    )
+
+    blocks: list[_Block] = [
+        _TextBlock(f"📅 <b>{_esc(season)} Formula 1 Calendar ({len(events)} Rounds)</b>"),
+        _TableBlock(
+            heading_html="",
+            header_line=hdr,
+            separator_line=sep,
+            row_lines=row_lines,
+        ),
+    ]
+    note = "S = Sprint Weekend" + (" • Session times TBC" if any_tbc else "")
+    blocks.append(_TextBlock(f"<i>{_esc(note)}</i>"))
+
+    rich_parts = [
+        f"<h1>📅 {_esc(season)} Formula 1 Calendar ({len(events)} Rounds)</h1>",
+        _render_rich_table(["Rd", "Grand Prix", "Venue", "Dates", "Sprint"], rich_rows),
+        f"<p><i>{_esc('✓ = Sprint Weekend' + (' • Session times TBC' if any_tbc else ''))}</i></p>",
+    ]
+
+    return _split_blocks(
+        blocks,
+        post_type="calendar",
+        rich_html="\n".join(rich_parts),
         max_length=max_length,
     )

@@ -2,3 +2,5 @@ requests
 python-dotenv
 pytest
 tzdata
+pypdf
+beautifulsoup4
