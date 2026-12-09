@@ -7,15 +7,25 @@
       "doc_number": "66",
       "published": "09.12.26 11:45 CET",
       "pdf_url": "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf",
-      "category": "Summons"
+      "category": "summons",
+      "session": "Weekend",
+      "one_line_decision": "Stewards' summons",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
-      "title": "Summons - Car 1 - Right of Review (Document 62)",
+      "title": "Summons - Car 1 (Lando Norris) - Right of Review (Document 62)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "65",
       "published": "09.12.26 11:30 CET",
       "pdf_url": "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf",
-      "category": "Summons"
+      "category": "summons",
+      "session": "Weekend",
+      "one_line_decision": "Stewards' summons",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Championship Points",
@@ -23,7 +33,12 @@
       "doc_number": "64",
       "published": "06.12.26 19:55 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_championship_points.pdf",
-      "category": "Official Document"
+      "category": "classifications",
+      "session": "Race",
+      "one_line_decision": "Official session classification",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Final Race Classification",
@@ -31,15 +46,33 @@
       "doc_number": "63",
       "published": "06.12.26 19:47 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_final_race_classification.pdf",
-      "category": "Classification"
+      "category": "classifications",
+      "session": "Race",
+      "one_line_decision": "Official session classification",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
-      "title": "Infringement - Car 1 - Leaving the track and gaining an advantage",
+      "title": "Infringement - Car 1 (Lando Norris) - Leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "62",
       "published": "06.12.26 18:35 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_car_1_-_leaving_the_track_and_gaining_an_advantage.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Race",
+      "one_line_decision": "5 second time penalty.",
+      "fields": {
+        "car": "#1",
+        "driver": "Lando Norris",
+        "team": "McLaren Mastercard F1 Team",
+        "session": "Race",
+        "fact": "Car 1 left the track at Turn 6 at 18:29, while defending a position and gained a lasting advantage.",
+        "infringement": "Breach of Article B1.8.6 of the FIA F1 Regulations.",
+        "decision": "5 second time penalty."
+      },
+      "what_it_means": "5 seconds added to their race time.",
+      "driver_rows": []
     },
     {
       "title": "Infringement - Race Deleted Lap Times",
@@ -47,15 +80,144 @@
       "doc_number": "61",
       "published": "06.12.26 18:30 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_race_deleted_lap_times.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Race",
+      "one_line_decision": "Deletion of the lap times shown in accordance with Article 12.4.1.e of the FIA International Sporting Code. Note",
+      "fields": {
+        "session": "Race",
+        "fact": "The F1 Cars below did not use the track at turns 1, 4 and 7. No. Turn Car Driver Competitor Time of Day Lap Time 1 1 30 Liam Lawson Visa Cash App Racing Bulls F1 Team 17:10:13 1:31.134 2 1 3 Max Verstappen Oracle Red Bull Racing 17:06:58 1:29.220 3 1 23 Alexan",
+        "infringement": "Breach of Appendix L Chapter IV Article 2 c) of the FIA International Sporting Code and Article B1.8.6 of the FIA F1 Regulations.",
+        "decision": "Deletion of the lap times shown in accordance with Article 12.4.1.e of the FIA International Sporting Code. Note"
+      },
+      "what_it_means": null,
+      "driver_rows": [
+        [
+          "#30",
+          "Liam Lawson",
+          "—",
+          "—",
+          "1:31.134"
+        ],
+        [
+          "#3",
+          "Max Verstappen",
+          "—",
+          "—",
+          "1:29.220"
+        ],
+        [
+          "#23",
+          "Alexander Albon",
+          "—",
+          "—",
+          "1:51.165"
+        ],
+        [
+          "#55",
+          "Carlos Sainz",
+          "—",
+          "—",
+          "1:49.903"
+        ],
+        [
+          "#5",
+          "Gabriel Bortoleto",
+          "—",
+          "—",
+          "1:49.382"
+        ],
+        [
+          "#16",
+          "Charles Leclerc",
+          "—",
+          "—",
+          "1:30.547"
+        ],
+        [
+          "#1",
+          "Lando Norris",
+          "—",
+          "—",
+          "1:30.191"
+        ],
+        [
+          "#18",
+          "Lance Stroll",
+          "—",
+          "—",
+          "1:32.032"
+        ],
+        [
+          "#44",
+          "Lewis Hamilton",
+          "—",
+          "—",
+          "1:30.153"
+        ],
+        [
+          "#16",
+          "Charles Leclerc",
+          "—",
+          "—",
+          "1:30.280"
+        ],
+        [
+          "#44",
+          "Lewis Hamilton",
+          "—",
+          "—",
+          "1:29.428"
+        ],
+        [
+          "#87",
+          "Oliver Bearman",
+          "—",
+          "—",
+          "1:31.526"
+        ],
+        [
+          "#18",
+          "Lance Stroll",
+          "—",
+          "—",
+          "1:32.144"
+        ],
+        [
+          "#18",
+          "Lance Stroll",
+          "—",
+          "—",
+          "1:32.157"
+        ],
+        [
+          "#18",
+          "Lance Stroll",
+          "—",
+          "—",
+          "1:33.429"
+        ]
+      ]
     },
     {
-      "title": "Decision - Car 51 - Alleged failing to follow Race Directors Instructions - Practice Starts",
+      "title": "Decision - Car 51 (Rafael Camara) - Alleged failing to follow Race Directors Instructions - Practice Starts",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "60",
       "published": "06.12.26 18:22 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_decision_-_car_51_-_alleged_failing_to_follow_race_directors_instructions_-_practice_starts.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Weekend",
+      "one_line_decision": "No further action.",
+      "fields": {
+        "car": "#51",
+        "driver": "Rafael Camara",
+        "team": "TGR Haas F1 Team",
+        "session": "Reconnaissance Laps",
+        "fact": "Car 51 crossed the white line at the Pit Exit Road during the reconnaissance laps.",
+        "infringement": "Alleged Breach of Article 12.2.1.i of the FIA International Sporting Code and non- compliance with Race Director’s Event Note (item 8.1, document 31).",
+        "decision": "No further action."
+      },
+      "what_it_means": "No penalty issued.",
+      "driver_rows": []
     },
     {
       "title": "Race Scrutineering",
@@ -63,23 +225,44 @@
       "doc_number": "59",
       "published": "06.12.26 17:13 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_race_scrutineering.pdf",
-      "category": "Official Document"
+      "category": "notes",
+      "session": "Race",
+      "one_line_decision": "Official Race Director / FIA note",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
-      "title": "Summons - Car 63 - Leaving the track and gaining an advantage by Car 1",
+      "title": "Summons - Car 63 (George Russell) - Leaving the track and gaining an advantage by Car 1 (Lando Norris)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "58",
       "published": "06.12.26 16:02 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_summons_-_car_63_-_leaving_the_track_and_gaining_an_advantage_by_car_1.pdf",
-      "category": "Summons"
+      "category": "summons",
+      "session": "Weekend",
+      "one_line_decision": "Stewards' summons",
+      "fields": {
+        "car": "#63",
+        "driver": "George Russell"
+      },
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
-      "title": "Summons - Car 1 - Leaving the track and gaining an advantage",
+      "title": "Summons - Car 1 (Lando Norris) - Leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "57",
       "published": "06.12.26 16:02 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_leaving_the_track_and_gaining_an_advantage.pdf",
-      "category": "Summons"
+      "category": "summons",
+      "session": "Weekend",
+      "one_line_decision": "Stewards' summons",
+      "fields": {
+        "car": "#1",
+        "driver": "Lando Norris"
+      },
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Provisional Race Classification",
@@ -87,55 +270,133 @@
       "doc_number": "56",
       "published": "06.12.26 15:50 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_provisional_race_classification.pdf",
-      "category": "Classification"
+      "category": "classifications",
+      "session": "Race",
+      "one_line_decision": "Official session classification",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
-      "title": "Summons - Car 51 - Failing to follow Race Directors Instructions - Practice Start",
+      "title": "Summons - Car 51 (Rafael Camara) - Failing to follow Race Directors Instructions - Practice Start",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "55",
       "published": "06.12.26 15:40 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_summons_-_car_51_-_failing_to_follow_race_directors_instructions_-_practice_start.pdf",
-      "category": "Summons"
+      "category": "summons",
+      "session": "Race",
+      "one_line_decision": "Stewards' summons",
+      "fields": {
+        "car": "#51",
+        "driver": "Rafael Camara"
+      },
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
-      "title": "Infringement - Car 23 - Leaving the track multiple times",
+      "title": "Infringement - Car 23 (Alexander Albon) - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "53",
       "published": "06.12.26 15:40 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_car_23_-_leaving_the_track_multiple_times.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Race",
+      "one_line_decision": "5 second time penalty.",
+      "fields": {
+        "car": "#23",
+        "driver": "Alexander Albon",
+        "team": "Atlassian Williams F1 Team",
+        "session": "Race",
+        "fact": "Car 23 left the track four times without a justifiable reason.",
+        "infringement": "Breach of Article B1.8.6 of the FIA F1 Regulations.",
+        "decision": "5 second time penalty."
+      },
+      "what_it_means": "5 seconds added to their race time.",
+      "driver_rows": []
     },
     {
-      "title": "Infringement - Car 30 - Leaving the track multiple times",
+      "title": "Infringement - Car 30 (Liam Lawson) - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "52",
       "published": "06.12.26 15:40 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_car_30_-_leaving_the_track_multiple_times.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Race",
+      "one_line_decision": "5 second time penalty.",
+      "fields": {
+        "car": "#30",
+        "driver": "Liam Lawson",
+        "team": "Visa Cash App Racing Bulls F1 Team",
+        "session": "Race",
+        "fact": "Car 30 left the track four times without a justifiable reason.",
+        "infringement": "Breach of Article B1.8.6 of the FIA F1 Regulations.",
+        "decision": "5 second time penalty."
+      },
+      "what_it_means": "5 seconds added to their race time.",
+      "driver_rows": []
     },
     {
-      "title": "Decision - Car 6 - Alleged leaving the track and gaining an advantage",
+      "title": "Decision - Car 6 (Isack Hadjar) - Alleged leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "51",
       "published": "06.12.26 15:17 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_decision_-_car_6_-_alleged_leaving_the_track_and_gaining_an_advantage.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Race",
+      "one_line_decision": "No further action.",
+      "fields": {
+        "car": "#6",
+        "driver": "Isack Hadjar",
+        "team": "Oracle Red Bull Racing",
+        "session": "Race",
+        "fact": "Car 6 left the track at turn 7 and allegedly gained a lasting advantage",
+        "infringement": "Alleged breach of Article B1.8.6 of the FIA F1 Regulations.",
+        "decision": "No further action."
+      },
+      "what_it_means": "No penalty issued.",
+      "driver_rows": []
     },
     {
-      "title": "Infringement - Car 18 - Leaving the track multiple times",
+      "title": "Infringement - Car 18 (Lance Stroll) - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "50",
       "published": "06.12.26 15:17 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_car_18_-_leaving_the_track_multiple_times.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Race",
+      "one_line_decision": "5 second time penalty.",
+      "fields": {
+        "car": "#18",
+        "driver": "Lance Stroll",
+        "team": "Aston Martin Aramco F1 Team",
+        "session": "Race",
+        "fact": "Car 18 left the track four times without a justifiable reason.",
+        "infringement": "Breach of Article B1.8.6 of the FIA F1 Regulations.",
+        "decision": "5 second time penalty."
+      },
+      "what_it_means": "5 seconds added to their race time.",
+      "driver_rows": []
     },
     {
-      "title": "Infringement - Car 10 - Causing a collision with Car 41",
+      "title": "Infringement - Car 10 (Pierre Gasly) - Causing a collision with Car 41 (Arvid Lindblad)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "49",
       "published": "06.12.26 14:40 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_car_10_-_causing_a_collision_with_car_41.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Race",
+      "one_line_decision": "5 second time penalty.",
+      "fields": {
+        "car": "#10",
+        "driver": "Pierre Gasly",
+        "team": "BWT Alpine F1 Team",
+        "session": "Race",
+        "fact": "Car 10 made contact with Car 41 in turn 7",
+        "infringement": "Breach of Appendix L, Chapter IV, Article 2 d) of the FIA International Sporting Code.",
+        "decision": "5 second time penalty."
+      },
+      "what_it_means": "5 seconds added to their race time.",
+      "driver_rows": []
     },
     {
       "title": "Final Starting Grid",
@@ -143,7 +404,12 @@
       "doc_number": "48",
       "published": "06.12.26 13:00 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_final_starting_grid.pdf",
-      "category": "Classification"
+      "category": "classifications",
+      "session": "Race",
+      "one_line_decision": "Official session classification",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Parts and Parameters been replaced and or changed during Parc Ferme",
@@ -151,7 +417,12 @@
       "doc_number": "47",
       "published": "06.12.26 12:51 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_parts_and_parameters_been_replaced_and_or_changed_during_parc_ferme.pdf",
-      "category": "Official Document"
+      "category": "notes",
+      "session": "Weekend",
+      "one_line_decision": "Official Race Director / FIA note",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Post-Race Procedure",
@@ -159,7 +430,12 @@
       "doc_number": "46",
       "published": "06.12.26 10:28 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_post-race_procedure.pdf",
-      "category": "Official Document"
+      "category": "notes",
+      "session": "Race",
+      "one_line_decision": "Official Race Director / FIA note",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Pre-Race Procedure",
@@ -167,7 +443,12 @@
       "doc_number": "45",
       "published": "06.12.26 10:24 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_pre-race_procedure.pdf",
-      "category": "Official Document"
+      "category": "notes",
+      "session": "Race",
+      "one_line_decision": "Official Race Director / FIA note",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Provisional Starting Grid",
@@ -175,7 +456,12 @@
       "doc_number": "44",
       "published": "05.12.26 19:36 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_provisional_starting_grid.pdf",
-      "category": "Classification"
+      "category": "classifications",
+      "session": "Race",
+      "one_line_decision": "Official session classification",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Final Qualifying Classification",
@@ -183,7 +469,12 @@
       "doc_number": "43",
       "published": "05.12.26 19:35 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_final_qualifying_classification.pdf",
-      "category": "Classification"
+      "category": "classifications",
+      "session": "Qualifying",
+      "one_line_decision": "Official session classification",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "FP3 and Qualifying Scrutineering",
@@ -191,7 +482,12 @@
       "doc_number": "42",
       "published": "05.12.26 19:30 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_fp3_and_qualifying_scrutineering.pdf",
-      "category": "Official Document"
+      "category": "notes",
+      "session": "Qualifying",
+      "one_line_decision": "Official Race Director / FIA note",
+      "fields": {},
+      "what_it_means": null,
+      "driver_rows": []
     },
     {
       "title": "Infringement - Qualifying Deleted Lap Times",
@@ -199,8 +495,54 @@
       "doc_number": "41",
       "published": "05.12.26 16:55 CET",
       "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_qualifying_deleted_lap_times.pdf",
-      "category": "Stewards' Decision"
+      "category": "penalties",
+      "session": "Qualifying",
+      "one_line_decision": "Deletion of the lap times shown in accordance with Article 12.4.1.e of the FIA International Sporting Code. Note",
+      "fields": {
+        "session": "Qualifying",
+        "fact": "The F1 Cars below did not use the track at turns 1, 2, 6 and 16. No. Turn Car Driver Competitor Time of Day Lap Time 1 6 18 Lance Stroll Aston Martin Aramco F1 Team 18:02:48 1:29.441 2 1 51 Rafael Camara TGR Haas F1 Team 18:08:22 1:26.864 3 1 12 Kimi Antonelli",
+        "infringement": "Breach of Appendix L Chapter IV Article 2 c) of the FIA International Sporting Code and Article B1.8.6 of the FIA F1 Regulations.",
+        "decision": "Deletion of the lap times shown in accordance with Article 12.4.1.e of the FIA International Sporting Code. Note"
+      },
+      "what_it_means": null,
+      "driver_rows": [
+        [
+          "#18",
+          "Lance Stroll",
+          "—",
+          "—",
+          "1:29.441"
+        ],
+        [
+          "#51",
+          "Rafael Camara",
+          "—",
+          "—",
+          "1:26.864"
+        ],
+        [
+          "#12",
+          "Andrea Kimi Antonelli",
+          "—",
+          "—",
+          "1:24.940"
+        ],
+        [
+          "#27",
+          "Nico Hülkenberg",
+          "—",
+          "—",
+          "1:25.196"
+        ],
+        [
+          "#6",
+          "Isack Hadjar",
+          "—",
+          "—",
+          "1:24.101"
+        ]
+      ]
     }
   ],
-  "updated_at": "2026-12-09T21:38:58Z"
+  "updated_at": "2026-12-09T22:01:59Z"
 }

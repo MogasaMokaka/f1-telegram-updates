@@ -1,0 +1,563 @@
+{
+  "season": "2024",
+  "round": 15,
+  "race_name": "Dutch Grand Prix",
+  "date": "2024-08-25",
+  "circuit": {
+    "id": "zandvoort",
+    "name": "Circuit Park Zandvoort",
+    "locality": "Zandvoort",
+    "country": "Netherlands"
+  },
+  "is_sprint": false,
+  "sprint_quali_label": null,
+  "results": [
+    {
+      "position": 1,
+      "position_text": "1",
+      "number": "4",
+      "code": "NOR",
+      "name": "Lando Norris",
+      "team": "McLaren",
+      "grid": 1,
+      "laps": 72,
+      "status": "Finished",
+      "time": "1:30:45.519",
+      "points": 26.0,
+      "fastest_lap": true
+    },
+    {
+      "position": 2,
+      "position_text": "2",
+      "number": "1",
+      "code": "VER",
+      "name": "Max Verstappen",
+      "team": "Red Bull Racing",
+      "grid": 2,
+      "laps": 72,
+      "status": "Finished",
+      "time": "+22.896",
+      "points": 18.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 3,
+      "position_text": "3",
+      "number": "16",
+      "code": "LEC",
+      "name": "Charles Leclerc",
+      "team": "Ferrari",
+      "grid": 6,
+      "laps": 72,
+      "status": "Finished",
+      "time": "+25.439",
+      "points": 15.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 4,
+      "position_text": "4",
+      "number": "81",
+      "code": "PIA",
+      "name": "Oscar Piastri",
+      "team": "McLaren",
+      "grid": 3,
+      "laps": 72,
+      "status": "Finished",
+      "time": "+27.337",
+      "points": 12.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 5,
+      "position_text": "5",
+      "number": "55",
+      "code": "SAI",
+      "name": "Carlos Sainz",
+      "team": "Ferrari",
+      "grid": 10,
+      "laps": 72,
+      "status": "Finished",
+      "time": "+32.137",
+      "points": 10.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 6,
+      "position_text": "6",
+      "number": "11",
+      "code": "PER",
+      "name": "Sergio Pérez",
+      "team": "Red Bull Racing",
+      "grid": 5,
+      "laps": 72,
+      "status": "Finished",
+      "time": "+39.542",
+      "points": 8.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 7,
+      "position_text": "7",
+      "number": "63",
+      "code": "RUS",
+      "name": "George Russell",
+      "team": "Mercedes",
+      "grid": 4,
+      "laps": 72,
+      "status": "Finished",
+      "time": "+44.617",
+      "points": 6.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 8,
+      "position_text": "8",
+      "number": "44",
+      "code": "HAM",
+      "name": "Lewis Hamilton",
+      "team": "Mercedes",
+      "grid": 14,
+      "laps": 72,
+      "status": "Finished",
+      "time": "+49.599",
+      "points": 4.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 9,
+      "position_text": "9",
+      "number": "10",
+      "code": "GAS",
+      "name": "Pierre Gasly",
+      "team": "Alpine",
+      "grid": 9,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+8.604",
+      "points": 2.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 10,
+      "position_text": "10",
+      "number": "14",
+      "code": "ALO",
+      "name": "Fernando Alonso",
+      "team": "Aston Martin",
+      "grid": 7,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+13.533",
+      "points": 1.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 11,
+      "position_text": "11",
+      "number": "27",
+      "code": "HUL",
+      "name": "Nico Hülkenberg",
+      "team": "Haas",
+      "grid": 12,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+19.214",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 12,
+      "position_text": "12",
+      "number": "3",
+      "code": "RIC",
+      "name": "Daniel Ricciardo",
+      "team": "Racing Bulls",
+      "grid": 13,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+21.067",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 13,
+      "position_text": "13",
+      "number": "18",
+      "code": "STR",
+      "name": "Lance Stroll",
+      "team": "Aston Martin",
+      "grid": 8,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+25.712",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 14,
+      "position_text": "14",
+      "number": "23",
+      "code": "ALB",
+      "name": "Alexander Albon",
+      "team": "Williams",
+      "grid": 19,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+40.711",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 15,
+      "position_text": "15",
+      "number": "31",
+      "code": "OCO",
+      "name": "Esteban Ocon",
+      "team": "Alpine",
+      "grid": 15,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+46.878",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 16,
+      "position_text": "16",
+      "number": "2",
+      "code": "SAR",
+      "name": "Logan Sargeant",
+      "team": "Williams",
+      "grid": 18,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+1:04.539",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 17,
+      "position_text": "17",
+      "number": "22",
+      "code": "TSU",
+      "name": "Yuki Tsunoda",
+      "team": "Racing Bulls",
+      "grid": 11,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+1:05.146",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 18,
+      "position_text": "18",
+      "number": "20",
+      "code": "MAG",
+      "name": "Kevin Magnussen",
+      "team": "Haas",
+      "grid": 20,
+      "laps": 71,
+      "status": "Lapped",
+      "time": "+1:05.707",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 19,
+      "position_text": "19",
+      "number": "77",
+      "code": "BOT",
+      "name": "Valtteri Bottas",
+      "team": "Sauber",
+      "grid": 16,
+      "laps": 70,
+      "status": "Lapped",
+      "time": "+3.248",
+      "points": 0.0,
+      "fastest_lap": false
+    },
+    {
+      "position": 20,
+      "position_text": "20",
+      "number": "24",
+      "code": "ZHO",
+      "name": "Guanyu Zhou",
+      "team": "Sauber",
+      "grid": 17,
+      "laps": 70,
+      "status": "Lapped",
+      "time": "+36.019",
+      "points": 0.0,
+      "fastest_lap": false
+    }
+  ],
+  "fastest_lap": {
+    "driver": "Lando Norris",
+    "code": "NOR",
+    "team": "McLaren",
+    "time": "1:13.817",
+    "lap": 72
+  },
+  "movers": {
+    "gainers": [
+      {
+        "code": "HAM",
+        "delta": 6
+      },
+      {
+        "code": "ALB",
+        "delta": 5
+      },
+      {
+        "code": "SAI",
+        "delta": 5
+      }
+    ],
+    "losers": [
+      {
+        "code": "TSU",
+        "delta": -6
+      },
+      {
+        "code": "STR",
+        "delta": -5
+      },
+      {
+        "code": "ALO",
+        "delta": -3
+      }
+    ]
+  },
+  "qualifying": [
+    {
+      "position": 1,
+      "number": "4",
+      "code": "NOR",
+      "name": "Lando Norris",
+      "team": "McLaren",
+      "q1": "1:11.377",
+      "q2": "1:10.496",
+      "q3": "1:09.673"
+    },
+    {
+      "position": 2,
+      "number": "1",
+      "code": "VER",
+      "name": "Max Verstappen",
+      "team": "Red Bull Racing",
+      "q1": "1:11.393",
+      "q2": "1:10.811",
+      "q3": "1:10.029"
+    },
+    {
+      "position": 3,
+      "number": "81",
+      "code": "PIA",
+      "name": "Oscar Piastri",
+      "team": "McLaren",
+      "q1": "1:11.541",
+      "q2": "1:10.505",
+      "q3": "1:10.172"
+    },
+    {
+      "position": 4,
+      "number": "63",
+      "code": "RUS",
+      "name": "George Russell",
+      "team": "Mercedes",
+      "q1": "1:11.049",
+      "q2": "1:10.552",
+      "q3": "1:10.244"
+    },
+    {
+      "position": 5,
+      "number": "11",
+      "code": "PER",
+      "name": "Sergio Pérez",
+      "team": "Red Bull Racing",
+      "q1": "1:11.006",
+      "q2": "1:10.678",
+      "q3": "1:10.416"
+    },
+    {
+      "position": 6,
+      "number": "16",
+      "code": "LEC",
+      "name": "Charles Leclerc",
+      "team": "Ferrari",
+      "q1": "1:11.370",
+      "q2": "1:10.689",
+      "q3": "1:10.582"
+    },
+    {
+      "position": 7,
+      "number": "14",
+      "code": "ALO",
+      "name": "Fernando Alonso",
+      "team": "Aston Martin",
+      "q1": "1:11.493",
+      "q2": "1:10.845",
+      "q3": "1:10.633"
+    },
+    {
+      "position": 8,
+      "number": "18",
+      "code": "STR",
+      "name": "Lance Stroll",
+      "team": "Aston Martin",
+      "q1": "1:11.518",
+      "q2": "1:10.661",
+      "q3": "1:10.857"
+    },
+    {
+      "position": 9,
+      "number": "10",
+      "code": "GAS",
+      "name": "Pierre Gasly",
+      "team": "Alpine",
+      "q1": "1:11.718",
+      "q2": "1:10.815",
+      "q3": "1:10.977"
+    },
+    {
+      "position": 10,
+      "number": "55",
+      "code": "SAI",
+      "name": "Carlos Sainz",
+      "team": "Ferrari",
+      "q1": "1:11.327",
+      "q2": "1:10.914",
+      "q3": ""
+    },
+    {
+      "position": 10,
+      "number": "23",
+      "code": "ALB",
+      "name": "Alexander Albon",
+      "team": "Williams",
+      "q1": "",
+      "q2": "1:10.768",
+      "q3": "1:10.653"
+    },
+    {
+      "position": 11,
+      "number": "44",
+      "code": "HAM",
+      "name": "Lewis Hamilton",
+      "team": "Mercedes",
+      "q1": "1:11.375",
+      "q2": "1:10.948",
+      "q3": ""
+    },
+    {
+      "position": 12,
+      "number": "22",
+      "code": "TSU",
+      "name": "Yuki Tsunoda",
+      "team": "Racing Bulls",
+      "q1": "1:11.603",
+      "q2": "1:10.955",
+      "q3": ""
+    },
+    {
+      "position": 13,
+      "number": "27",
+      "code": "HUL",
+      "name": "Nico Hülkenberg",
+      "team": "Haas",
+      "q1": "1:11.832",
+      "q2": "1:11.215",
+      "q3": ""
+    },
+    {
+      "position": 14,
+      "number": "20",
+      "code": "MAG",
+      "name": "Kevin Magnussen",
+      "team": "Haas",
+      "q1": "1:11.630",
+      "q2": "1:11.295",
+      "q3": ""
+    },
+    {
+      "position": 15,
+      "number": "3",
+      "code": "RIC",
+      "name": "Daniel Ricciardo",
+      "team": "Racing Bulls",
+      "q1": "1:11.943",
+      "q2": "",
+      "q3": ""
+    },
+    {
+      "position": 16,
+      "number": "31",
+      "code": "OCO",
+      "name": "Esteban Ocon",
+      "team": "Alpine",
+      "q1": "1:11.995",
+      "q2": "",
+      "q3": ""
+    },
+    {
+      "position": 17,
+      "number": "77",
+      "code": "BOT",
+      "name": "Valtteri Bottas",
+      "team": "Sauber",
+      "q1": "1:12.168",
+      "q2": "",
+      "q3": ""
+    },
+    {
+      "position": 18,
+      "number": "24",
+      "code": "ZHO",
+      "name": "Guanyu Zhou",
+      "team": "Sauber",
+      "q1": "1:13.261",
+      "q2": "",
+      "q3": ""
+    },
+    {
+      "position": 20,
+      "number": "2",
+      "code": "SAR",
+      "name": "Logan Sargeant",
+      "team": "Williams",
+      "q1": "",
+      "q2": "",
+      "q3": ""
+    }
+  ],
+  "knocked_out_q1": [
+    "Esteban Ocon",
+    "Valtteri Bottas",
+    "Guanyu Zhou",
+    "Logan Sargeant"
+  ],
+  "knocked_out_q2": [
+    "Lewis Hamilton",
+    "Yuki Tsunoda",
+    "Nico Hülkenberg",
+    "Kevin Magnussen",
+    "Daniel Ricciardo"
+  ],
+  "sprint": null,
+  "charts": [
+    {
+      "id": "2024_r15_race_positions",
+      "title": "2024 Dutch Grand Prix — Race Position Chart",
+      "file": "data/charts/2024_r15_race_positions.png"
+    },
+    {
+      "id": "2024_r15_tyre_strategy",
+      "title": "2024 Dutch Grand Prix — Tyre Strategy",
+      "file": "data/charts/2024_r15_tyre_strategy.png"
+    }
+  ],
+  "has_fia": false,
+  "updated_at": "2026-12-09T21:54:43Z"
+}

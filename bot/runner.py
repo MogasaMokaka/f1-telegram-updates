@@ -2110,6 +2110,8 @@ def run_poll(
                         season_qualis=exp_qualis,
                         season_label=exp_season,
                         fia_docs=fia_docs or None,
+                        fia_car_map=car_map or None,
+                        download_pdf_fn=download_pdf_fn,
                     )
                 except Exception as exc:
                     logger.warning("Could not export site/data JSON files: %s", exc)

@@ -198,7 +198,7 @@ def test_fia_live_and_chart_exports(tmp_path) -> None:
     fia_out = build_fia_export(docs, "2026-12-09T20:00:00Z")
     assert fia_out is not None
     assert fia_out["grand_prix"] == "2026 Abu Dhabi Grand Prix"
-    assert fia_out["documents"][0]["category"] == "Stewards' Decision"
+    assert fia_out["documents"][0]["category"] == "penalties"
 
     cal = {
         "season": "2027",

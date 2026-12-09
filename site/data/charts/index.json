@@ -1,17 +1,35 @@
 {
   "charts": [
     {
+      "id": "2026_r23_quali_trace",
+      "title": "2026 Abu Dhabi Grand Prix — Qualifying Speed Trace (P1 vs P2)",
+      "file": "data/charts/2026_r23_quali_trace.png",
+      "updated_at": "2026-12-09T22:02:19Z"
+    },
+    {
+      "id": "2026_r23_tyre_strategy",
+      "title": "2026 Abu Dhabi Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r23_tyre_strategy.png",
+      "updated_at": "2026-12-09T22:02:19Z"
+    },
+    {
+      "id": "2026_r23_race_positions",
+      "title": "2026 Abu Dhabi Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r23_race_positions.png",
+      "updated_at": "2026-12-09T22:02:19Z"
+    },
+    {
       "id": "constructors_progression",
       "title": "2026 Constructors' Championship Progression",
       "file": "data/charts/constructors_progression.png",
-      "updated_at": "2026-12-09T21:38:58Z"
+      "updated_at": "2026-12-09T22:01:59Z"
     },
     {
       "id": "drivers_progression",
       "title": "2026 Drivers' Championship Progression (Top 10)",
       "file": "data/charts/drivers_progression.png",
-      "updated_at": "2026-12-09T21:38:58Z"
+      "updated_at": "2026-12-09T22:01:59Z"
     }
   ],
-  "updated_at": "2026-12-09T21:38:58Z"
+  "updated_at": "2026-12-09T22:02:19Z"
 }

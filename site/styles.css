@@ -11,6 +11,8 @@
   --safe-bottom: 0px;
   --safe-left: 0px;
   --safe-right: 0px;
+  --chrome-height: 108px;
+  --bottom-bar-pad: 0px;
   --fav-bg: rgba(225, 6, 0, 0.14);
 }
 
@@ -32,16 +34,13 @@
   padding: 0;
 }
 
+html,
 body {
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 14px;
   line-height: 1.45;
-  padding-top: var(--safe-top);
-  padding-left: var(--safe-left);
-  padding-right: var(--safe-right);
-  padding-bottom: calc(var(--safe-bottom) + 20px);
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
@@ -50,13 +49,22 @@ body {
   display: none !important;
 }
 
-.app-header {
-  position: sticky;
-  top: var(--safe-top);
-  z-index: 20;
+/* Fixed, 100% opaque top chrome covering status bar + Telegram Close/menu buttons */
+.top-chrome {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
   background: var(--bg);
-  padding: 10px 14px 8px;
+  padding-top: var(--safe-top);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
   border-bottom: 1px solid var(--border);
+}
+
+.app-header {
+  padding: 8px 14px 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -67,6 +75,10 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+.brand-text {
   min-width: 0;
 }
 
@@ -92,6 +104,7 @@ body {
 .header-actions {
   display: flex;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -108,8 +121,71 @@ body {
   justify-content: center;
 }
 
+/* Tab bar with right-edge scroll fade indicator */
+.tab-bar-wrap {
+  position: relative;
+}
+
+.tab-bar-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 34px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--bg) 85%);
+}
+
+.tab-bar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 32px 8px 12px;
+  scrollbar-width: none;
+}
+
+.tab-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-btn {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  background: var(--bg-sec);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.app-main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding-top: calc(var(--chrome-height) + 10px);
+  padding-left: calc(var(--safe-left) + 12px);
+  padding-right: calc(var(--safe-right) + 12px);
+  padding-bottom: calc(var(--bottom-bar-pad) + var(--safe-bottom) + 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#tab-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .banner {
-  margin: 8px 12px 0;
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--bg-sec);
@@ -143,54 +219,10 @@ body {
   background: transparent;
   color: var(--text);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-}
-
-.tab-bar {
-  position: sticky;
-  top: calc(var(--safe-top) + 52px);
-  z-index: 19;
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 8px 12px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-  scrollbar-width: none;
-}
-
-.tab-bar::-webkit-scrollbar {
-  display: none;
-}
-
-.tab-btn {
-  flex: 0 0 auto;
-  border: 1px solid var(--border);
-  background: var(--bg-sec);
-  color: var(--text);
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.tab-btn.active {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-color: var(--accent);
-}
-
-.app-main {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
 }
 
 .card {
@@ -210,6 +242,37 @@ body {
   font-size: 12px;
   color: var(--hint);
   margin-bottom: 10px;
+}
+
+.pill-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+  scrollbar-width: none;
+}
+
+.pill-row::-webkit-scrollbar {
+  display: none;
+}
+
+.pill-btn {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pill-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
 }
 
 .sub-tabs {
@@ -257,7 +320,11 @@ td {
   white-space: nowrap;
 }
 
-th {
+thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-sec);
+  z-index: 5;
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -342,6 +409,16 @@ tr.fav-row {
   color: #22c55e;
 }
 
+.badge-penalties {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+.badge-summons {
+  background: rgba(245, 158, 11, 0.2);
+  color: #f59e0b;
+}
+
 .countdown-box {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -371,8 +448,7 @@ tr.fav-row {
 }
 
 .session-row,
-.cal-item,
-.fia-item {
+.cal-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -382,9 +458,77 @@ tr.fav-row {
 }
 
 .session-row:last-child,
-.cal-item:last-child,
-.fia-item:last-child {
+.cal-item:last-child {
   border-bottom: none;
+}
+
+/* Race Archive clickable round rows */
+.round-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 11px 6px;
+  border-bottom: 1px solid var(--border);
+  gap: 10px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.round-row:active {
+  background: var(--bg);
+}
+
+.round-row:last-child {
+  border-bottom: none;
+}
+
+/* Collapsible FIA summary cards */
+.fia-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.fia-card-head {
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fia-card-body {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.fia-kv {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.fia-kv td {
+  white-space: normal;
+  vertical-align: top;
+  padding: 5px 6px;
+}
+
+.fia-kv td:first-child {
+  color: var(--hint);
+  font-weight: 600;
+  width: 96px;
+  white-space: nowrap;
+}
+
+.wim-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(88, 166, 255, 0.12);
+  font-size: 12px;
 }
 
 .charts-grid {
@@ -501,7 +645,7 @@ tr.fav-row {
 
 .toast {
   position: fixed;
-  bottom: calc(var(--safe-bottom) + 18px);
+  bottom: calc(var(--bottom-bar-pad) + var(--safe-bottom) + 18px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 90;

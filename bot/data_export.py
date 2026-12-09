@@ -5,12 +5,23 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from bot.fia_documents import FIADocument
+from bot.extras import extract_penalty_points_from_pdf
+from bot.fia_documents import (
+    FIADocument,
+    FIADocumentsError,
+    _extract_stewards_fields,
+    enrich_car_numbers,
+    extract_deleted_lap_rows,
+    extract_pdf_text,
+    what_it_means_from_decision,
+)
 from bot.formatter import (
     DNF_POSITION_CODES,
     EAT_TZ,
@@ -434,38 +445,124 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
         raise
 
 
+def _infer_fia_session(title: str, fields: dict[str, str]) -> str:
+    raw = (fields.get("session") or title or "").lower()
+    if "sprint qualifying" in raw or "sprint shootout" in raw or "sq" in raw.split():
+        return "Sprint Qualifying"
+    if "sprint" in raw:
+        return "Sprint"
+    if "qualifying" in raw or "quali" in raw:
+        return "Qualifying"
+    if "practice 3" in raw or "fp3" in raw or "p3" in raw.split():
+        return "FP3"
+    if "practice 2" in raw or "fp2" in raw or "p2" in raw.split():
+        return "FP2"
+    if "practice 1" in raw or "fp1" in raw or "p1" in raw.split():
+        return "FP1"
+    if "race" in raw or "starting grid" in raw or "championship points" in raw:
+        return "Race"
+    return "Weekend"
+
+
+def _classify_fia_category(title: str) -> str:
+    tl = title.lower()
+    if "summons" in tl:
+        return "summons"
+    if any(k in tl for k in ("infringement", "decision", "penalty", "penalties", "deleted lap")):
+        return "penalties"
+    if any(k in tl for k in ("classification", "starting grid", "championship points")):
+        return "classifications"
+    return "notes"
+
+
 def build_fia_export(
     fia_docs: list[FIADocument] | None,
     updated_at: str,
     *,
     limit: int = 25,
+    car_map: dict[str, str] | None = None,
+    download_pdf_fn: Callable[[str], tuple[bytes, str]] | None = None,
 ) -> dict[str, Any] | None:
-    """Build site/data/fia.json for the latest weekend's FIA documents."""
+    """Build site/data/fia.json with rich PDF summary fields for the latest weekend."""
     if not fia_docs:
         return None
     latest_gp = fia_docs[0].grand_prix
     filtered = [d for d in fia_docs if d.grand_prix == latest_gp][:limit]
-    items = []
+    items: list[dict[str, Any]] = []
+
     for d in filtered:
-        tl = d.title.lower()
-        if "summons" in tl:
-            category = "Summons"
-        elif any(k in tl for k in ("infringement", "decision", "penalty")):
-            category = "Stewards' Decision"
-        elif "classification" in tl or "starting grid" in tl:
-            category = "Classification"
-        elif "race director" in tl:
-            category = "Race Director"
-        else:
-            category = "Official Document"
+        cat = _classify_fia_category(d.title)
+        enriched_title = enrich_car_numbers(d.title, car_map)
+        fields_out: dict[str, str] = {}
+        what_it_means: str | None = None
+        one_line = ""
+        driver_rows: list[list[str]] = []
+        raw_fields: dict[str, str] = {}
+
+        if download_pdf_fn is not None:
+            try:
+                pdf_bytes, _ = download_pdf_fn(d.pdf_url)
+                text = extract_pdf_text(pdf_bytes)
+                raw_fields = _extract_stewards_fields(text) if text else {}
+                no_drv = raw_fields.get("no_driver", "")
+                if no_drv:
+                    m = re.match(r"^(\d+)\s*[-–]\s*(.+)$", no_drv)
+                    if m:
+                        fields_out["car"] = f"#{m.group(1)}"
+                        fields_out["driver"] = m.group(2).strip()
+                    else:
+                        fields_out["driver"] = no_drv
+                if raw_fields.get("competitor"):
+                    fields_out["team"] = raw_fields["competitor"]
+                if raw_fields.get("session"):
+                    fields_out["session"] = raw_fields["session"]
+                if raw_fields.get("fact"):
+                    fields_out["fact"] = raw_fields["fact"][:260]
+                if raw_fields.get("infringement"):
+                    fields_out["infringement"] = raw_fields["infringement"][:220]
+                if raw_fields.get("decision"):
+                    fields_out["decision"] = raw_fields["decision"][:280]
+                    what_it_means = what_it_means_from_decision(raw_fields["decision"])
+                    one_line = raw_fields["decision"][:140]
+                elif raw_fields.get("fact"):
+                    one_line = raw_fields["fact"][:140]
+
+                if text:
+                    pp = extract_penalty_points_from_pdf(text)
+                    if pp and pp.get("added"):
+                        tot_s = f" (12m total: {pp['total_12m']})" if pp.get("total_12m") else ""
+                        fields_out["penalty_points"] = f"+{pp['added']}{tot_s}"
+
+                if "deleted lap" in d.title.lower():
+                    driver_rows = extract_deleted_lap_rows(pdf_bytes, car_map=car_map)[:30]
+                    if driver_rows and not one_line:
+                        one_line = f"{len(driver_rows)} deleted lap time(s) recorded."
+            except (FIADocumentsError, Exception):
+                pass
+
+        session_lbl = _infer_fia_session(d.title, raw_fields)
+        if not one_line:
+            cat_labels = {
+                "penalties": "Stewards' decision / infringement",
+                "summons": "Stewards' summons",
+                "classifications": "Official session classification",
+                "notes": "Official Race Director / FIA note",
+            }
+            one_line = cat_labels.get(cat, "Official FIA document")
+
         items.append(
             {
-                "title": d.title,
+                "title": enriched_title,
                 "grand_prix": d.grand_prix,
                 "doc_number": d.doc_number,
                 "published": d.published,
                 "pdf_url": d.pdf_url,
-                "category": category,
+                "category": cat,
+                "session": session_lbl,
+                "one_line_decision": one_line,
+                "fields": fields_out,
+                "what_it_means": what_it_means,
+                "driver_rows": driver_rows,
             }
         )
     return {
@@ -635,6 +732,8 @@ def export_site_data(
     season_qualis: list[dict[str, Any]] | None = None,
     season_label: str | int | None = None,
     fia_docs: list[FIADocument] | None = None,
+    fia_car_map: dict[str, str] | None = None,
+    download_pdf_fn: Callable[[str], tuple[bytes, str]] | None = None,
     charts: dict[str, tuple[str, bytes]] | None = None,
 ) -> list[str]:
     """Write updated site/data/*.json files atomically; return list of filenames written."""
@@ -655,6 +754,53 @@ def export_site_data(
     if last_race_payload is not None:
         _write_json_atomic(output_dir / "last_race.json", last_race_payload)
         written.append("last_race.json")
+        # Incrementally update the race archive for this round
+        race_list = (last_race_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        if race_list:
+            from .archive import (
+                build_round_archive_payload,
+                rebuild_season_index,
+                rebuild_seasons_manifest,
+            )
+
+            r_obj = race_list[0]
+            r_season = str(r_obj.get("season") or "")
+            r_round_s = str(r_obj.get("round") or "")
+            if r_season.isdigit() and r_round_s.isdigit():
+                q_list = (
+                    (last_quali_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
+                )
+                s_list = (
+                    (last_sprint_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
+                )
+                q_obj = (
+                    q_list[0] if q_list and str(q_list[0].get("round") or "") == r_round_s else None
+                )
+                s_obj = (
+                    s_list[0] if s_list and str(s_list[0].get("round") or "") == r_round_s else None
+                )
+                round_path = output_dir / "results" / r_season / f"{r_round_s}.json"
+                existing_charts: list[dict[str, str]] = []
+                if round_path.exists():
+                    with contextlib.suppress(Exception):
+                        old_rd = json.loads(round_path.read_text(encoding="utf-8"))
+                        if isinstance(old_rd.get("charts"), list):
+                            existing_charts = old_rd["charts"]
+                has_fia = bool(fia_docs)
+                rd_payload = build_round_archive_payload(
+                    r_season,
+                    int(r_round_s),
+                    r_obj,
+                    q_obj,
+                    s_obj,
+                    updated_at=updated_at,
+                    existing_charts=existing_charts,
+                    has_fia=has_fia,
+                )
+                _write_json_atomic(round_path, rd_payload)
+                rebuild_season_index(r_season, output_dir)
+                rebuild_seasons_manifest(output_dir)
+                written.append(f"results/{r_season}/{r_round_s}.json")
 
     cal_payload, next_payload = build_calendar_and_next_exports(
         calendar_data, now, updated_at, season_races=season_races
@@ -684,7 +830,12 @@ def export_site_data(
         _write_json_atomic(output_dir / "season_stats.json", stats_payload)
         written.append("season_stats.json")
 
-    fia_payload = build_fia_export(fia_docs, updated_at)
+    fia_payload = build_fia_export(
+        fia_docs,
+        updated_at,
+        car_map=fia_car_map,
+        download_pdf_fn=download_pdf_fn,
+    )
     if fia_payload is not None:
         _write_json_atomic(output_dir / "fia.json", fia_payload)
         written.append("fia.json")

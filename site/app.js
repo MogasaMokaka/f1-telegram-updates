@@ -7,7 +7,9 @@ const SETTINGS_KEY = "f1_settings_v1";
 const CACHE_KEY = "f1_data_cache_v1";
 const VISITS_KEY = "f1_visits_v1";
 const HOME_DISMISSED_KEY = "f1_home_dismissed_v1";
+const FULLSCREEN_PREF_KEY = "f1_fullscreen_pref_v1";
 
+// Historical & current F1 constructor colors (2021-2026+)
 const TEAM_COLORS = {
   Mercedes: "#27F4D2",
   "Red Bull Racing": "#3671C6",
@@ -18,9 +20,12 @@ const TEAM_COLORS = {
   Alpine: "#FF87BC",
   Williams: "#64C4FF",
   "Racing Bulls": "#6692FF",
+  AlphaTauri: "#4E7C9B",
+  "Alfa Romeo": "#C92D4B",
   Haas: "#B6BABD",
   Audi: "#F50537",
   "Kick Sauber": "#52E252",
+  Sauber: "#52E252",
   Cadillac: "#D4AF37",
 };
 
@@ -32,6 +37,17 @@ const SESSION_ORDER = [
   ["sprint", "Sprint"],
   ["qualifying", "Qualifying"],
   ["gp", "Grand Prix"],
+];
+
+const FIA_SESSION_ORDER = [
+  "Race",
+  "Qualifying",
+  "Sprint",
+  "Sprint Qualifying",
+  "FP3",
+  "FP2",
+  "FP1",
+  "Weekend",
 ];
 
 const VALID_TABS = new Set([
@@ -49,12 +65,17 @@ const VALID_TABS = new Set([
 const state = {
   tab: "standings",
   standingsView: "drivers",
-  resultsView: "race",
+  resultsSeason: "",
+  selectedRace: null, // { season, round } or null (list view)
+  selectedRaceData: null,
+  raceSubTab: "race",
+  archiveCache: {}, // season -> index.json, "season-round" -> round.json
   statsView: "drivers",
   statsSort: { col: "wins", dir: "desc" },
+  fiaFilter: "all",
+  expandedFia: new Set(),
   selectedChartIdx: 0,
   data: {},
-  fetchedAtMs: 0,
   isFullscreen: false,
   alertsEnabled: false,
   settings: {
@@ -92,16 +113,12 @@ function showToast(msg) {
   showToast._t = setTimeout(() => el.classList.add("hidden"), 2400);
 }
 
-// --- HapticFeedback helpers ---
+// --- Haptics ---
 function hapticSelect() {
-  if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) {
-    tg.HapticFeedback.selectionChanged();
-  }
+  if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) tg.HapticFeedback.selectionChanged();
 }
 function hapticImpact(style = "light") {
-  if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) {
-    tg.HapticFeedback.impactOccurred(style);
-  }
+  if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) tg.HapticFeedback.impactOccurred(style);
 }
 function hapticSuccess() {
   if (tg?.HapticFeedback && tg.isVersionAtLeast?.("6.1")) {
@@ -109,19 +126,23 @@ function hapticSuccess() {
   }
 }
 
-// --- Safe Area Insets & Fullscreen ---
+// --- Safe Areas, Opaque Chrome Height & Fullscreen ---
+function syncChromeHeight() {
+  const chrome = document.getElementById("top-chrome");
+  if (chrome) {
+    document.documentElement.style.setProperty("--chrome-height", `${chrome.offsetHeight}px`);
+  }
+}
+
 function applySafeAreas() {
   const sa = tg?.safeAreaInset || { top: 0, bottom: 0, left: 0, right: 0 };
   const csa = tg?.contentSafeAreaInset || { top: 0, bottom: 0, left: 0, right: 0 };
-  const top = (sa.top || 0) + (csa.top || 0);
-  const bottom = (sa.bottom || 0) + (csa.bottom || 0);
-  const left = (sa.left || 0) + (csa.left || 0);
-  const right = (sa.right || 0) + (csa.right || 0);
   const root = document.documentElement.style;
-  root.setProperty("--safe-top", `${top}px`);
-  root.setProperty("--safe-bottom", `${bottom}px`);
-  root.setProperty("--safe-left", `${left}px`);
-  root.setProperty("--safe-right", `${right}px`);
+  root.setProperty("--safe-top", `${(sa.top || 0) + (csa.top || 0)}px`);
+  root.setProperty("--safe-bottom", `${(sa.bottom || 0) + (csa.bottom || 0)}px`);
+  root.setProperty("--safe-left", `${(sa.left || 0) + (csa.left || 0)}px`);
+  root.setProperty("--safe-right", `${(sa.right || 0) + (csa.right || 0)}px`);
+  requestAnimationFrame(syncChromeHeight);
 }
 
 function updateFullscreenButton() {
@@ -143,7 +164,7 @@ function applyThemeHeaderAndBottomBar() {
     try {
       tg.setHeaderColor(favTeamHex || "bg_color");
     } catch {
-      // ignore unsupported custom color on older clients
+      // ignore
     }
   }
   if (tg.isVersionAtLeast?.("7.10") && typeof tg.setBottomBarColor === "function") {
@@ -155,9 +176,16 @@ function applyThemeHeaderAndBottomBar() {
   }
 }
 
-function initTelegramSdk() {
+async function initTelegramSdk() {
+  if (typeof ResizeObserver !== "undefined") {
+    const chrome = document.getElementById("top-chrome");
+    if (chrome) new ResizeObserver(syncChromeHeight).observe(chrome);
+  }
+  window.addEventListener("resize", syncChromeHeight);
+
   if (!tg) {
     updateFullscreenButton();
+    syncChromeHeight();
     return;
   }
   tg.ready();
@@ -167,10 +195,10 @@ function initTelegramSdk() {
     tg.disableVerticalSwipes();
   }
   if (tg.isVersionAtLeast?.("8.0")) {
-    if (typeof tg.unlockOrientation === "function") {
-      tg.unlockOrientation();
-    }
-    if (typeof tg.requestFullscreen === "function" && !tg.isFullscreen) {
+    if (typeof tg.unlockOrientation === "function") tg.unlockOrientation();
+    const pref = await deviceGet(FULLSCREEN_PREF_KEY);
+    const wantFs = pref !== "0"; // default ON unless user explicitly exited
+    if (wantFs && typeof tg.requestFullscreen === "function" && !tg.isFullscreen) {
       try {
         tg.requestFullscreen();
       } catch {
@@ -184,6 +212,7 @@ function initTelegramSdk() {
     tg.onEvent?.("fullscreenFailed", () => {
       tg.expand();
       updateFullscreenButton();
+      applySafeAreas();
     });
     tg.onEvent?.("safeAreaChanged", applySafeAreas);
     tg.onEvent?.("contentSafeAreaChanged", applySafeAreas);
@@ -193,12 +222,27 @@ function initTelegramSdk() {
     tg.SettingsButton.onClick(() => setTab("settings"));
   }
   if (tg.BackButton) {
-    tg.BackButton.onClick(() => setTab("standings"));
+    tg.BackButton.onClick(() => {
+      if (state.tab === "results" && state.selectedRace) {
+        state.selectedRace = null;
+        state.selectedRaceData = null;
+        updateBackButton();
+        render();
+        return;
+      }
+      setTab("standings");
+    });
   }
 
   applySafeAreas();
   updateFullscreenButton();
   applyThemeHeaderAndBottomBar();
+}
+
+function updateBackButton() {
+  if (!tg?.BackButton) return;
+  if (state.tab === "standings" && !state.selectedRace) tg.BackButton.hide();
+  else tg.BackButton.show();
 }
 
 // --- Timezone & Time formatting ---
@@ -258,7 +302,7 @@ function formatAgeLabel() {
   else lbl.textContent = `Updated ${formatLocalSession(iso)}`;
 }
 
-// --- Sharing & Downloads ---
+// --- Share, Story, Download ---
 async function shareCurrentTab(kind) {
   if (!tg?.initData) {
     showToast("Open inside Telegram to share.");
@@ -302,11 +346,8 @@ function downloadResource(url, fileName) {
     });
     return;
   }
-  if (tg?.openLink) {
-    tg.openLink(absUrl);
-  } else {
-    window.open(absUrl, "_blank", "noopener");
-  }
+  if (tg?.openLink) tg.openLink(absUrl);
+  else window.open(absUrl, "_blank", "noopener");
 }
 
 function shareChartToStory(chart) {
@@ -324,12 +365,18 @@ function shareChartToStory(chart) {
   }
 }
 
-// --- BottomButton / SecondaryButton wiring ---
+// --- BottomButton / SecondaryButton ---
 let mainBtnHandler = null;
 let secBtnHandler = null;
 
 function updateBottomButtons() {
-  if (!tg?.MainButton) return;
+  const setBottomPad = (px) =>
+    document.documentElement.style.setProperty("--bottom-bar-pad", `${px}px`);
+
+  if (!tg?.MainButton) {
+    setBottomPad(0);
+    return;
+  }
   if (mainBtnHandler) {
     tg.MainButton.offClick(mainBtnHandler);
     mainBtnHandler = null;
@@ -338,21 +385,23 @@ function updateBottomButtons() {
     tg.SecondaryButton.offClick(secBtnHandler);
     secBtnHandler = null;
   }
-
   tg.MainButton.hide();
   tg.SecondaryButton?.hide();
 
+  let hasBottom = false;
   if (state.tab === "standings") {
     const kind = state.standingsView === "drivers" ? "standings" : "constructors";
     mainBtnHandler = () => shareCurrentTab(kind);
     tg.MainButton.setText(kind === "standings" ? "📤 Share Standings" : "📤 Share Constructors");
     tg.MainButton.onClick(mainBtnHandler);
     tg.MainButton.show();
+    hasBottom = true;
   } else if (state.tab === "results") {
     mainBtnHandler = () => shareCurrentTab("results");
     tg.MainButton.setText("📤 Share Race Results");
     tg.MainButton.onClick(mainBtnHandler);
     tg.MainButton.show();
+    hasBottom = true;
   } else if (state.tab === "charts") {
     const charts = state.data.charts?.charts || [];
     const current = charts[state.selectedChartIdx] || charts[0];
@@ -361,6 +410,7 @@ function updateBottomButtons() {
       tg.MainButton.setText("⬇️ Download Chart");
       tg.MainButton.onClick(mainBtnHandler);
       tg.MainButton.show();
+      hasBottom = true;
 
       if (tg.isVersionAtLeast?.("7.10") && tg.SecondaryButton) {
         secBtnHandler = () => shareChartToStory(current);
@@ -370,9 +420,10 @@ function updateBottomButtons() {
       }
     }
   }
+  setBottomPad(hasBottom ? 68 : 0);
 }
 
-// --- Home Screen prompt (2nd visit, once) ---
+// --- Home Screen prompt ---
 async function maybePromptHomeScreen() {
   if (!tg?.isVersionAtLeast?.("8.0") || typeof tg.checkHomeScreenStatus !== "function") return;
   const dismissed = await deviceGet(HOME_DISMISSED_KEY);
@@ -380,7 +431,6 @@ async function maybePromptHomeScreen() {
   const visits = Number((await deviceGet(VISITS_KEY)) || "0") + 1;
   deviceSet(VISITS_KEY, String(visits));
   if (visits !== 2) return;
-
   tg.checkHomeScreenStatus((status) => {
     if (status === "missed" || status === "unknown") {
       document.getElementById("homescreen-banner")?.classList.remove("hidden");
@@ -388,25 +438,19 @@ async function maybePromptHomeScreen() {
   });
 }
 
-// --- Favourite highlight helper ---
-function isFavRow(driverCodeOrName, teamName) {
+function isFavRow(codeOrName, teamName) {
   const fd = state.settings.favDriver;
   const ft = state.settings.favTeam;
-  if (fd && driverCodeOrName && (driverCodeOrName === fd || driverCodeOrName.includes(fd))) {
-    return true;
-  }
-  if (ft && teamName && teamName === ft) {
-    return true;
-  }
+  if (fd && codeOrName && (codeOrName === fd || codeOrName.includes(fd))) return true;
+  if (ft && teamName && teamName === ft) return true;
   return false;
 }
 
-// --- Tab renderers ---
+// --- Standings ---
 function renderStandings() {
   const d = state.data.standings;
   if (!d) return `<div class="card">Standings data unavailable.</div>`;
   const isDrivers = state.standingsView === "drivers";
-
   const rowsHtml = isDrivers
     ? (d.drivers || [])
         .map(
@@ -415,9 +459,7 @@ function renderStandings() {
           <td class="num">${esc(r.position)}</td>
           <td>
             <div class="driver-cell">
-              <span class="driver-name">
-                <span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}
-              </span>
+              <span class="driver-name"><span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}</span>
               <span class="driver-sub">${esc(r.team)}</span>
             </div>
           </td>
@@ -431,9 +473,7 @@ function renderStandings() {
           (r) => `
         <tr class="${isFavRow("", r.name) ? "fav-row" : ""}">
           <td class="num">${esc(r.position)}</td>
-          <td>
-            <span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong>
-          </td>
+          <td><span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong></td>
           <td class="num"><strong>${fmtPts(r.points)}</strong></td>
           <td class="num">${esc(r.wins)}</td>
         </tr>`
@@ -458,15 +498,14 @@ function renderStandings() {
   `;
 }
 
+// --- Next ---
 function renderNext() {
   const d = state.data.next;
   const ev = d?.event;
   if (!ev) return `<div class="card">No upcoming event scheduled yet.</div>`;
-
   const tz = activeTimeZone();
   const sprintBadge = ev.is_sprint ? `<span class="badge badge-sprint">⚡ Sprint</span>` : "";
   const tbcBadge = ev.tbc ? `<span class="badge badge-tbc">Times TBC</span>` : "";
-
   const sessions = ev.sessions || {};
   const nowMs = Date.now();
   let nextTargetUtc = null;
@@ -484,18 +523,12 @@ function renderNext() {
       : `<span class="badge badge-tbc">TBC</span>`;
     return `<div class="session-row"><strong>${esc(lbl)}</strong>${timeHtml}</div>`;
   });
-
-  if (!nextTargetUtc && ev.start_date) {
-    nextTargetUtc = `${ev.start_date}T12:00:00Z`;
-  }
+  if (!nextTargetUtc && ev.start_date) nextTargetUtc = `${ev.start_date}T12:00:00Z`;
 
   return `
     <section class="card">
       <div class="card-title">🗓 ${esc(d.season)} ${esc(ev.name)} ${ev.round ? `(R${esc(ev.round)})` : ""}</div>
-      <div class="card-meta">
-        ${esc(formatDateRange(ev.start_date, ev.end_date))}${ev.venue ? ` • ${esc(ev.venue)}` : ""}
-        ${sprintBadge} ${tbcBadge}
-      </div>
+      <div class="card-meta">${esc(formatDateRange(ev.start_date, ev.end_date))}${ev.venue ? ` • ${esc(ev.venue)}` : ""} ${sprintBadge} ${tbcBadge}</div>
       <div class="card-meta">Countdown to ${esc(nextTargetLabel)}</div>
       <div class="countdown-box" data-target="${esc(nextTargetUtc || "")}">
         <div class="cd-cell"><div class="cd-val" id="cd-d">--</div><div class="cd-lbl">Days</div></div>
@@ -509,26 +542,63 @@ function renderNext() {
   `;
 }
 
-function renderResults() {
-  const d = state.data.last_race;
-  if (!d) return `<div class="card">Last race results unavailable.</div>`;
-  const hasSprint = Array.isArray(d.sprint) && d.sprint.length > 0;
-  const view = state.resultsView === "sprint" && !hasSprint ? "race" : state.resultsView;
+// --- Race Archive (Results tab) ---
+async function loadSeasonIndex(season) {
+  if (state.archiveCache[season]) return state.archiveCache[season];
+  const data = await fetchJsonOptional(`results/${season}/index.json`);
+  if (data) state.archiveCache[season] = data;
+  return data;
+}
 
-  let tableHtml = "";
-  if (view === "race") {
-    const rows = (d.results || [])
+async function openRaceDetail(season, round) {
+  state.selectedRace = { season: String(season), round: Number(round) };
+  state.raceSubTab = "race";
+  state.selectedRaceData = null;
+  updateBackButton();
+  render();
+
+  const key = `${season}-${round}`;
+  let rd = state.archiveCache[key];
+  if (!rd) {
+    rd = await fetchJsonOptional(`results/${season}/${round}.json`);
+    if (rd) state.archiveCache[key] = rd;
+  }
+  if (state.selectedRace?.season === String(season) && state.selectedRace?.round === Number(round)) {
+    state.selectedRaceData = rd;
+    render();
+  }
+}
+
+function renderRaceDetail() {
+  const rd = state.selectedRaceData;
+  const sel = state.selectedRace;
+  if (!rd) {
+    return `<section class="card loading-card"><div class="spinner"></div><p>Loading ${esc(sel.season)} Round ${esc(sel.round)}…</p></section>`;
+  }
+
+  const hasSprint = Array.isArray(rd.sprint) && rd.sprint.length > 0;
+  const sub = state.raceSubTab === "sprint" && !hasSprint ? "race" : state.raceSubTab;
+
+  let bodyHtml = "";
+  if (sub === "race") {
+    const flBanner = rd.fastest_lap
+      ? `<div class="wim-box">⚡ <strong>Fastest Lap:</strong> ${esc(rd.fastest_lap.driver)} (${esc(rd.fastest_lap.team)}) — ${esc(rd.fastest_lap.time)}${rd.fastest_lap.lap ? ` (Lap ${esc(rd.fastest_lap.lap)})` : ""}</div>`
+      : "";
+    const gainers = (rd.movers?.gainers || []).map((g) => `${esc(g.code)} (+${g.delta})`).join(", ");
+    const losers = (rd.movers?.losers || []).map((l) => `${esc(l.code)} (${l.delta})`).join(", ");
+    const moversHtml =
+      gainers || losers
+        ? `<div class="card-meta" style="margin-top:10px;">${gainers ? `📈 ${gainers}` : ""}${gainers && losers ? " • " : ""}${losers ? `📉 ${losers}` : ""}</div>`
+        : "";
+    const rows = (rd.results || [])
       .map(
         (r) => `
       <tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}">
-        <td class="num">${esc(r.position)}</td>
+        <td class="num">${esc(r.position_text || r.position)}</td>
         <td>
           <div class="driver-cell">
-            <span class="driver-name">
-              <span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}
-              ${r.fastest_lap ? `<span class="badge badge-fl">⚡ FL</span>` : ""}
-            </span>
-            <span class="driver-sub">${esc(r.team)}</span>
+            <span class="driver-name"><span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)} ${r.fastest_lap ? `<span class="badge badge-fl">⚡</span>` : ""}</span>
+            <span class="driver-sub">${r.number ? `#${esc(r.number)} · ` : ""}${esc(r.team)}</span>
           </div>
         </td>
         <td class="num">${esc(r.time || r.status)}</td>
@@ -536,9 +606,9 @@ function renderResults() {
       </tr>`
       )
       .join("");
-    tableHtml = `<table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Time/Status</th><th class="num">Pts</th></tr></thead><tbody>${rows}</tbody></table>`;
-  } else if (view === "quali") {
-    const rows = (d.qualifying || [])
+    bodyHtml = `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Time/Status</th><th class="num">Pts</th></tr></thead><tbody>${rows}</tbody></table></div>${flBanner}${moversHtml}`;
+  } else if (sub === "quali") {
+    const rows = (rd.qualifying || [])
       .map(
         (q) => `
       <tr class="${isFavRow(q.code, q.team) ? "fav-row" : ""}">
@@ -546,7 +616,7 @@ function renderResults() {
         <td>
           <div class="driver-cell">
             <span class="driver-name"><span class="team-dot" style="background:${teamColor(q.team)}"></span>${esc(q.name)}</span>
-            <span class="driver-sub">${esc(q.team)}</span>
+            <span class="driver-sub">${q.number ? `#${esc(q.number)} · ` : ""}${esc(q.team)}</span>
           </div>
         </td>
         <td class="num">${esc(q.q1 || "—")}</td>
@@ -555,11 +625,17 @@ function renderResults() {
       </tr>`
       )
       .join("");
-    tableHtml = rows
-      ? `<table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Q1</th><th class="num">Q2</th><th class="num">Q3</th></tr></thead><tbody>${rows}</tbody></table>`
-      : `<div class="card-meta">No qualifying results recorded for this round.</div>`;
+    const ko1 = (rd.knocked_out_q1 || []).length
+      ? `<div class="card-meta" style="margin-top:8px;"><strong>Out in Q1:</strong> ${esc(rd.knocked_out_q1.join(", "))}</div>`
+      : "";
+    const ko2 = (rd.knocked_out_q2 || []).length
+      ? `<div class="card-meta"><strong>Out in Q2:</strong> ${esc(rd.knocked_out_q2.join(", "))}</div>`
+      : "";
+    bodyHtml = rows
+      ? `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Q1</th><th class="num">Q2</th><th class="num">Q3</th></tr></thead><tbody>${rows}</tbody></table></div>${ko1}${ko2}`
+      : `<div class="card-meta">No qualifying data for this round.</div>`;
   } else {
-    const rows = (d.sprint || [])
+    const rows = (rd.sprint || [])
       .map(
         (s) => `
       <tr class="${isFavRow(s.code, s.team) ? "fav-row" : ""}">
@@ -567,7 +643,7 @@ function renderResults() {
         <td>
           <div class="driver-cell">
             <span class="driver-name"><span class="team-dot" style="background:${teamColor(s.team)}"></span>${esc(s.name)}</span>
-            <span class="driver-sub">${esc(s.team)}</span>
+            <span class="driver-sub">${s.number ? `#${esc(s.number)} · ` : ""}${esc(s.team)}</span>
           </div>
         </td>
         <td class="num">${esc(s.time || s.status)}</td>
@@ -575,40 +651,124 @@ function renderResults() {
       </tr>`
       )
       .join("");
-    tableHtml = `<table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Time/Status</th><th class="num">Pts</th></tr></thead><tbody>${rows}</tbody></table>`;
+    bodyHtml = `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Time/Status</th><th class="num">Pts</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
+
+  // Optional weekend charts section (2023+)
+  const chartsSection =
+    rd.charts && rd.charts.length
+      ? `<section class="card">
+          <div class="card-title">📈 Weekend Charts</div>
+          <div class="charts-grid">${rd.charts
+            .map(
+              (c, i) => `
+            <div class="chart-card">
+              <img src="./${esc(c.file)}" alt="${esc(c.title)}" loading="lazy" data-archive-lightbox="${i}" />
+              <div class="chart-footer">
+                <span class="chart-title">${esc(c.title)}</span>
+                <button class="btn-ghost" data-archive-dl="${i}">⬇️</button>
+              </div>
+            </div>`
+            )
+            .join("")}
+          </div>
+        </section>`
+      : "";
+
+  // Optional FIA docs section (Dec 2026+)
+  const fiaSection =
+    rd.has_fia && state.data.fia?.documents?.length
+      ? `<section class="card">
+          <div class="card-title">📄 FIA Stewards' Documents</div>
+          <div class="card-meta">${state.data.fia.documents.length} documents available</div>
+          <button class="btn-small" id="btn-jump-fia">Open FIA Tab</button>
+        </section>`
+      : "";
 
   return `
     <section class="card">
-      <div class="card-title">🏁 ${esc(d.season)} ${esc(d.race_name)}</div>
-      <div class="card-meta">Round ${esc(d.round)} • ${esc(d.date)} • ${esc(d.circuit?.name || "")}</div>
+      <div style="margin-bottom:8px;"><button class="btn-ghost" id="btn-back-archive">← ${esc(rd.season)} Rounds</button></div>
+      <div class="card-title">🏁 ${esc(rd.season)} ${esc(rd.race_name)} ${rd.is_sprint ? `<span class="badge badge-sprint">⚡ Sprint</span>` : ""}</div>
+      <div class="card-meta">Round ${esc(rd.round)} • ${esc(rd.date)} • ${esc(rd.circuit?.name || "")}</div>
       <div class="sub-tabs">
-        <button class="sub-tab-btn ${view === "race" ? "active" : ""}" data-results-view="race">Race</button>
-        <button class="sub-tab-btn ${view === "quali" ? "active" : ""}" data-results-view="quali">Qualifying</button>
-        ${hasSprint ? `<button class="sub-tab-btn ${view === "sprint" ? "active" : ""}" data-results-view="sprint">Sprint</button>` : ""}
+        <button class="sub-tab-btn ${sub === "race" ? "active" : ""}" data-race-sub="race">Race</button>
+        <button class="sub-tab-btn ${sub === "quali" ? "active" : ""}" data-race-sub="quali">Qualifying</button>
+        ${hasSprint ? `<button class="sub-tab-btn ${sub === "sprint" ? "active" : ""}" data-race-sub="sprint">Sprint</button>` : ""}
       </div>
-      <div class="table-wrap">${tableHtml}</div>
+      ${bodyHtml}
+    </section>
+    ${chartsSection}
+    ${fiaSection}
+  `;
+}
+
+function renderResults() {
+  if (state.selectedRace) return renderRaceDetail();
+
+  const manifest = state.data.seasons;
+  const seasons = manifest?.seasons || [];
+  if (!seasons.length) {
+    // Fallback to last_race.json if archive not built yet
+    const lr = state.data.last_race;
+    if (!lr) return `<div class="card">Race results unavailable.</div>`;
+    return `<div class="card"><div class="card-title">🏁 ${esc(lr.season)} ${esc(lr.race_name)}</div><div class="card-meta">Archive loading…</div></div>`;
+  }
+
+  if (!state.resultsSeason || !seasons.includes(state.resultsSeason)) {
+    state.resultsSeason = manifest.latest || seasons[0];
+  }
+
+  const seasonPills = seasons
+    .map(
+      (s) =>
+        `<button class="pill-btn ${s === state.resultsSeason ? "active" : ""}" data-archive-season="${esc(s)}">${esc(s)}</button>`
+    )
+    .join("");
+
+  const idx = state.archiveCache[state.resultsSeason];
+  if (!idx) {
+    loadSeasonIndex(state.resultsSeason).then((loaded) => {
+      if (loaded && state.tab === "results") render();
+    });
+    return `<section class="card"><div class="card-title">🏁 Race Archive</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.resultsSeason)} rounds…</p></div></section>`;
+  }
+
+  const roundsHtml = (idx.rounds || [])
+    .map(
+      (r) => `
+    <div class="round-row" data-open-round="${esc(state.resultsSeason)}:${esc(r.round)}">
+      <div style="min-width:0;">
+        <div><strong>R${esc(r.round)} · ${esc(r.race_name)}</strong> ${r.is_sprint ? `<span class="badge badge-sprint">Sprint</span>` : ""}</div>
+        <div class="driver-sub">${esc(r.date)} • 🏆 <span class="team-dot" style="background:${teamColor(r.winner_team)};height:10px;width:3px;margin-right:4px;"></span>${esc(r.winner || "—")}${r.pole ? ` • ⏱ ${esc(r.pole)}` : ""}</div>
+      </div>
+      <span class="driver-sub">›</span>
+    </div>`
+    )
+    .join("");
+
+  return `
+    <section class="card">
+      <div class="card-title">🏁 Race Archive (${esc(state.resultsSeason)})</div>
+      <div class="card-meta">Tap any round for full race, qualifying, sprint &amp; charts</div>
+      <div class="pill-row">${seasonPills}</div>
+      <div>${roundsHtml || `<div class="card-meta">No rounds found.</div>`}</div>
     </section>
   `;
 }
 
+// --- Calendar ---
 function renderCalendar() {
   const d = state.data.calendar;
   if (!d || !(d.events || []).length) return `<div class="card">Calendar unavailable.</div>`;
   const nowMs = Date.now();
-
   const items = d.events
     .map((ev) => {
       const endMs = Date.parse(`${ev.end_date || ev.start_date}T23:59:59Z`);
       const isPast = !Number.isNaN(endMs) && endMs < nowMs;
       let statusBadge = `<span class="badge">Upcoming</span>`;
-      if (ev.winner) {
-        statusBadge = `<span class="badge badge-winner">🏆 ${esc(ev.winner)}</span>`;
-      } else if (isPast) {
-        statusBadge = `<span class="badge">Completed</span>`;
-      } else if (ev.tbc) {
-        statusBadge = `<span class="badge badge-tbc">TBC</span>`;
-      }
+      if (ev.winner) statusBadge = `<span class="badge badge-winner">🏆 ${esc(ev.winner)}</span>`;
+      else if (isPast) statusBadge = `<span class="badge">Completed</span>`;
+      else if (ev.tbc) statusBadge = `<span class="badge badge-tbc">TBC</span>`;
       return `
         <div class="cal-item">
           <div>
@@ -620,50 +780,24 @@ function renderCalendar() {
     })
     .join("");
 
-  return `
-    <section class="card">
-      <div class="card-title">📅 ${esc(d.season)} Formula 1 Calendar</div>
-      <div class="card-meta">${d.events.length} rounds</div>
-      <div>${items}</div>
-    </section>
-  `;
+  return `<section class="card"><div class="card-title">📅 ${esc(d.season)} Formula 1 Calendar</div><div class="card-meta">${d.events.length} rounds</div><div>${items}</div></section>`;
 }
 
+// --- Stats ---
 function renderStats() {
   const d = state.data.season_stats;
   if (!d) return `<div class="card">Season stats unavailable.</div>`;
   const isDrivers = state.statsView === "drivers";
   const { col, dir } = state.statsSort;
   const mult = dir === "asc" ? 1 : -1;
-
-  const list = [...(isDrivers ? d.drivers || [] : d.teams || [])].sort((a, b) => {
-    return (Number(a[col] ?? 0) - Number(b[col] ?? 0)) * mult;
-  });
-
+  const list = [...(isDrivers ? d.drivers || [] : d.teams || [])].sort(
+    (a, b) => (Number(a[col] ?? 0) - Number(b[col] ?? 0)) * mult
+  );
   const rows = list
     .map((r) =>
       isDrivers
-        ? `
-        <tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}">
-          <td>
-            <div class="driver-cell">
-              <span class="driver-name"><span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}</span>
-              <span class="driver-sub">${esc(r.team)}</span>
-            </div>
-          </td>
-          <td class="num">${esc(r.wins)}</td>
-          <td class="num">${esc(r.poles)}</td>
-          <td class="num">${esc(r.podiums)}</td>
-          <td class="num">${esc(r.dnfs)}</td>
-        </tr>`
-        : `
-        <tr class="${isFavRow("", r.name) ? "fav-row" : ""}">
-          <td><span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong></td>
-          <td class="num">${esc(r.wins)}</td>
-          <td class="num">${esc(r.podiums)}</td>
-          <td class="num">${esc(r.poles)}</td>
-          <td class="num">${esc(r.dnfs)}</td>
-        </tr>`
+        ? `<tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}"><td><div class="driver-cell"><span class="driver-name"><span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}</span><span class="driver-sub">${esc(r.team)}</span></div></td><td class="num">${esc(r.wins)}</td><td class="num">${esc(r.poles)}</td><td class="num">${esc(r.podiums)}</td><td class="num">${esc(r.dnfs)}</td></tr>`
+        : `<tr class="${isFavRow("", r.name) ? "fav-row" : ""}"><td><span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong></td><td class="num">${esc(r.wins)}</td><td class="num">${esc(r.podiums)}</td><td class="num">${esc(r.poles)}</td><td class="num">${esc(r.dnfs)}</td></tr>`
     )
     .join("");
 
@@ -677,15 +811,7 @@ function renderStats() {
       </div>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>${isDrivers ? "Driver" : "Constructor"}</th>
-              <th class="num sortable" data-sort="wins">Wins</th>
-              <th class="num sortable" data-sort="${isDrivers ? "poles" : "podiums"}">${isDrivers ? "Poles" : "Podiums"}</th>
-              <th class="num sortable" data-sort="${isDrivers ? "podiums" : "poles"}">${isDrivers ? "Podiums" : "Poles"}</th>
-              <th class="num sortable" data-sort="dnfs">DNFs</th>
-            </tr>
-          </thead>
+          <thead><tr><th>${isDrivers ? "Driver" : "Constructor"}</th><th class="num sortable" data-sort="wins">Wins</th><th class="num sortable" data-sort="${isDrivers ? "poles" : "podiums"}">${isDrivers ? "Poles" : "Podiums"}</th><th class="num sortable" data-sort="${isDrivers ? "podiums" : "poles"}">${isDrivers ? "Podiums" : "Poles"}</th><th class="num sortable" data-sort="dnfs">DNFs</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -693,35 +819,122 @@ function renderStats() {
   `;
 }
 
+// --- FIA Tab with Collapsible Summary Cards, Session Grouping & Filters ---
 function renderFia() {
   const d = state.data.fia;
-  const docs = d?.documents || [];
-  if (!docs.length) {
+  const allDocs = d?.documents || [];
+  if (!allDocs.length) {
     return `<section class="card"><div class="card-title">📄 FIA Documents</div><div class="card-meta">No recent FIA documents exported yet.</div></section>`;
   }
-  const items = docs
+
+  const filters = [
+    ["all", "All"],
+    ["penalties", "Penalties"],
+    ["summons", "Summons"],
+    ["classifications", "Classifications"],
+    ["notes", "Notes"],
+  ];
+  const filterPills = filters
     .map(
-      (doc, idx) => `
-    <div class="fia-item">
-      <div style="min-width:0;">
-        <div><span class="badge">${esc(doc.category || "FIA")}</span> ${doc.doc_number ? `<span class="driver-sub">Doc ${esc(doc.doc_number)}</span>` : ""}</div>
-        <div class="driver-name" style="margin-top:4px;white-space:normal;">${esc(doc.title)}</div>
-        <div class="driver-sub">${esc(doc.published || "")}</div>
-      </div>
-      <button class="btn-small" data-download-fia="${idx}">PDF</button>
-    </div>`
+      ([k, lbl]) =>
+        `<button class="pill-btn ${state.fiaFilter === k ? "active" : ""}" data-fia-filter="${k}">${lbl}</button>`
     )
+    .join("");
+
+  const visible = allDocs.filter((doc) => {
+    if (state.fiaFilter === "all") return true;
+    return String(doc.category || "").toLowerCase() === state.fiaFilter;
+  });
+
+  // Group by session, newest first
+  const grouped = new Map();
+  for (const doc of visible) {
+    const sess = doc.session || "Weekend";
+    if (!grouped.has(sess)) grouped.set(sess, []);
+    grouped.get(sess).push(doc);
+  }
+  const orderedSessions = Array.from(grouped.keys()).sort((a, b) => {
+    const ia = FIA_SESSION_ORDER.indexOf(a);
+    const ib = FIA_SESSION_ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  const sectionsHtml = orderedSessions
+    .map((sess) => {
+      const cards = grouped
+        .get(sess)
+        .map((doc) => {
+          const key = doc.pdf_url || `${doc.doc_number}-${doc.title}`;
+          const expanded = state.expandedFia.has(key);
+          const f = doc.fields || {};
+          const kvEntries = [
+            ["Driver", f.driver],
+            ["Car", f.car],
+            ["Team", f.team],
+            ["Session", f.session],
+            ["Fact", f.fact],
+            ["Infringement", f.infringement],
+            ["Decision", f.decision],
+            ["Penalty pts", f.penalty_points],
+          ].filter(([, v]) => Boolean(v));
+
+          const kvHtml = kvEntries.length
+            ? `<table class="fia-kv"><tbody>${kvEntries.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</tbody></table>`
+            : "";
+          const wimHtml = doc.what_it_means
+            ? `<div class="wim-box">💡 <strong>What it means:</strong> ${esc(doc.what_it_means)}</div>`
+            : "";
+          const drvTable =
+            doc.driver_rows && doc.driver_rows.length
+              ? `<div class="table-wrap" style="margin-top:8px;"><table><thead><tr><th>Car</th><th>Driver</th><th>Lap</th><th>Turn</th><th>Time</th></tr></thead><tbody>${doc.driver_rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+              : "";
+
+          const catBadgeCls =
+            doc.category === "penalties"
+              ? "badge-penalties"
+              : doc.category === "summons"
+                ? "badge-summons"
+                : "";
+
+          return `
+            <div class="fia-card">
+              <div class="fia-card-head" data-toggle-fia="${esc(key)}">
+                <div style="min-width:0;">
+                  <div><span class="badge ${catBadgeCls}">${esc(doc.category || "FIA")}</span> ${doc.doc_number ? `<span class="driver-sub">Doc ${esc(doc.doc_number)} • ${esc(doc.published || "")}</span>` : ""}</div>
+                  <div class="driver-name" style="margin-top:4px;white-space:normal;">${esc(doc.title)}</div>
+                  <div class="driver-sub" style="margin-top:2px;white-space:normal;">${esc(doc.one_line_decision || "")}</div>
+                </div>
+                <span class="driver-sub" style="font-size:16px;">${expanded ? "▾" : "▸"}</span>
+              </div>
+              ${
+                expanded
+                  ? `<div class="fia-card-body">
+                      ${kvHtml}
+                      ${wimHtml}
+                      ${drvTable}
+                      <div style="margin-top:10px;"><button class="btn-ghost" data-dl-fia-url="${esc(doc.pdf_url)}" data-dl-fia-doc="${esc(doc.doc_number || "doc")}">⬇️ Download PDF</button></div>
+                    </div>`
+                  : ""
+              }
+            </div>`;
+        })
+        .join("");
+
+      return `<div style="margin-top:10px;"><div class="card-meta" style="font-weight:700;text-transform:uppercase;">${esc(sess)}</div>${cards}</div>`;
+    })
     .join("");
 
   return `
     <section class="card">
       <div class="card-title">📄 FIA Documents — ${esc(d.grand_prix)}</div>
-      <div class="card-meta">${docs.length} official documents</div>
-      <div>${items}</div>
+      <div class="card-meta">Tap any card to read the full stewards' summary</div>
+      <div class="pill-row">${filterPills}</div>
+      ${sectionsHtml || `<div class="card-meta">No documents match this filter.</div>`}
     </section>
   `;
 }
 
+// --- Charts ---
 function renderCharts() {
   const charts = state.data.charts?.charts || [];
   if (!charts.length) {
@@ -743,15 +956,10 @@ function renderCharts() {
     )
     .join("");
 
-  return `
-    <section class="card">
-      <div class="card-title">📈 Season &amp; Race Charts</div>
-      <div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div>
-      <div class="charts-grid">${cards}</div>
-    </section>
-  `;
+  return `<section class="card"><div class="card-title">📈 Season &amp; Race Charts</div><div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div><div class="charts-grid">${cards}</div></section>`;
 }
 
+// --- Live ---
 function renderLive() {
   const lv = state.data.live;
   if (!lv || (!lv.weekend_active && lv.status === "idle")) {
@@ -772,16 +980,10 @@ function renderLive() {
         ? `<div class="session-row"><strong>Starts</strong><span>${esc(formatLocalSession(lv.start_utc))}</span></div>`
         : "";
 
-  return `
-    <section class="card">
-      <div class="card-title">🏁 ${esc(lv.gp_name || "Race Weekend")} — ${esc(lv.session_label || "Session")} ${badge}</div>
-      <div class="card-meta">Auto-refreshes every 30 seconds</div>
-      ${timeRow}
-      ${lapRow}
-    </section>
-  `;
+  return `<section class="card"><div class="card-title">🏁 ${esc(lv.gp_name || "Race Weekend")} — ${esc(lv.session_label || "Session")} ${badge}</div><div class="card-meta">Auto-refreshes every 30 seconds</div>${timeRow}${lapRow}</section>`;
 }
 
+// --- Settings ---
 function renderSettings() {
   const drivers = state.data.standings?.drivers || [];
   const teams = state.data.standings?.constructors || [];
@@ -794,12 +996,10 @@ function renderSettings() {
     ["America/New_York", "America/New_York"],
     ["Asia/Tokyo", "Asia/Tokyo"],
   ];
-
   return `
     <section class="card">
       <div class="card-title">⚙️ Dashboard Settings</div>
       <div class="card-meta">Synced across your Telegram devices via CloudStorage</div>
-
       <div class="form-group">
         <label for="set-driver">Favourite Driver</label>
         <select id="set-driver">
@@ -807,7 +1007,6 @@ function renderSettings() {
           ${drivers.map((d) => `<option value="${esc(d.code)}" ${state.settings.favDriver === d.code ? "selected" : ""}>${esc(d.name)} (${esc(d.code)})</option>`).join("")}
         </select>
       </div>
-
       <div class="form-group">
         <label for="set-team">Favourite Team (sets header accent)</label>
         <select id="set-team">
@@ -815,7 +1014,6 @@ function renderSettings() {
           ${teams.map((t) => `<option value="${esc(t.name)}" ${state.settings.favTeam === t.name ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
         </select>
       </div>
-
       <div class="form-group">
         <label for="set-timefmt">Time Format</label>
         <select id="set-timefmt">
@@ -823,18 +1021,16 @@ function renderSettings() {
           <option value="12h" ${state.settings.timeFormat === "12h" ? "selected" : ""}>12-hour (6:00 PM)</option>
         </select>
       </div>
-
       <div class="form-group">
         <label for="set-tz">Timezone</label>
         <select id="set-tz">
           ${tzOptions.map(([v, l]) => `<option value="${esc(v)}" ${state.settings.timezone === v ? "selected" : ""}>${esc(l)}</option>`).join("")}
         </select>
       </div>
-
       <div class="toggle-row">
         <div>
           <div class="driver-name">🔔 Get alerts for my driver</div>
-          <div class="driver-sub" id="alerts-status-text">${state.alertsEnabled ? `Alerts: on (${esc(state.settings.favDriver || "any")})` : "Alerts: off (stores preference for future alerts)"}</div>
+          <div class="driver-sub">${state.alertsEnabled ? `Alerts: on (${esc(state.settings.favDriver || "any")})` : "Alerts: off (stores preference for future alerts)"}</div>
         </div>
         <button id="btn-toggle-alerts" class="${state.alertsEnabled ? "btn-ghost" : "btn-small"}">${state.alertsEnabled ? "Turn Off" : "Enable"}</button>
       </div>
@@ -842,26 +1038,21 @@ function renderSettings() {
   `;
 }
 
-// --- Countdown & Live polling ---
+// --- Timers & Alerts ---
 function startCountdownTick() {
-  if (state.countdownTimer) {
-    clearInterval(state.countdownTimer);
-    state.countdownTimer = null;
-  }
+  if (state.countdownTimer) clearInterval(state.countdownTimer);
   const box = document.querySelector(".countdown-box");
   if (!box) return;
   const targetMs = Date.parse(box.dataset.target || "");
   if (Number.isNaN(targetMs)) return;
-
   const update = () => {
     const diff = Math.max(0, Math.floor((targetMs - Date.now()) / 1000));
-    const vals = [
+    for (const [id, v] of [
       ["cd-d", Math.floor(diff / 86400)],
       ["cd-h", Math.floor((diff % 86400) / 3600)],
       ["cd-m", Math.floor((diff % 3600) / 60)],
       ["cd-s", diff % 60],
-    ];
-    for (const [id, v] of vals) {
+    ]) {
       const el = document.getElementById(id);
       if (el) el.textContent = String(v).padStart(2, "0");
     }
@@ -884,13 +1075,12 @@ function manageLivePolling() {
           if (state.tab === "live") render();
         }
       } catch {
-        // ignore transient offline poll
+        // ignore
       }
     }, 30_000);
   }
 }
 
-// --- Alerts toggle (requestWriteAccess + Worker KV) ---
 async function toggleDriverAlerts() {
   if (!tg?.initData) {
     showToast("Open inside Telegram to configure alerts.");
@@ -901,14 +1091,8 @@ async function toggleDriverAlerts() {
     try {
       const res = await fetch(`${WORKER_API_BASE}/api/alerts`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Telegram-Init-Data": tg.initData,
-        },
-        body: JSON.stringify({
-          enabled,
-          favourite_driver: state.settings.favDriver || null,
-        }),
+        headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": tg.initData },
+        body: JSON.stringify({ enabled, favourite_driver: state.settings.favDriver || null }),
       });
       const json = await res.json();
       if (res.ok && json.ok) {
@@ -916,14 +1100,11 @@ async function toggleDriverAlerts() {
         hapticSuccess();
         showToast(state.alertsEnabled ? "Alerts: on" : "Alerts: off");
         render();
-      } else {
-        showToast(json.error || "Could not update alerts.");
-      }
+      } else showToast(json.error || "Could not update alerts.");
     } catch {
       showToast("Network error saving alerts.");
     }
   };
-
   if (wantEnable && tg.isVersionAtLeast?.("6.9") && typeof tg.requestWriteAccess === "function") {
     tg.requestWriteAccess((granted) => {
       if (granted) saveToWorker(true);
@@ -934,34 +1115,33 @@ async function toggleDriverAlerts() {
   }
 }
 
-// --- Main render & navigation ---
+// --- Navigation & Render ---
 function setTab(tabName) {
   if (!VALID_TABS.has(tabName)) tabName = "standings";
   if (state.tab !== tabName) hapticSelect();
   state.tab = tabName;
-
+  if (tabName !== "results") {
+    state.selectedRace = null;
+    state.selectedRaceData = null;
+  }
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     const active = btn.dataset.tab === tabName;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
   });
-
-  if (tg?.BackButton) {
-    if (tabName === "standings") tg.BackButton.hide();
-    else tg.BackButton.show();
-  }
+  updateBackButton();
   manageLivePolling();
   render();
+  window.scrollTo({ top: 0 });
 }
 
 function render() {
-  const root = document.getElementById("app-content");
+  const root = document.getElementById("tab-root");
   if (!root) return;
 
   const liveBtn = document.getElementById("tab-live-btn");
   if (liveBtn) {
-    const showLive = Boolean(state.data.live?.weekend_active || state.tab === "live");
-    liveBtn.classList.toggle("hidden", !showLive);
+    liveBtn.classList.toggle("hidden", !(state.data.live?.weekend_active || state.tab === "live"));
   }
 
   const renderers = {
@@ -982,9 +1162,10 @@ function render() {
     clearInterval(state.countdownTimer);
     state.countdownTimer = null;
   }
-
   updateBottomButtons();
+  syncChromeHeight();
 
+  // Bind interactive controls
   root.querySelectorAll("[data-standings-view]").forEach((b) =>
     b.addEventListener("click", () => {
       hapticSelect();
@@ -992,11 +1173,48 @@ function render() {
       render();
     })
   );
-  root.querySelectorAll("[data-results-view]").forEach((b) =>
+  root.querySelectorAll("[data-archive-season]").forEach((b) =>
     b.addEventListener("click", () => {
       hapticSelect();
-      state.resultsView = b.dataset.resultsView;
+      state.resultsSeason = b.dataset.archiveSeason;
       render();
+    })
+  );
+  root.querySelectorAll("[data-open-round]").forEach((row) =>
+    row.addEventListener("click", () => {
+      hapticSelect();
+      const [s, r] = row.dataset.openRound.split(":");
+      openRaceDetail(s, r);
+    })
+  );
+  document.getElementById("btn-back-archive")?.addEventListener("click", () => {
+    hapticSelect();
+    state.selectedRace = null;
+    state.selectedRaceData = null;
+    updateBackButton();
+    render();
+  });
+  root.querySelectorAll("[data-race-sub]").forEach((b) =>
+    b.addEventListener("click", () => {
+      hapticSelect();
+      state.raceSubTab = b.dataset.raceSub;
+      render();
+    })
+  );
+  document.getElementById("btn-jump-fia")?.addEventListener("click", () => setTab("fia"));
+  root.querySelectorAll("[data-archive-lightbox]").forEach((img) =>
+    img.addEventListener("click", () => {
+      const c = state.selectedRaceData?.charts?.[Number(img.dataset.archiveLightbox)];
+      if (!c) return;
+      document.getElementById("lightbox-img").src = `./${c.file}`;
+      document.getElementById("lightbox-caption").textContent = c.title;
+      document.getElementById("lightbox").classList.remove("hidden");
+    })
+  );
+  root.querySelectorAll("[data-archive-dl]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const c = state.selectedRaceData?.charts?.[Number(b.dataset.archiveDl)];
+      if (c) downloadResource(`./${c.file}`, `${c.id}.png`);
     })
   );
   root.querySelectorAll("[data-stats-view]").forEach((b) =>
@@ -1017,13 +1235,26 @@ function render() {
       render();
     })
   );
-  root.querySelectorAll("[data-download-fia]").forEach((b) =>
+  root.querySelectorAll("[data-fia-filter]").forEach((b) =>
     b.addEventListener("click", () => {
-      const doc = state.data.fia?.documents?.[Number(b.dataset.downloadFia)];
-      if (doc?.pdf_url) {
-        const fname = `FIA_Doc_${doc.doc_number || "file"}.pdf`;
-        downloadResource(doc.pdf_url, fname);
-      }
+      hapticSelect();
+      state.fiaFilter = b.dataset.fiaFilter;
+      render();
+    })
+  );
+  root.querySelectorAll("[data-toggle-fia]").forEach((el) =>
+    el.addEventListener("click", () => {
+      hapticSelect();
+      const k = el.dataset.toggleFia;
+      if (state.expandedFia.has(k)) state.expandedFia.delete(k);
+      else state.expandedFia.add(k);
+      render();
+    })
+  );
+  root.querySelectorAll("[data-dl-fia-url]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      downloadResource(b.dataset.dlFiaUrl, `FIA_Doc_${b.dataset.dlFiaDoc}.pdf`);
     })
   );
   root.querySelectorAll("[data-select-chart]").forEach((el) =>
@@ -1057,7 +1288,6 @@ function render() {
     })
   );
 
-  // Settings form bindings
   const saveSettings = () => {
     cloudSet(SETTINGS_KEY, JSON.stringify(state.settings));
     applyThemeHeaderAndBottomBar();
@@ -1083,7 +1313,7 @@ function render() {
   document.getElementById("btn-toggle-alerts")?.addEventListener("click", toggleDriverAlerts);
 }
 
-// --- Data loading with instant offline cache ---
+// --- Data loading ---
 async function fetchJsonOptional(path) {
   try {
     const res = await fetch(`./data/${path}?t=${Math.floor(Date.now() / 60000)}`);
@@ -1096,21 +1326,25 @@ async function fetchJsonOptional(path) {
 
 async function refreshAllData(isManual = false) {
   if (isManual) hapticImpact("light");
-  const [standings, next, last_race, calendar, season_stats, fia, charts, live] = await Promise.all([
-    fetchJsonOptional("standings.json"),
-    fetchJsonOptional("next.json"),
-    fetchJsonOptional("last_race.json"),
-    fetchJsonOptional("calendar.json"),
-    fetchJsonOptional("season_stats.json"),
-    fetchJsonOptional("fia.json"),
-    fetchJsonOptional("charts/index.json"),
-    fetchJsonOptional("live.json"),
-  ]);
+  const [standings, next, last_race, calendar, season_stats, fia, charts, live, seasons] =
+    await Promise.all([
+      fetchJsonOptional("standings.json"),
+      fetchJsonOptional("next.json"),
+      fetchJsonOptional("last_race.json"),
+      fetchJsonOptional("calendar.json"),
+      fetchJsonOptional("season_stats.json"),
+      fetchJsonOptional("fia.json"),
+      fetchJsonOptional("charts/index.json"),
+      fetchJsonOptional("live.json"),
+      fetchJsonOptional("results/seasons.json"),
+    ]);
 
-  const fresh = { standings, next, last_race, calendar, season_stats, fia, charts, live };
+  const fresh = { standings, next, last_race, calendar, season_stats, fia, charts, live, seasons };
   if (standings || next || last_race) {
-    state.data = { ...state.data, ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v)) };
-    state.fetchedAtMs = Date.now();
+    state.data = {
+      ...state.data,
+      ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v)),
+    };
     deviceSet(CACHE_KEY, JSON.stringify(state.data));
     formatAgeLabel();
     render();
@@ -1128,23 +1362,35 @@ async function loadInitialAlertsStatus() {
       headers: { "X-Telegram-Init-Data": tg.initData },
     });
     const json = await res.json();
-    if (res.ok && json.ok) {
-      state.alertsEnabled = Boolean(json.enabled);
-    }
+    if (res.ok && json.ok) state.alertsEnabled = Boolean(json.enabled);
   } catch {
     // ignore
   }
 }
 
-function resolveStartTab() {
-  const sp = tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get("startapp");
-  if (sp && VALID_TABS.has(sp.toLowerCase())) {
-    return sp.toLowerCase();
+function applyStartParam() {
+  const sp =
+    tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get("startapp") || "";
+  const m = sp.match(/^race-(\d{4})-(\d{1,2})$/i);
+  if (m) {
+    state.tab = "results";
+    state.resultsSeason = m[1];
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      const active = btn.dataset.tab === "results";
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    openRaceDetail(m[1], Number(m[2]));
+    return;
   }
-  return "standings";
+  if (sp && VALID_TABS.has(sp.toLowerCase())) {
+    setTab(sp.toLowerCase());
+    return;
+  }
+  setTab("standings");
 }
 
-// --- Wire static chrome listeners ---
+// --- Static chrome listeners ---
 document.querySelectorAll(".tab-btn").forEach((btn) =>
   btn.addEventListener("click", () => setTab(btn.dataset.tab))
 );
@@ -1153,8 +1399,13 @@ document.getElementById("btn-settings")?.addEventListener("click", () => setTab(
 document.getElementById("btn-fullscreen")?.addEventListener("click", () => {
   if (!tg?.isVersionAtLeast?.("8.0")) return;
   hapticImpact("light");
-  if (tg.isFullscreen) tg.exitFullscreen?.();
-  else tg.requestFullscreen?.();
+  if (tg.isFullscreen) {
+    deviceSet(FULLSCREEN_PREF_KEY, "0");
+    tg.exitFullscreen?.();
+  } else {
+    deviceSet(FULLSCREEN_PREF_KEY, "1");
+    tg.requestFullscreen?.();
+  }
 });
 document.getElementById("lightbox-close")?.addEventListener("click", () =>
   document.getElementById("lightbox")?.classList.add("hidden")
@@ -1173,20 +1424,18 @@ document.getElementById("btn-dismiss-home")?.addEventListener("click", () => {
 });
 
 async function init() {
-  initTelegramSdk();
+  await initTelegramSdk();
 
-  // 1. Load synced settings
   const savedSettings = await cloudGet(SETTINGS_KEY);
   if (savedSettings) {
     try {
       state.settings = { ...state.settings, ...JSON.parse(savedSettings) };
       applyThemeHeaderAndBottomBar();
     } catch {
-      // ignore corrupt settings
+      // ignore
     }
   }
 
-  // 2. Render cached JSON immediately (instant launch + offline support)
   const cachedRaw = await deviceGet(CACHE_KEY);
   if (cachedRaw) {
     try {
@@ -1197,7 +1446,7 @@ async function init() {
     }
   }
 
-  setTab(resolveStartTab());
+  applyStartParam();
   await Promise.all([refreshAllData(false), loadInitialAlertsStatus(), maybePromptHomeScreen()]);
 }
 

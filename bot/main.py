@@ -8,6 +8,13 @@ import sys
 
 from dotenv import load_dotenv
 
+from bot.archive import (
+    backfill_archive,
+    build_round_archive_payload,
+    export_latest_race_openf1_charts,
+    rebuild_season_index,
+    rebuild_seasons_manifest,
+)
 from bot.charts import (
     render_championship_progression_chart,
     render_constructors_progression_chart,
@@ -26,6 +33,7 @@ from bot.f1_data import (
     fetch_last_race_results,
     fetch_last_sprint_results,
     fetch_season_calendar,
+    fetch_season_drivers,
     fetch_season_schedule,
     normalize_jolpica_schedule,
 )
@@ -310,6 +318,11 @@ def _run_export_data_cli() -> int:
     except FIADocumentsError:
         fia_docs = []
 
+    try:
+        fia_car_map = fetch_season_drivers(season_str)
+    except F1DataError:
+        fia_car_map = {}
+
     charts_map: dict[str, tuple[str, bytes]] = {}
     per_d = fetch_per_round_driver_standings(season_str, max_round)
     d_png = render_championship_progression_chart(season_str, per_d) if per_d else None
@@ -338,8 +351,57 @@ def _run_export_data_cli() -> int:
         season_qualis=s_qualis,
         season_label=season_str,
         fia_docs=fia_docs or None,
+        fia_car_map=fia_car_map or None,
+        download_pdf_fn=download_pdf,
         charts=charts_map or None,
     )
+
+    # Also export latest race OpenF1 charts (race positions, tyre strategy, quali speed trace)
+    if races_list and season_str.isdigit():
+        from bot.formatter import _parse_iso_utc
+
+        last_r_obj = races_list[0]
+        last_rnd = int(last_r_obj["round"])
+        gp_name = str(last_r_obj.get("raceName") or "")
+        cal_ev = next((e for e in cal.get("events", []) if e.get("round") == last_rnd), None)
+        gp_dt, _ = (
+            _parse_iso_utc((cal_ev.get("sessions") or {}).get("gp")) if cal_ev else (None, False)
+        )
+        q_dt, _ = (
+            _parse_iso_utc((cal_ev.get("sessions") or {}).get("qualifying"))
+            if cal_ev
+            else (None, False)
+        )
+        of1_charts = export_latest_race_openf1_charts(
+            int(season_str), last_rnd, gp_name, gp_dt, q_dt, output_dir=DEFAULT_SITE_DATA_DIR
+        )
+        for ch in of1_charts:
+            written.append(ch["file"])
+        # Keep archive file for latest round in sync with charts + FIA flag
+        from datetime import UTC, datetime
+
+        from bot.data_export import _write_json_atomic
+
+        q_list = last_quali.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        sp_list = (last_sprint or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        q_match = q_list[0] if q_list and int(q_list[0]["round"]) == last_rnd else None
+        sp_match = sp_list[0] if sp_list and int(sp_list[0]["round"]) == last_rnd else None
+        archive_payload = build_round_archive_payload(
+            season_str,
+            last_rnd,
+            last_r_obj,
+            q_match,
+            sp_match,
+            updated_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            existing_charts=of1_charts,
+            has_fia=bool(fia_docs),
+        )
+        _write_json_atomic(
+            DEFAULT_SITE_DATA_DIR / "results" / season_str / f"{last_rnd}.json",
+            archive_payload,
+        )
+        rebuild_season_index(season_str, DEFAULT_SITE_DATA_DIR)
+        rebuild_seasons_manifest(DEFAULT_SITE_DATA_DIR)
     print(f"Exported {len(written)} files to {DEFAULT_SITE_DATA_DIR}: {', '.join(written)}")
     return 0
 
@@ -519,7 +581,33 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Export current season data to site/data/*.json.",
     )
+    parser.add_argument(
+        "--backfill-archive",
+        type=int,
+        default=None,
+        metavar="START_SEASON",
+        help="Backfill historical race archive JSONs from START_SEASON (e.g. 2021) to current.",
+    )
+    parser.add_argument(
+        "--no-charts",
+        action="store_true",
+        help="With --backfill-archive, skip OpenF1 chart generation.",
+    )
     args = parser.parse_args(argv)
+
+    if args.backfill_archive is not None:
+        stats = backfill_archive(
+            start_season=args.backfill_archive,
+            include_charts=not args.no_charts,
+        )
+        print(
+            f"Backfill complete: exported_rounds={stats['exported_rounds']}, "
+            f"skipped_rounds={stats['skipped_rounds']}, "
+            f"exported_charts={stats['exported_charts']}, "
+            f"results_size={stats['results_bytes'] / 1024:.1f} KB, "
+            f"charts_size={stats['charts_bytes'] / (1024 * 1024):.2f} MB"
+        )
+        return 0
 
     if args.export_data:
         return _run_export_data_cli()

@@ -110,6 +110,13 @@ $env:RUN_LIVE_GOLDEN="1"; .venv\Scripts\python.exe -m pytest tests/test_golden.p
 .venv\Scripts\ruff.exe format --check bot tests
 .venv\Scripts\mypy.exe bot
 
+# Backfill race archive JSONs (2021+) and per-round OpenF1 charts (2023+) — resumable
+.venv\Scripts\python.exe -m bot.main --backfill-archive 2021
+.venv\Scripts\python.exe -m bot.main --backfill-archive 2021 --no-charts
+
+# Deep-link a specific archived race in the Mini App:
+# https://t.me/jaqcusf1bot/dashboard?startapp=race-2026-23&mode=fullscreen
+
 # Cloudflare Worker (@jaqcusf1bot commands) — tests, deploy, secrets, live logs
 node --test worker/test/commands.test.js
 cd worker; npx wrangler deploy
