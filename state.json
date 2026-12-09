@@ -63,7 +63,9 @@
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_post-race_checks_on_car_numbers_27_and_05_2026_qatar_gp.pdf",
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_timetable_v2.pdf",
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_notes_-_pirelli_preview.pdf",
-    "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_visa.pdf"
+    "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_visa.pdf",
+    "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf",
+    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf"
   ],
   "last_race": {
     "season": "2026",
@@ -78,7 +80,7 @@
   "calendar_hash": "bfa4c70824802dd5f5f5b1c45f440dc7d11a4360749162fd236868c1b174eb7f",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-09T17:10:50Z",
+  "last_run": "2026-12-09T19:00:20Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -89,7 +91,9 @@
   "last_countdown_date": null,
   "pinned_standings_message_id": 351,
   "previous_season_pinned_standings_id": null,
-  "fia_summons_threads": {},
+  "fia_summons_threads": {
+    "abu dhabi|car:1": 355
+  },
   "session_status_messages": {},
   "posted_practices": [],
   "posted_session_recaps": [],
@@ -114,7 +118,12 @@
     "9IZhWJIVIOo"
   ],
   "youtube_shorts_cache": {},
-  "sent_message_ids": [],
+  "sent_message_ids": [
+    355,
+    356,
+    357,
+    358
+  ],
   "error_alert_timestamps": {},
   "source_status": {
     "jolpica": {
@@ -128,7 +137,8 @@
     }
   },
   "health_stats": {
-    "runs": 1
+    "runs": 2,
+    "posts_silent": 4
   },
   "last_health_post_date": null,
   "active_polls": {},
@@ -141,8 +151,8 @@
   "source_last_checked": {
     "calendar": "2026-12-09T17:10:50Z",
     "jolpica": "2026-12-09T17:10:50Z",
-    "fia": "2026-12-09T17:10:50Z",
-    "youtube": "2026-12-09T17:10:50Z"
+    "fia": "2026-12-09T19:00:20Z",
+    "youtube": "2026-12-09T19:00:20Z"
   },
   "cached_active_calendar": {
     "season": "2027",
@@ -742,7 +752,9 @@
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_post-race_checks_on_car_numbers_27_and_05_2026_qatar_gp.pdf": "2026-12-09T17:08:42Z",
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_timetable_v2.pdf": "2026-12-09T17:08:42Z",
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_notes_-_pirelli_preview.pdf": "2026-12-09T17:08:42Z",
-    "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_visa.pdf": "2026-12-09T17:08:42Z"
+    "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_visa.pdf": "2026-12-09T17:08:42Z",
+    "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf": "2026-12-09T19:00:20Z",
+    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf": "2026-12-09T19:00:20Z"
   },
   "youtube_video_timestamps": {
     "gpgHGEl2lOA": "2026-12-09T17:08:42Z",
