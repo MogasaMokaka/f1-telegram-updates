@@ -157,6 +157,7 @@ def _print_replay_summary(summary: ReplaySummary) -> None:
     if not summary.dry_run:
         print(f"\nPinned replay standings message_id: {summary.pinned_standings_id}")
         print(f"Unpinned replay standings at end:   {summary.unpinned_ok}")
+        print(f"Restored channel description:       {summary.description_restored_ok}")
     if summary.errors:
         print(f"\nErrors ({len(summary.errors)}):")
         for err in summary.errors:

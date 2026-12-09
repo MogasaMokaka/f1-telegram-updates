@@ -10,6 +10,21 @@ from pathlib import Path
 import time
 from typing import Any, Callable
 
+from bot.charts import render_championship_progression_chart
+from bot.extras import (
+    build_channel_description,
+    build_dotd_poll,
+    build_winner_poll,
+    compute_teammate_battles,
+    extract_penalty_points_from_pdf,
+    fetch_per_round_driver_standings,
+    fetch_season_all_races_and_qualis,
+    format_dotd_poll_result,
+    format_monthly_penalty_points_summary,
+    format_penalty_points_update_post,
+    format_teammate_battles_post,
+    update_penalty_points_tracker,
+)
 from bot.f1_data import (
     F1DataError,
     fetch_circuit_last_year_history,
@@ -47,6 +62,7 @@ from bot.formatter import (
     STICKER_CHECKERED_FLAG,
     STICKER_TROPHY,
     TelegramPost,
+    _format_driver_code,
     _format_driver_full_name,
     _parse_iso_utc,
     apply_quiet_hours,
@@ -70,7 +86,13 @@ from bot.formatter import (
     format_weekly_health_post,
     is_quiet_hours_eat,
 )
-from bot.openf1_hook import SESSION_DURATION_MIN, fetch_openf1_car_map_for_season
+from bot.openf1_hook import (
+    SESSION_DURATION_MIN,
+    build_quali_speed_trace_png,
+    build_race_position_chart_png,
+    build_track_map_png,
+    fetch_openf1_car_map_for_season,
+)
 from bot.state import (
     DEFAULT_STATE_PATH,
     BotState,
@@ -92,9 +114,13 @@ from bot.telegram import (
     send_document,
     send_media_group,
     send_message,
+    send_photo,
+    send_poll,
     send_rich_message,
     send_sticker,
+    set_chat_description,
     stickers_enabled,
+    stop_poll,
     unpin_chat_message,
 )
 from bot.youtube import (
@@ -257,15 +283,20 @@ def _send_telegram_posts(
     rich_sender: Callable[..., SendResult],
     plain_sender: Callable[..., SendResult],
     delay_between_posts: float = 0.0,
-) -> tuple[bool, bool, list[str]]:
+    reply_to_message_id: int | None = None,
+) -> tuple[bool, bool, list[str], int | None]:
     logs: list[str] = []
+    last_msg_id: int | None = None
     for idx, post in enumerate(posts):
         if idx > 0 and delay_between_posts > 0:
             time.sleep(delay_between_posts)
+        extra_kw: dict[str, Any] = {"disable_notification": post.disable_notification}
+        if idx == 0 and reply_to_message_id is not None:
+            extra_kw["reply_to_message_id"] = reply_to_message_id
         if post.rich_html:
-            res = rich_sender(post.rich_html, post.text, disable_notification=post.disable_notification)
+            res = rich_sender(post.rich_html, post.text, **extra_kw)
         else:
-            res = plain_sender(post.text, disable_notification=post.disable_notification)
+            res = plain_sender(post.text, **extra_kw)
 
         mode = "RICH" if res.used_rich else "FALLBACK"
         notif = "SILENT" if post.disable_notification else "LOUD"
@@ -273,6 +304,7 @@ def _send_telegram_posts(
             record_source_health(state, "telegram", True, now_iso)
             _record_msg_ids(state, res)
             _bump_health_post(state, silent=post.disable_notification)
+            last_msg_id = res.message_id
             logs.append(f"{post.post_type} [{mode}/{notif}] (message_id={res.message_id})")
         elif res.delivery_uncertain:
             record_source_health(state, "telegram", False, now_iso)
@@ -281,8 +313,8 @@ def _send_telegram_posts(
         else:
             record_source_health(state, "telegram", False, now_iso)
             logger.error("Failed to send %s: %s", post.post_type, res.error)
-            return False, True, logs
-    return True, False, logs
+            return False, True, logs, last_msg_id
+    return True, False, logs, last_msg_id
 
 
 def _update_pinned_standings_with_title(
@@ -302,7 +334,7 @@ def _update_pinned_standings_with_title(
     pin_fn: Callable[..., SendResult],
     unpin_fn: Callable[..., SendResult],
     send_sticker_fn: Callable[..., SendResult],
-) -> bool:
+) -> tuple[bool, int | None]:
     """Edit pinned standings in place (or send+pin + unpin previous season) + merged loud reply."""
     standings_post = apply_quiet_hours(_prefix_post(standings_post, message_prefix), now_utc)
     reply_post = apply_quiet_hours(_prefix_post(reply_post, message_prefix), now_utc)
@@ -324,7 +356,7 @@ def _update_pinned_standings_with_title(
             )
         report.posts_sent.append(f"[DRY-RUN] {reply_post.post_type} [{notif}] ({len(reply_post.text)} chars)")
         report.planned_posts.append(reply_post)
-        return True
+        return True, None
 
     pinned_id = state.pinned_standings_message_id
     state_changed = False
@@ -366,10 +398,10 @@ def _update_pinned_standings_with_title(
             report.posts_sent.append(f"standings [SENT+PINNED/{mode}] (message_id={pinned_id})")
         elif send_res.delivery_uncertain:
             report.posts_sent.append("standings [DELIVERY UNCERTAIN]")
-            return state_changed
+            return state_changed, None
         else:
             report.errors.append(f"Failed sending standings: {send_res.error}")
-            return state_changed
+            return state_changed, None
 
     if enable_stickers and is_champion_decided:
         # All stickers SILENT
@@ -385,7 +417,9 @@ def _update_pinned_standings_with_title(
         disable_notification=reply_post.disable_notification,
     )
     notif = "SILENT" if reply_post.disable_notification else "LOUD"
+    reply_msg_id: int | None = None
     if reply_res.ok:
+        reply_msg_id = reply_res.message_id
         _record_msg_id(state, reply_res.message_id)
         _bump_health_post(state, silent=reply_post.disable_notification)
         report.posts_sent.append(
@@ -396,7 +430,7 @@ def _update_pinned_standings_with_title(
     else:
         report.errors.append(f"Failed sending standings reply: {reply_res.error}")
 
-    return state_changed
+    return state_changed, reply_msg_id
 
 
 def run_poll(
@@ -414,6 +448,7 @@ def run_poll(
     enable_stickers_override: bool | None = None,
     include_shorts_override: bool | None = None,
     skip_calendar_change_check: bool = False,
+    enable_phase5_extras: bool | None = None,
     # Injectable hooks for testing, simulation, and replay
     fetch_schedule_fn: Callable[[str | int], dict[str, Any]] = fetch_season_schedule,
     fetch_calendar_fn: Callable[[int], dict[str, Any]] = fetch_season_calendar,
@@ -440,6 +475,15 @@ def run_poll(
     send_doc_fn: Callable[..., SendResult] = send_document,
     send_media_group_fn: Callable[..., SendResult] = send_media_group,
     send_sticker_fn: Callable[..., SendResult] = send_sticker,
+    send_photo_fn: Callable[..., SendResult] | None = None,
+    send_poll_fn: Callable[..., SendResult] | None = None,
+    stop_poll_fn: Callable[..., SendResult] | None = None,
+    set_chat_description_fn: Callable[..., SendResult] | None = None,
+    build_position_chart_fn: Callable[..., bytes | None] | None = None,
+    build_quali_speed_chart_fn: Callable[..., bytes | None] | None = None,
+    build_track_map_fn: Callable[..., bytes | None] | None = None,
+    fetch_per_round_standings_fn: Callable[[int | str, int], list[dict[str, Any]]] | None = None,
+    fetch_season_races_qualis_fn: Callable[[int | str, int], tuple[list[dict[str, Any]], list[dict[str, Any]]]] | None = None,
     openf1_hook_fn: Callable[..., bool] | None = None,
 ) -> RunReport:
     """Execute one polling pass (or baseline initialization if state.json is missing)."""
@@ -448,6 +492,36 @@ def run_poll(
     now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     use_stickers = stickers_enabled() if enable_stickers_override is None else enable_stickers_override
     use_shorts = include_shorts_enabled() if include_shorts_override is None else include_shorts_override
+    use_phase5 = (
+        enable_phase5_extras
+        if enable_phase5_extras is not None
+        else (
+            openf1_hook_fn is not None
+            or any(
+                fn is not None
+                for fn in (
+                    send_photo_fn,
+                    send_poll_fn,
+                    stop_poll_fn,
+                    set_chat_description_fn,
+                    build_position_chart_fn,
+                    build_quali_speed_chart_fn,
+                    build_track_map_fn,
+                    fetch_per_round_standings_fn,
+                    fetch_season_races_qualis_fn,
+                )
+            )
+        )
+    )
+    _send_photo = send_photo_fn or send_photo
+    _send_poll = send_poll_fn or send_poll
+    _stop_poll = stop_poll_fn or stop_poll
+    _set_desc = set_chat_description_fn or set_chat_description
+    _build_pos_chart = build_position_chart_fn or build_race_position_chart_png
+    _build_quali_chart = build_quali_speed_chart_fn or build_quali_speed_trace_png
+    _build_track_map = build_track_map_fn or build_track_map_png
+    _fetch_per_round_st = fetch_per_round_standings_fn or fetch_per_round_driver_standings
+    _fetch_season_rq = fetch_season_races_qualis_fn or fetch_season_all_races_and_qualis
     report = RunReport(dry_run=dry_run)
 
     if initial_state_override is not None:
@@ -619,28 +693,124 @@ def run_poll(
             _bump_health_post(state, silent=True)
             report.posts_sent.append(f"{label} [SILENT] (message_id={res.message_id})")
 
-    def _emit_posts(posts: list[TelegramPost], *, delay_between: float = 0.0) -> bool:
+    def _emit_posts_with_id(
+        posts: list[TelegramPost],
+        *,
+        delay_between: float = 0.0,
+        reply_to_message_id: int | None = None,
+    ) -> tuple[bool, int | None]:
         if not posts:
-            return False
+            return False, None
         prepared = [apply_quiet_hours(_prefix_post(p, message_prefix), now_utc) for p in posts]
         if dry_run:
             for p in prepared:
                 notif = "SILENT" if p.disable_notification else "LOUD"
                 report.posts_sent.append(f"[DRY-RUN] {p.post_type} [{notif}] ({len(p.text)} chars)")
                 report.planned_posts.append(p)
-            return True
-        ok_to_mark, had_err, logs = _send_telegram_posts(
+            return True, None
+        ok_to_mark, had_err, logs, last_id = _send_telegram_posts(
             prepared,
             state,
             now_iso,
             rich_sender=send_rich_fn,
             plain_sender=send_plain_fn,
             delay_between_posts=delay_between,
+            reply_to_message_id=reply_to_message_id,
         )
         report.posts_sent.extend(logs)
         if had_err:
             report.errors.append(f"Failed to send {prepared[0].post_type}.")
-        return ok_to_mark
+        return ok_to_mark, last_id
+
+    def _emit_posts(posts: list[TelegramPost], *, delay_between: float = 0.0) -> bool:
+        ok, _ = _emit_posts_with_id(posts, delay_between=delay_between)
+        return ok
+
+    def _emit_photo(
+        png_bytes: bytes | None,
+        post_type: str,
+        filename: str,
+        caption: str,
+        *,
+        reply_to_message_id: int | None = None,
+    ) -> tuple[bool, int | None]:
+        prefixed_cap = _apply_prefix_to_html(caption, message_prefix)
+        if dry_run:
+            if png_bytes is None:
+                return False, None
+            report.posts_sent.append(f"[DRY-RUN] {post_type} [SILENT]")
+            report.planned_posts.append(
+                TelegramPost(post_type=post_type, text=prefixed_cap, disable_notification=True)
+            )
+            return True, None
+        if not png_bytes:
+            return False, None
+        res = _send_photo(
+            png_bytes,
+            filename=filename,
+            caption=prefixed_cap,
+            reply_to_message_id=reply_to_message_id,
+            disable_notification=True,
+        )
+        if res.ok:
+            _record_msg_id(state, res.message_id)
+            _bump_health_post(state, silent=True)
+            r_tag = f", reply_to={reply_to_message_id}" if reply_to_message_id else ""
+            report.posts_sent.append(f"{post_type} [SILENT] (message_id={res.message_id}{r_tag})")
+            return True, res.message_id
+        if res.delivery_uncertain:
+            report.posts_sent.append(f"{post_type} [DELIVERY UNCERTAIN]")
+            return True, None
+        logger.warning("Failed sending photo %s: %s", post_type, res.error)
+        return False, None
+
+    def _find_event_session_utc(round_num: int, sess_key: str) -> datetime | None:
+        for ev in active_events:
+            if int(ev.get("round") or 0) == round_num:
+                dt, has_t = _parse_iso_utc((ev.get("sessions") or {}).get(sess_key))
+                if dt and has_t:
+                    return dt
+        return None
+
+    # Phase 5 #3: Close any expired polls (even if a run was missed!)
+    if use_phase5:
+        for p_key, p_rec in list(state.active_polls.items()):
+            if p_rec.get("closed"):
+                continue
+            close_raw = str(p_rec.get("close_at_utc") or "")
+            if not close_raw:
+                continue
+            try:
+                close_dt = datetime.fromisoformat(close_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+            except ValueError:
+                continue
+            if now_utc >= close_dt:
+                mid = p_rec.get("message_id")
+                if dry_run:
+                    report.posts_sent.append(f"[DRY-RUN] stop_poll({p_key}) [SILENT]")
+                    report.planned_posts.append(
+                        TelegramPost(
+                            post_type=f"stop_poll_{p_rec.get('kind', 'poll')}",
+                            text=_apply_prefix_to_html(f"🔒 Closed poll: {p_key}", message_prefix),
+                            disable_notification=True,
+                        )
+                    )
+                elif mid is not None:
+                    s_res = _stop_poll(int(mid))
+                    if s_res.ok:
+                        p_rec["closed"] = True
+                        if p_rec.get("kind") == "dotd" and s_res.poll_options:
+                            res_line = format_dotd_poll_result(s_res.poll_options)
+                            if res_line:
+                                p_rec["result_line"] = res_line
+                        state_changed = True
+                        report.posts_sent.append(f"stop_poll({p_key}) [SILENT] (message_id={mid})")
+                    elif s_res.delivery_uncertain or "already been closed" in (s_res.error or "").lower():
+                        p_rec["closed"] = True
+                        state_changed = True
+                else:
+                    p_rec["closed"] = True
+                    state_changed = True
 
     today_eat = now_eat.date()
     week_start = today_eat - timedelta(days=today_eat.weekday())
@@ -820,7 +990,20 @@ def run_poll(
                 total_rounds=total_rounds,
                 last_year_history=history,
             )
-            if _emit_posts([preview_post]):
+            track_msg_id: int | None = None
+            if use_phase5:
+                gp_n = str(this_week_event.get("name") or "Grand Prix")
+                yr_hint = int(active_season) if active_season.isdigit() else now_utc.year
+                t_png = _build_track_map(gp_n, cid, yr_hint)
+                if t_png:
+                    _, track_msg_id = _emit_photo(
+                        t_png,
+                        "track_map",
+                        f"{cid or 'circuit'}.png",
+                        f"🗺 {gp_n} — Circuit Map",
+                    )
+            ok_prev, _ = _emit_posts_with_id([preview_post], reply_to_message_id=track_msg_id)
+            if ok_prev:
                 state.posted_previews.append(preview_key)
                 state_changed = True
 
@@ -904,11 +1087,25 @@ def run_poll(
 
             merged_monday = format_monday_post(recap_post=recap_post, countdown_post=countdown_post)
             if merged_monday:
+                extra_blocks: list[str] = []
+                dotd_keys_to_mark: list[str] = []
+                if use_phase5:
+                    for pk, pr in state.active_polls.items():
+                        if pr.get("kind") == "dotd" and pr.get("closed") and not pr.get("announced") and pr.get("result_line"):
+                            extra_blocks.append(str(pr["result_line"]))
+                            dotd_keys_to_mark.append(pk)
+                    ym_now = today_eat.strftime("%Y-%m")
+                    if today_eat.day <= 7 and state.last_penalty_summary_month != ym_now:
+                        pp_sum = format_monthly_penalty_points_summary(state.penalty_points)
+                        if pp_sum:
+                            extra_blocks.append(pp_sum)
                 if state.last_health_post_date != today_str:
                     health_p = format_weekly_health_post(state.health_stats, state.source_status)
+                    extra_blocks.append(health_p.text)
+                if extra_blocks:
                     merged_monday = TelegramPost(
                         post_type=merged_monday.post_type,
-                        text=f"{merged_monday.text}\n\n{health_p.text}",
+                        text=merged_monday.text + "\n\n" + "\n\n".join(extra_blocks),
                         rich_html=None,
                         disable_notification=True,
                     )
@@ -917,16 +1114,31 @@ def run_poll(
                         state.posted_recaps.append(recap_key_to_mark)
                     if countdown_post:
                         state.last_countdown_date = today_str
+                    for pk in dotd_keys_to_mark:
+                        state.active_polls[pk]["announced"] = True
+                    if use_phase5 and today_eat.day <= 7:
+                        state.last_penalty_summary_month = today_eat.strftime("%Y-%m")
                     if state.last_health_post_date != today_str:
                         state.last_health_post_date = today_str
                         state.health_stats = {"runs": 0, "posts_loud": 0, "posts_silent": 0, "errors": 0}
                     state_changed = True
         elif state.last_health_post_date != today_str:
-            # Race week Monday: send standalone SILENT weekly health post
+            # Race week Monday: send standalone SILENT weekly health post (+ monthly penalty summary if 1st Monday)
             health_p = format_weekly_health_post(state.health_stats, state.source_status)
+            if use_phase5 and today_eat.day <= 7 and state.last_penalty_summary_month != today_eat.strftime("%Y-%m"):
+                pp_sum = format_monthly_penalty_points_summary(state.penalty_points)
+                if pp_sum:
+                    health_p = TelegramPost(
+                        post_type=health_p.post_type,
+                        text=f"{health_p.text}\n\n{pp_sum}",
+                        rich_html=None,
+                        disable_notification=True,
+                    )
             if _emit_posts([health_p]):
                 state.last_health_post_date = today_str
                 state.health_stats = {"runs": 0, "posts_loud": 0, "posts_silent": 0, "errors": 0}
+                if use_phase5 and today_eat.day <= 7:
+                    state.last_penalty_summary_month = today_eat.strftime("%Y-%m")
                 state_changed = True
 
     # Weather (Thursday >= 09:00 EAT)
@@ -965,23 +1177,78 @@ def run_poll(
                 state_changed = True
 
     # New Qualifying result -> 3 split rich posts (Q1/Q2 SILENT, Q3 LOUD + silent sticker)
+    # + Phase 5: Q3 speed trace chart reply & Winner poll
     if is_newer_round(quali_ref, state.last_qualifying) and last_quali_data:
         q_posts = format_qualifying_split_posts(last_quali_data, is_sprint_quali=False)
         if q_posts:
             ok_all = True
+            q3_msg_id: int | None = None
             for idx, qp in enumerate(q_posts):
                 if idx > 0 and not dry_run and quali_split_delay > 0:
                     time.sleep(quali_split_delay)
                 if qp.post_type.endswith("_q3"):
                     _emit_sticker(STICKER_CHECKERED_FLAG, "sticker_pole")
-                if not _emit_posts([qp]):
+                ok_one, sent_id = _emit_posts_with_id([qp])
+                if not ok_one:
                     ok_all = False
                     break
-            if ok_all:
+                if qp.post_type.endswith("_q3"):
+                    q3_msg_id = sent_id
+            if ok_all and quali_ref is not None:
                 state.last_qualifying = quali_ref
                 state_changed = True
 
-    def _post_standings_and_title(gp_name: str, round_ref: dict[str, Any], after_sprint: bool) -> None:
+                if use_phase5:
+                    q_races = last_quali_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+                    q_gp = str(q_races[0].get("raceName") or "Grand Prix") if q_races else "Grand Prix"
+                    q_season = int(quali_ref["season"])
+                    q_round = int(quali_ref["round"])
+
+                    # 1d: Pole vs P2 Qualifying speed trace chart (reply to Q3)
+                    q_chart_key = f"{q_season}-R{q_round}-quali-speed-chart"
+                    if q_chart_key not in state.posted_charts:
+                        q_start = _find_event_session_utc(q_round, "qualifying")
+                        q_png = _build_quali_chart(q_season, q_start, q_gp)
+                        ok_qc, _ = _emit_photo(
+                            q_png,
+                            "quali_speed_chart",
+                            f"{q_chart_key}.png",
+                            f"📈 {q_gp} — Qualifying Speed Trace (P1 vs P2)",
+                            reply_to_message_id=q3_msg_id,
+                        )
+                        if ok_qc:
+                            state.posted_charts.append(q_chart_key)
+                            state_changed = True
+
+                    # 3a: Winner Poll ("🏆 Who wins the <GP>?") closed at race start
+                    w_poll_key = f"{q_season}-R{q_round}-winner"
+                    if w_poll_key not in state.active_polls:
+                        built_poll = build_winner_poll(q_gp, last_quali_data)
+                        if built_poll:
+                            pq, popts = built_poll
+                            pq_pref = _apply_prefix_to_html(pq, message_prefix)
+                            race_dt = _find_event_session_utc(q_round, "gp") or (now_utc + timedelta(hours=24))
+                            close_iso = race_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                            if dry_run:
+                                report.posts_sent.append(f"[DRY-RUN] poll_winner [SILENT] ({len(popts)} options)")
+                                report.planned_posts.append(
+                                    TelegramPost(post_type="poll_winner", text=pq_pref, disable_notification=True)
+                                )
+                            else:
+                                p_res = _send_poll(pq_pref, popts, disable_notification=True)
+                                if p_res.ok and p_res.message_id is not None:
+                                    _record_msg_id(state, p_res.message_id)
+                                    _bump_health_post(state, silent=True)
+                                    state.active_polls[w_poll_key] = {
+                                        "message_id": p_res.message_id,
+                                        "close_at_utc": close_iso,
+                                        "kind": "winner",
+                                        "closed": False,
+                                    }
+                                    state_changed = True
+                                    report.posts_sent.append(f"poll_winner [SILENT] (message_id={p_res.message_id})")
+
+    def _post_standings_and_title(gp_name: str, round_ref: dict[str, Any], after_sprint: bool) -> int | None:
         nonlocal state_changed
         try:
             d_standings = fetch_driver_standings_fn()
@@ -989,11 +1256,11 @@ def run_poll(
         except F1DataError as exc:
             logger.warning("Could not fetch standings: %s", exc)
             report.errors.append(str(exc))
-            return
+            return None
 
         standings_posts = format_standings_post(d_standings, c_standings)
         if not standings_posts:
-            return
+            return None
 
         reply_post, is_decided = format_standings_and_title_reply(
             gp_name,
@@ -1002,7 +1269,7 @@ def run_poll(
             current_round=int(round_ref["round"]),
             after_sprint=after_sprint,
         )
-        changed = _update_pinned_standings_with_title(
+        changed, reply_msg_id = _update_pinned_standings_with_title(
             standings_posts[0],
             reply_post,
             is_decided,
@@ -1025,30 +1292,137 @@ def run_poll(
             state_changed = True
         if changed:
             state_changed = True
+        return reply_msg_id
 
     # New Sprint result
     if is_newer_round(sprint_ref, state.last_sprint) and last_sprint_data:
         sprint_posts = format_sprint_result_post(last_sprint_data)
-        if sprint_posts and _emit_posts(sprint_posts):
+        ok_sp, sp_msg_id = _emit_posts_with_id(sprint_posts) if sprint_posts else (False, None)
+        if ok_sp:
             state.last_sprint = sprint_ref
             state_changed = True
             s_races = last_sprint_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
             gp_name = f"{s_races[0].get('raceName', 'Grand Prix')} Sprint" if s_races else "Sprint"
             assert sprint_ref is not None
+            if use_phase5:
+                s_season = int(sprint_ref["season"])
+                s_round = int(sprint_ref["round"])
+                s_chart_key = f"{s_season}-R{s_round}-sprint-pos-chart"
+                if s_chart_key not in state.posted_charts:
+                    s_start = _find_event_session_utc(s_round, "sprint")
+                    s_png = _build_pos_chart(s_season, s_start, gp_name.replace(" Sprint", ""), is_sprint=True)
+                    ok_sc, _ = _emit_photo(
+                        s_png,
+                        "sprint_position_chart",
+                        f"{s_chart_key}.png",
+                        f"📊 {gp_name} — Lap-by-Lap Position Chart",
+                        reply_to_message_id=sp_msg_id,
+                    )
+                    if ok_sc:
+                        state.posted_charts.append(s_chart_key)
+                        state_changed = True
             _post_standings_and_title(gp_name, sprint_ref, after_sprint=True)
 
-    # New Race result
+    # New Race result (+ Phase 5: position chart, championship progression chart, DOTD poll, teammate battles)
     if is_newer_round(race_ref, state.last_race) and last_race_data:
         race_posts = format_race_result_post(last_race_data)
         if race_posts:
             _emit_sticker(STICKER_CHECKERED_FLAG, "sticker_race_result")
-            if _emit_posts(race_posts):
+            ok_rc, rc_msg_id = _emit_posts_with_id(race_posts)
+            if ok_rc:
                 state.last_race = race_ref
                 state_changed = True
                 r_races = last_race_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
                 gp_name = str(r_races[0].get("raceName", "Grand Prix")) if r_races else "Grand Prix"
                 assert race_ref is not None
-                _post_standings_and_title(gp_name, race_ref, after_sprint=False)
+                r_season = int(race_ref["season"])
+                r_round = int(race_ref["round"])
+
+                # 1a: Race position chart (reply to race result)
+                if use_phase5:
+                    pos_key = f"{r_season}-R{r_round}-gp-pos-chart"
+                    if pos_key not in state.posted_charts:
+                        r_start = _find_event_session_utc(r_round, "gp")
+                        r_png = _build_pos_chart(r_season, r_start, gp_name, is_sprint=False)
+                        ok_pc, _ = _emit_photo(
+                            r_png,
+                            "race_position_chart",
+                            f"{pos_key}.png",
+                            f"📊 {gp_name} — Lap-by-Lap Position Chart",
+                            reply_to_message_id=rc_msg_id,
+                        )
+                        if ok_pc:
+                            state.posted_charts.append(pos_key)
+                            state_changed = True
+
+                standings_reply_id = _post_standings_and_title(gp_name, race_ref, after_sprint=False)
+
+                if use_phase5:
+                    # 1c: Championship points progression chart (reply to standings update reply)
+                    pts_key = f"{r_season}-R{r_round}-points-chart"
+                    if pts_key not in state.posted_charts:
+                        try:
+                            per_round = _fetch_per_round_st(r_season, r_round)
+                        except F1DataError:
+                            per_round = []
+                        pts_png = render_championship_progression_chart(r_season, per_round) if per_round else None
+                        ok_ptc, _ = _emit_photo(
+                            pts_png,
+                            "championship_progression_chart",
+                            f"{pts_key}.png",
+                            f"📈 {r_season} Drivers' Championship Progression (Rounds 1–{r_round})",
+                            reply_to_message_id=standings_reply_id or rc_msg_id,
+                        )
+                        if ok_ptc:
+                            state.posted_charts.append(pts_key)
+                            state_changed = True
+
+                    # 3b: Driver of the Day Poll (closes next Monday 09:00 EAT = 06:00 UTC)
+                    dotd_key = f"{r_season}-R{r_round}-dotd"
+                    if dotd_key not in state.active_polls:
+                        built_dotd = build_dotd_poll(gp_name, last_race_data)
+                        if built_dotd:
+                            dq, dopts = built_dotd
+                            dq_pref = _apply_prefix_to_html(dq, message_prefix)
+                            days_to_mon = (7 - today_eat.weekday()) % 7 or 7
+                            next_mon = today_eat + timedelta(days=days_to_mon)
+                            close_mon_utc = datetime(
+                                next_mon.year, next_mon.month, next_mon.day, 6, 0, tzinfo=timezone.utc
+                            )
+                            close_iso = close_mon_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                            if dry_run:
+                                report.posts_sent.append(f"[DRY-RUN] poll_dotd [SILENT] ({len(dopts)} options)")
+                                report.planned_posts.append(
+                                    TelegramPost(post_type="poll_dotd", text=dq_pref, disable_notification=True)
+                                )
+                            else:
+                                d_res = _send_poll(dq_pref, dopts, disable_notification=True)
+                                if d_res.ok and d_res.message_id is not None:
+                                    _record_msg_id(state, d_res.message_id)
+                                    _bump_health_post(state, silent=True)
+                                    state.active_polls[dotd_key] = {
+                                        "message_id": d_res.message_id,
+                                        "close_at_utc": close_iso,
+                                        "kind": "dotd",
+                                        "closed": False,
+                                        "announced": False,
+                                    }
+                                    state_changed = True
+                                    report.posts_sent.append(f"poll_dotd [SILENT] (message_id={d_res.message_id})")
+
+                    # 4: Teammate Battles (SILENT rich table)
+                    tb_key = f"{r_season}-R{r_round}"
+                    if tb_key not in state.posted_teammate_battles:
+                        try:
+                            s_races_all, s_qualis_all = _fetch_season_rq(r_season, r_round)
+                            ds_tb = fetch_driver_standings_fn()
+                            battles = compute_teammate_battles(s_races_all, s_qualis_all, ds_tb)
+                            tb_post = format_teammate_battles_post(r_season, r_round, battles)
+                            if tb_post and _emit_posts([tb_post]):
+                                state.posted_teammate_battles.append(tb_key)
+                                state_changed = True
+                        except F1DataError as exc:
+                            logger.warning("Could not compute teammate battles: %s", exc)
 
     # Calendar hash changed (skip if replay baseline locks calendar)
     if not skip_calendar_change_check and cal_hash and cal_hash != state.calendar_hash and active_cal:
@@ -1138,6 +1512,7 @@ def run_poll(
 
         # Download PDFs for the group
         downloaded: list[tuple[FIADocument, bytes, str, str]] = []
+        downloaded_texts: list[str] = []
         any_loud = False
         for d in doc_group:
             try:
@@ -1156,6 +1531,7 @@ def run_poll(
             if len(cap) >= 1024:
                 cap = cap[:1023] + "…"
             downloaded.append((d, pdf_b, fname, cap))
+            downloaded_texts.append(pdf_t)
 
         if not downloaded:
             continue
@@ -1218,12 +1594,34 @@ def run_poll(
                 seen_set.add(d.pdf_url)
             state_changed = True
             fia_posted_count += len(downloaded)
+
+            # Phase 5 #6: Penalty Points Tracker (only from numbers stated in the PDF)
+            if use_phase5:
+                for pdf_t in downloaded_texts:
+                    parsed_pp = extract_penalty_points_from_pdf(pdf_t)
+                    if parsed_pp:
+                        added_pp, tot_pp = update_penalty_points_tracker(
+                            state.penalty_points, parsed_pp, today_eat.strftime("%Y-%m-%d")
+                        )
+                        pp_post = format_penalty_points_update_post(parsed_pp["driver"], added_pp, tot_pp)
+                        _emit_posts([pp_post])
         elif doc_res.delivery_uncertain:
             for d, _, _, _ in downloaded:
                 state.posted_fia_docs.append(d.pdf_url)
                 seen_set.add(d.pdf_url)
             state_changed = True
             fia_posted_count += len(downloaded)
+
+            # Phase 5 #6: Penalty Points Tracker (only from numbers stated in the PDF)
+            if use_phase5:
+                for pdf_t in downloaded_texts:
+                    parsed_pp = extract_penalty_points_from_pdf(pdf_t)
+                    if parsed_pp:
+                        added_pp, tot_pp = update_penalty_points_tracker(
+                            state.penalty_points, parsed_pp, today_eat.strftime("%Y-%m-%d")
+                        )
+                        pp_post = format_penalty_points_update_post(parsed_pp["driver"], added_pp, tot_pp)
+                        _emit_posts([pp_post])
         else:
             report.errors.append(f"FIA doc group failed: {doc_res.error}")
 
@@ -1304,6 +1702,83 @@ def run_poll(
             car_map=car_map,
         ):
             state_changed = True
+
+    # Phase 5 #5: Live Channel Description (setChatDescription, max 255 chars)
+    if use_phase5 and not state.description_permission_missing:
+        live_gp_name: str | None = None
+        live_sess_lbl: str | None = None
+        for ev in active_events:
+            if ev.get("tbc"):
+                continue
+            for sess_key, iso_val in (ev.get("sessions") or {}).items():
+                s_utc, has_t = _parse_iso_utc(iso_val)
+                if not s_utc or not has_t:
+                    continue
+                d_min = (s_utc - now_utc).total_seconds() / 60.0
+                dur_m = SESSION_DURATION_MIN.get(sess_key, 60)
+                if -dur_m < d_min <= 0:
+                    live_gp_name = str(ev.get("name") or "Grand Prix")
+                    from bot.formatter import SESSION_FULL_LABELS
+
+                    live_sess_lbl = SESSION_FULL_LABELS.get(sess_key, sess_key)
+                    break
+            if live_gp_name:
+                break
+
+        next_gp_name: str | None = None
+        next_is_sprint = False
+        days_until_next: int | None = None
+        if not live_gp_name:
+            upcoming = [
+                ev for ev in gp_events if (_parse_ymd(ev.get("end_date") or ev.get("start_date")) or date.min) >= today_eat
+            ]
+            if upcoming:
+                nxt_ev = upcoming[0]
+                next_gp_name = str(nxt_ev.get("name") or "Grand Prix")
+                next_is_sprint = bool(nxt_ev.get("is_sprint"))
+                sd_nxt = _parse_ymd(nxt_ev.get("start_date"))
+                if sd_nxt:
+                    days_until_next = max(0, (sd_nxt - today_eat).days)
+
+        leader_code: str | None = None
+        leader_pts: str | None = None
+        try:
+            ds_desc = fetch_driver_standings_fn()
+            d_lists = ds_desc.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+            if d_lists and d_lists[0].get("DriverStandings"):
+                top_d = d_lists[0]["DriverStandings"][0]
+                leader_code = _format_driver_code(top_d.get("Driver", {}))
+                leader_pts = str(top_d.get("points") or "")
+        except F1DataError:
+            pass
+
+        new_desc = build_channel_description(
+            live_gp=live_gp_name,
+            live_session=live_sess_lbl,
+            next_gp=next_gp_name,
+            next_is_sprint=next_is_sprint,
+            days_until=days_until_next,
+            leader_code=leader_code,
+            leader_pts=leader_pts,
+        )
+        if new_desc and new_desc != state.last_channel_description:
+            if dry_run:
+                report.posts_sent.append(f"[DRY-RUN] channel_description [SILENT] ({new_desc})")
+                report.planned_posts.append(
+                    TelegramPost(post_type="channel_description", text=new_desc, disable_notification=True)
+                )
+            else:
+                desc_res = _set_desc(new_desc)
+                if desc_res.ok:
+                    state.last_channel_description = new_desc
+                    state_changed = True
+                    report.posts_sent.append(f"channel_description [SILENT] ({new_desc})")
+                elif desc_res.error and any(
+                    tok in desc_res.error.lower() for tok in ("not enough rights", "right", "403", "forbidden")
+                ):
+                    logger.warning("Missing Change Channel Info permission; disabling description updates: %s", desc_res.error)
+                    state.description_permission_missing = True
+                    state_changed = True
 
     if report.errors:
         state.health_stats["errors"] = int(state.health_stats.get("errors") or 0) + len(report.errors)

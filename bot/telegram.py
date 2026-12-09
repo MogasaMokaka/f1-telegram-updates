@@ -33,6 +33,7 @@ class SendResult:
     used_rich: bool = False
     fallback_reason: str | None = None
     retry_after: int | None = None
+    poll_options: tuple[dict[str, Any], ...] = ()
 
 
 def _load_credentials() -> tuple[str, str]:
@@ -535,6 +536,170 @@ def delete_message(
         return SendResult(ok=False, error=f"Network error deleting message: {safe_msg}")
 
     return _parse_telegram_response(response, used_rich=False)
+
+
+def send_photo(
+    photo_bytes: bytes,
+    filename: str,
+    caption: str = "",
+    *,
+    reply_to_message_id: int | None = None,
+    disable_notification: bool = True,
+    timeout: int = DOCUMENT_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Upload and send a PNG photo (e.g. chart or track map) to the Telegram channel."""
+    import json as _json
+
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/sendPhoto"
+
+    data: dict[str, Any] = {
+        "chat_id": channel_id,
+        "disable_notification": "true" if disable_notification else "false",
+    }
+    if caption:
+        data["caption"] = caption[:1023]
+        data["parse_mode"] = "HTML"
+    if reply_to_message_id is not None:
+        data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
+
+    files = {"photo": (filename, photo_bytes, "image/png")}
+    client = session or requests
+    try:
+        response = client.post(url, data=data, files=files, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"sendPhoto timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error sending photo: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
+MAX_POLL_OPTIONS = 12
+
+
+def send_poll(
+    question: str,
+    options: list[str],
+    *,
+    disable_notification: bool = True,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Send a Telegram poll (max 12 options per current Bot API)."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/sendPoll"
+
+    clean_opts = [{"text": str(o)[:100]} for o in options[:MAX_POLL_OPTIONS] if str(o).strip()]
+    if len(clean_opts) < 2:
+        return SendResult(ok=False, error="sendPoll requires at least 2 options.")
+
+    payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "question": question[:300],
+        "options": clean_opts,
+        "is_anonymous": True,
+        "disable_notification": bool(disable_notification),
+    }
+    client = session or requests
+    try:
+        response = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"sendPoll timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error sending poll: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
+def stop_poll(
+    message_id: int,
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Close an active poll and return SendResult with poll_options populated."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/stopPoll"
+    payload = {"chat_id": channel_id, "message_id": message_id}
+
+    client = session or requests
+    try:
+        response = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(ok=False, error="stopPoll timed out — delivery uncertain.", delivery_uncertain=True)
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error stopping poll: {safe_msg}")
+
+    try:
+        data = response.json()
+    except ValueError:
+        return SendResult(ok=False, error=f"HTTP {response.status_code} non-JSON from stopPoll")
+
+    if not response.ok or not data.get("ok"):
+        return SendResult(ok=False, error=str(data.get("description") or f"HTTP {response.status_code}"))
+
+    poll_obj = data.get("result") or {}
+    opts = poll_obj.get("options") if isinstance(poll_obj, dict) else []
+    return SendResult(ok=True, message_id=message_id, poll_options=tuple(opts or []))
+
+
+def set_chat_description(
+    description: str,
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Set the Telegram channel description (max 255 characters)."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/setChatDescription"
+    payload = {
+        "chat_id": channel_id,
+        "description": description[:255],
+    }
+    client = session or requests
+    try:
+        response = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(ok=False, error="setChatDescription timed out.", delivery_uncertain=True)
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error setting description: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
+def get_chat_description(
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> str | None:
+    """Fetch the current channel description via getChat (used to restore after replay)."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/getChat"
+    client = session or requests
+    try:
+        response = client.get(url, params={"chat_id": channel_id}, timeout=timeout)
+        if not response.ok:
+            return None
+        data = response.json()
+        if not data.get("ok"):
+            return None
+        return str((data.get("result") or {}).get("description") or "")
+    except (requests.RequestException, ValueError):
+        return None
 
 
 def stickers_enabled() -> bool:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import logging
+from pathlib import Path
 import re
 from typing import Any, Callable
 
@@ -26,13 +27,23 @@ from bot.formatter import (
     format_strategy_and_pit_post,
     format_testing_day_post,
 )
+from bot.charts import (
+    ASSETS_TRACKS_DIR,
+    render_position_chart,
+    render_quali_speed_trace_chart,
+    render_track_map,
+    render_tyre_strategy_chart,
+)
 from bot.openf1 import (
     OpenF1Error,
     compute_practice_classification,
     extract_notable_race_control_events,
+    fetch_car_data,
     fetch_drivers,
     fetch_laps,
+    fetch_location,
     fetch_pit_stops,
+    fetch_position,
     fetch_race_control,
     fetch_sessions,
     fetch_stints,
@@ -40,7 +51,7 @@ from bot.openf1 import (
     summarize_stints_and_pits,
 )
 from bot.state import BotState, record_source_health
-from bot.telegram import SendResult, send_media_group, send_message, send_rich_message
+from bot.telegram import SendResult, send_media_group, send_message, send_photo, send_rich_message
 
 logger = logging.getLogger(__name__)
 
@@ -110,11 +121,191 @@ def _record_ids(state: BotState, res: SendResult) -> None:
             state.sent_message_ids.append(int(mid))
 
 
+def _fastest_valid_laps_by_driver(laps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return each driver's fastest lap (with lap_duration > 0 and date_start), sorted fastest first."""
+    best: dict[int, dict[str, Any]] = {}
+    for lap in laps:
+        num = lap.get("driver_number")
+        dur = lap.get("lap_duration")
+        ds = lap.get("date_start")
+        if num is None or dur is None or not ds:
+            continue
+        try:
+            dur_f = float(dur)
+            num_i = int(num)
+        except (TypeError, ValueError):
+            continue
+        if dur_f <= 0:
+            continue
+        prev = best.get(num_i)
+        if prev is None or dur_f < float(prev["lap_duration"]):
+            best[num_i] = lap
+    return sorted(best.values(), key=lambda x: float(x["lap_duration"]))
+
+
+def _lap_time_window(lap: dict[str, Any], pad_seconds: float = 2.0) -> tuple[str, str] | None:
+    ds_raw = str(lap.get("date_start") or "")
+    dur = lap.get("lap_duration")
+    if not ds_raw or dur is None:
+        return None
+    try:
+        dt_start = datetime.fromisoformat(ds_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+        dt_end = dt_start + timedelta(seconds=float(dur) + pad_seconds)
+    except (ValueError, TypeError):
+        return None
+    return (
+        dt_start.strftime("%Y-%m-%dT%H:%M:%S+00:00"),
+        dt_end.strftime("%Y-%m-%dT%H:%M:%S+00:00"),
+    )
+
+
+def build_race_position_chart_png(
+    season: int,
+    start_utc: datetime | None,
+    gp_name: str,
+    *,
+    is_sprint: bool = False,
+    sessions_cache: list[dict[str, Any]] | None = None,
+    session_data_cache: dict[int, dict[str, Any]] | None = None,
+) -> bytes | None:
+    """Build Race/Sprint lap-by-lap position chart PNG from OpenF1 /laps + /position."""
+    if start_utc is None:
+        return None
+    try:
+        sessions = sessions_cache if sessions_cache is not None else fetch_sessions(season)
+        sess_key = "sprint" if is_sprint else "gp"
+        matched = match_openf1_session(sessions, start_utc, sess_key)
+        if not matched or not matched.get("session_key"):
+            return None
+        sk = int(matched["session_key"])
+        cached = (session_data_cache or {}).get(sk) or {}
+        drivers = cached.get("drivers") if "drivers" in cached else fetch_drivers(sk)
+        laps = cached.get("laps") if "laps" in cached else fetch_laps(sk)
+        positions = cached.get("position") if "position" in cached else fetch_position(sk)
+        return render_position_chart(gp_name, drivers, laps, positions, is_sprint=is_sprint)
+    except OpenF1Error:
+        return None
+
+
+def build_quali_speed_trace_png(
+    season: int,
+    start_utc: datetime | None,
+    gp_name: str,
+    *,
+    sessions_cache: list[dict[str, Any]] | None = None,
+    session_data_cache: dict[int, dict[str, Any]] | None = None,
+) -> bytes | None:
+    """Build Qualifying P1 vs P2 speed trace PNG from OpenF1 /laps + /car_data."""
+    if start_utc is None:
+        return None
+    try:
+        sessions = sessions_cache if sessions_cache is not None else fetch_sessions(season)
+        matched = match_openf1_session(sessions, start_utc, "qualifying")
+        if not matched or not matched.get("session_key"):
+            return None
+        sk = int(matched["session_key"])
+        cached = (session_data_cache or {}).get(sk) or {}
+        drivers = cached.get("drivers") if "drivers" in cached else fetch_drivers(sk)
+        laps = cached.get("laps") if "laps" in cached else fetch_laps(sk)
+        ranked = _fastest_valid_laps_by_driver(laps)
+        if len(ranked) < 2:
+            return None
+
+        p1_lap, p2_lap = ranked[0], ranked[1]
+        p1_num, p2_num = int(p1_lap["driver_number"]), int(p2_lap["driver_number"])
+        w1 = _lap_time_window(p1_lap)
+        w2 = _lap_time_window(p2_lap)
+        if not w1 or not w2:
+            return None
+
+        car_cache = cached.get("car_data") or {}
+        p1_cd = car_cache.get(p1_num) if p1_num in car_cache else fetch_car_data(sk, p1_num, w1[0], w1[1])
+        p2_cd = car_cache.get(p2_num) if p2_num in car_cache else fetch_car_data(sk, p2_num, w2[0], w2[1])
+
+        drv_by_num = {int(d["driver_number"]): d for d in drivers if d.get("driver_number") is not None}
+        d1 = drv_by_num.get(p1_num, {})
+        d2 = drv_by_num.get(p2_num, {})
+        p1_code = str(d1.get("name_acronym") or f"#{p1_num}")
+        p2_code = str(d2.get("name_acronym") or f"#{p2_num}")
+        p1_lbl = f"P1 {p1_code} ({float(p1_lap['lap_duration']):.3f}s)"
+        p2_lbl = f"P2 {p2_code} ({float(p2_lap['lap_duration']):.3f}s)"
+        return render_quali_speed_trace_chart(
+            gp_name,
+            p1_lbl,
+            d1.get("team_colour"),
+            p2_lbl,
+            d2.get("team_colour"),
+            p1_cd,
+            p2_cd,
+        )
+    except OpenF1Error:
+        return None
+
+
+def build_track_map_png(
+    gp_name: str,
+    circuit_id: str,
+    season_hint: int,
+    *,
+    sessions_cache: list[dict[str, Any]] | None = None,
+    location_cache: list[dict[str, Any]] | None = None,
+    save_dir: Path = ASSETS_TRACKS_DIR,
+) -> bytes | None:
+    """Return cached assets/tracks/<circuit_id>.png or generate from OpenF1 /location."""
+    safe_id = "".join(c for c in (circuit_id or gp_name.lower().replace(" ", "_")) if c.isalnum() or c in "_-")
+    existing = save_dir / f"{safe_id}.png"
+    if existing.exists():
+        return existing.read_bytes()
+
+    if location_cache:
+        return render_track_map(gp_name, circuit_id, location_cache, save_dir=save_dir)
+
+    gp_key = gp_name.lower().replace(" grand prix", "").strip()
+    cid_key = (circuit_id or "").lower().replace("_", " ").strip()
+    for yr in (season_hint, season_hint - 1):
+        try:
+            sessions = sessions_cache if (sessions_cache is not None and yr == season_hint) else fetch_sessions(yr)
+        except OpenF1Error:
+            continue
+        candidates = [
+            s
+            for s in sessions
+            if gp_key in str(s.get("country_name") or "").lower()
+            or gp_key in str(s.get("location") or "").lower()
+            or gp_key in str(s.get("circuit_short_name") or "").lower()
+            or (cid_key and cid_key in str(s.get("circuit_short_name") or "").lower())
+        ]
+        # Prefer Qualifying or Race (most recent)
+        preferred = [
+            s for s in candidates if str(s.get("session_name") or "").lower() in ("qualifying", "race")
+        ] or candidates
+        if not preferred:
+            continue
+        sk = int(preferred[-1]["session_key"])
+        try:
+            laps = fetch_laps(sk)
+            ranked = _fastest_valid_laps_by_driver(laps)
+            if not ranked:
+                continue
+            fast = ranked[0]
+            win = _lap_time_window(fast, pad_seconds=1.5)
+            if not win:
+                continue
+            pts = fetch_location(sk, int(fast["driver_number"]), win[0], win[1])
+            png = render_track_map(gp_name, circuit_id, pts, save_dir=save_dir)
+            if png:
+                return png
+        except OpenF1Error:
+            continue
+    return None
+
+
 def make_openf1_hook(
     *,
     send_rich_fn: Callable[..., SendResult] = send_rich_message,
     send_plain_fn: Callable[..., SendResult] = send_message,
     send_media_group_fn: Callable[..., SendResult] = send_media_group,
+    send_photo_fn: Callable[..., SendResult] = send_photo,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] = download_pdf,
     sessions_cache: list[dict[str, Any]] | None = None,
     session_data_cache: dict[int, dict[str, Any]] | None = None,
@@ -367,7 +558,7 @@ def make_openf1_hook(
                         if not dry_run:
                             changed = True
 
-                # Race/Sprint tyre strategy + fastest pit stop
+                # Race/Sprint tyre strategy + fastest pit stop (+ Phase 5 tyre strategy chart reply)
                 if need_strategy:
                     finish_order = (finishing_order_by_round or {}).get(ev_round)
                     strat_summary = summarize_stints_and_pits(
@@ -382,10 +573,50 @@ def make_openf1_hook(
                         strategy_summary=strat_summary,
                     )
                     if strat_post:
-                        ok_s, _ = _emit_post(strat_post, state, report, now_utc, dry_run, message_prefix)
+                        ok_s, strat_msg_id = _emit_post(strat_post, state, report, now_utc, dry_run, message_prefix)
                         if ok_s:
                             state.posted_strategies.append(strat_key)
                             changed = True
+                            chart_key = f"{year}-R{ev_round}-{sess_key}-strat-chart"
+                            if chart_key not in state.posted_charts:
+                                cap = _apply_prefix(
+                                    f"🛞 {gp_name} — {'Sprint ' if sess_key == 'sprint' else ''}Tyre Strategy Chart",
+                                    message_prefix,
+                                )
+                                if dry_run:
+                                    if bundle.get("stints"):
+                                        report.posts_sent.append(f"[DRY-RUN] tyre_strategy_chart [SILENT]")
+                                        report.planned_posts.append(
+                                            TelegramPost(
+                                                post_type="tyre_strategy_chart",
+                                                text=cap,
+                                                disable_notification=True,
+                                            )
+                                        )
+                                else:
+                                    png = render_tyre_strategy_chart(
+                                        gp_name,
+                                        bundle.get("drivers", []),
+                                        bundle.get("stints", []),
+                                        finishing_order=finish_order,
+                                        is_sprint=(sess_key == "sprint"),
+                                    )
+                                    if png:
+                                        p_res = send_photo_fn(
+                                            png,
+                                            filename=f"{chart_key}.png",
+                                            caption=cap,
+                                            reply_to_message_id=strat_msg_id,
+                                            disable_notification=True,
+                                        )
+                                        if p_res.ok or p_res.delivery_uncertain:
+                                            if p_res.ok:
+                                                _record_ids(state, p_res)
+                                                report.posts_sent.append(
+                                                    f"tyre_strategy_chart [SILENT] (message_id={p_res.message_id}, reply_to={strat_msg_id})"
+                                                )
+                                            state.posted_charts.append(chart_key)
+                                            changed = True
 
         return changed
 

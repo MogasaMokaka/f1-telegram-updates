@@ -54,6 +54,14 @@ class BotState:
     source_status: dict[str, dict[str, Any]] = field(default_factory=dict)
     health_stats: dict[str, Any] = field(default_factory=dict)
     last_health_post_date: str | None = None
+    # Phase 5 tracking fields
+    active_polls: dict[str, dict[str, Any]] = field(default_factory=dict)
+    posted_charts: list[str] = field(default_factory=list)
+    posted_teammate_battles: list[str] = field(default_factory=list)
+    last_channel_description: str | None = None
+    description_permission_missing: bool = False
+    penalty_points: dict[str, Any] = field(default_factory=dict)
+    last_penalty_summary_month: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -90,6 +98,13 @@ class BotState:
             "source_status": dict(self.source_status),
             "health_stats": dict(self.health_stats),
             "last_health_post_date": self.last_health_post_date,
+            "active_polls": dict(self.active_polls),
+            "posted_charts": list(self.posted_charts),
+            "posted_teammate_battles": list(self.posted_teammate_battles),
+            "last_channel_description": self.last_channel_description,
+            "description_permission_missing": bool(self.description_permission_missing),
+            "penalty_points": dict(self.penalty_points),
+            "last_penalty_summary_month": self.last_penalty_summary_month,
         }
 
     @classmethod
@@ -132,6 +147,13 @@ class BotState:
             source_status=dict(data.get("source_status") or {}),
             health_stats=dict(data.get("health_stats") or {}),
             last_health_post_date=data.get("last_health_post_date"),
+            active_polls=dict(data.get("active_polls") or {}),
+            posted_charts=list(data.get("posted_charts") or []),
+            posted_teammate_battles=list(data.get("posted_teammate_battles") or []),
+            last_channel_description=data.get("last_channel_description"),
+            description_permission_missing=bool(data.get("description_permission_missing", False)),
+            penalty_points=dict(data.get("penalty_points") or {}),
+            last_penalty_summary_month=data.get("last_penalty_summary_month"),
         )
 
 

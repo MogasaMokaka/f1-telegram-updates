@@ -10,6 +10,10 @@ import re
 import time
 from typing import Any
 
+from bot.extras import (
+    fetch_per_round_driver_standings,
+    fetch_season_all_races_and_qualis,
+)
 from bot.f1_data import (
     F1DataError,
     fetch_circuit_last_year_history,
@@ -41,15 +45,26 @@ from bot.formatter import (
 )
 from bot.openf1 import (
     OpenF1Error,
+    fetch_car_data as openf1_fetch_car_data,
     fetch_drivers as openf1_fetch_drivers,
     fetch_laps as openf1_fetch_laps,
+    fetch_location as openf1_fetch_location,
     fetch_pit_stops as openf1_fetch_pit_stops,
+    fetch_position as openf1_fetch_position,
     fetch_race_control as openf1_fetch_race_control,
     fetch_sessions as openf1_fetch_sessions,
     fetch_stints as openf1_fetch_stints,
     match_openf1_session,
 )
-from bot.openf1_hook import SESSION_DURATION_MIN, make_openf1_hook
+from bot.openf1_hook import (
+    SESSION_DURATION_MIN,
+    _fastest_valid_laps_by_driver,
+    _lap_time_window,
+    build_quali_speed_trace_png,
+    build_race_position_chart_png,
+    build_track_map_png,
+    make_openf1_hook,
+)
 from bot.runner import _prefix_post, _record_msg_id, run_poll
 from bot.state import (
     BotState,
@@ -63,12 +78,17 @@ from bot.telegram import (
     delete_message,
     edit_message_text,
     edit_rich_message,
+    get_chat_description,
     pin_chat_message,
     send_document,
     send_media_group,
     send_message,
+    send_photo,
+    send_poll,
     send_rich_message,
     send_sticker,
+    set_chat_description,
+    stop_poll,
     unpin_chat_message,
 )
 from bot.youtube import YouTubeError, YouTubeVideo, fetch_f1_youtube_videos
@@ -102,6 +122,7 @@ class ReplaySummary:
     entries: list[ReplayLogEntry] = field(default_factory=list)
     pinned_standings_id: int | None = None
     unpinned_ok: bool | None = None
+    description_restored_ok: bool | None = None
     errors: list[str] = field(default_factory=list)
 
 
@@ -164,15 +185,16 @@ def cleanup_replay(
 def _prefetch_openf1_for_event(
     season: int,
     target_event: dict[str, Any],
-) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
-    """Fetch OpenF1 sessions and session bundles once upfront for the replayed GP."""
+) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]], list[dict[str, Any]]]:
+    """Fetch OpenF1 sessions, session bundles, and circuit location once upfront for the replayed GP."""
     try:
         sessions = openf1_fetch_sessions(season)
     except OpenF1Error as exc:
         logger.warning("Could not fetch OpenF1 sessions for %s: %s", season, exc)
-        return [], {}
+        return [], {}, []
 
     bundles: dict[int, dict[str, Any]] = {}
+    track_location_pts: list[dict[str, Any]] = []
     for sess_key, iso_val in (target_event.get("sessions") or {}).items():
         start_utc, has_t = _parse_iso_utc(iso_val)
         if not start_utc or not has_t:
@@ -188,14 +210,39 @@ def _prefetch_openf1_for_event(
             }
             if sess_key in ("fp1", "fp2", "fp3"):
                 bundle["laps"] = openf1_fetch_laps(sk)
+            if sess_key == "qualifying":
+                q_laps = openf1_fetch_laps(sk)
+                bundle["laps"] = q_laps
+                ranked = _fastest_valid_laps_by_driver(q_laps)
+                car_data_map: dict[int, list[dict[str, Any]]] = {}
+                for lap in ranked[:2]:
+                    win = _lap_time_window(lap)
+                    if win:
+                        dnum = int(lap["driver_number"])
+                        try:
+                            car_data_map[dnum] = openf1_fetch_car_data(sk, dnum, win[0], win[1])
+                        except OpenF1Error:
+                            pass
+                bundle["car_data"] = car_data_map
+                if ranked and not track_location_pts:
+                    win0 = _lap_time_window(ranked[0], pad_seconds=1.5)
+                    if win0:
+                        try:
+                            track_location_pts = openf1_fetch_location(
+                                sk, int(ranked[0]["driver_number"]), win0[0], win0[1]
+                            )
+                        except OpenF1Error:
+                            pass
             if sess_key in ("gp", "sprint"):
+                bundle["laps"] = openf1_fetch_laps(sk)
+                bundle["position"] = openf1_fetch_position(sk)
                 bundle["stints"] = openf1_fetch_stints(sk)
                 bundle["pit"] = openf1_fetch_pit_stops(sk)
             bundles[sk] = bundle
         except OpenF1Error as exc:
             logger.warning("OpenF1 partial fetch failed for %s (key=%s): %s", sess_key, sk, exc)
 
-    return sessions, bundles
+    return sessions, bundles, track_location_pts
 
 
 def run_replay(
@@ -288,10 +335,22 @@ def run_replay(
             except F1DataError:
                 weather_data = None
 
-    # Pre-fetch OpenF1 data for all sessions of this GP
-    openf1_sessions, openf1_bundles = (
-        _prefetch_openf1_for_event(season, target_event) if target_event else ([], {})
+    # Pre-fetch OpenF1 data for all sessions of this GP (+ track map location)
+    openf1_sessions, openf1_bundles, track_location_pts = (
+        _prefetch_openf1_for_event(season, target_event) if target_event else ([], {}, [])
     )
+
+    # Pre-fetch Jolpica per-round standings (progression chart) & full season races/qualis (teammate battles)
+    per_round_standings = fetch_per_round_driver_standings(season, target_round)
+    try:
+        season_races_all, season_qualis_all = fetch_season_all_races_and_qualis(season, target_round)
+    except F1DataError:
+        season_races_all, season_qualis_all = [], []
+
+    # Save current real channel description so we restore it at the end of a live replay
+    original_channel_desc: str | None = None
+    if not dry_run:
+        original_channel_desc = get_chat_description()
 
     all_fia_docs: list[tuple[datetime, FIADocument]] = []
     try:
@@ -387,6 +446,22 @@ def run_replay(
         _pace()
         return send_sticker(file_id, **kwargs)
 
+    def _paced_send_photo(photo_bytes: bytes, **kwargs: Any) -> SendResult:
+        _pace()
+        return send_photo(photo_bytes, **kwargs)
+
+    def _paced_send_poll(question: str, options: list[str], **kwargs: Any) -> SendResult:
+        _pace()
+        return send_poll(question, options, **kwargs)
+
+    def _paced_stop_poll(message_id: int) -> SendResult:
+        _pace()
+        return stop_poll(message_id)
+
+    def _paced_set_desc(description: str) -> SendResult:
+        _pace()
+        return set_chat_description(description)
+
     pdf_cache: dict[str, tuple[bytes, str]] = {}
 
     def _cached_download(url: str) -> tuple[bytes, str]:
@@ -398,6 +473,7 @@ def run_replay(
         send_rich_fn=_paced_send_rich,
         send_plain_fn=_paced_send_plain,
         send_media_group_fn=_paced_send_media_group,
+        send_photo_fn=_paced_send_photo,
         download_pdf_fn=_cached_download,
         sessions_cache=openf1_sessions,
         session_data_cache=openf1_bundles,
@@ -499,6 +575,34 @@ def run_replay(
             send_doc_fn=_paced_send_doc,
             send_media_group_fn=_paced_send_media_group,
             send_sticker_fn=_paced_send_sticker,
+            send_photo_fn=_paced_send_photo,
+            send_poll_fn=_paced_send_poll,
+            stop_poll_fn=_paced_stop_poll,
+            set_chat_description_fn=_paced_set_desc,
+            build_position_chart_fn=lambda yr, st, gn, is_sprint=False: build_race_position_chart_png(
+                yr,
+                st,
+                gn,
+                is_sprint=is_sprint,
+                sessions_cache=openf1_sessions,
+                session_data_cache=openf1_bundles,
+            ),
+            build_quali_speed_chart_fn=lambda yr, st, gn: build_quali_speed_trace_png(
+                yr,
+                st,
+                gn,
+                sessions_cache=openf1_sessions,
+                session_data_cache=openf1_bundles,
+            ),
+            build_track_map_fn=lambda gn, cid, yr: build_track_map_png(
+                gn,
+                cid,
+                yr,
+                sessions_cache=openf1_sessions,
+                location_cache=track_location_pts or None,
+            ),
+            fetch_per_round_standings_fn=lambda yr, rnd: per_round_standings,
+            fetch_season_races_qualis_fn=lambda yr, rnd: (season_races_all, season_qualis_all),
             openf1_hook_fn=openf1_hook,
         )
 
@@ -561,7 +665,7 @@ def run_replay(
         step_minutes = 5 if cur_utc.weekday() in (4, 5, 6) else 15
         cur_utc += timedelta(minutes=step_minutes)
 
-    # 5. Unpin the replay standings message at the end of a live replay
+    # 5. Unpin the replay standings message & restore original channel description at the end of a live replay
     if not dry_run and summary.pinned_standings_id is not None:
         _pace()
         unpin_res = unpin_chat_message(summary.pinned_standings_id)
@@ -570,6 +674,13 @@ def run_replay(
             summary.errors.append(
                 f"Failed to unpin replay standings #{summary.pinned_standings_id}: {unpin_res.error}"
             )
+
+    if not dry_run and original_channel_desc is not None:
+        _pace()
+        rest_res = set_chat_description(original_channel_desc)
+        summary.description_restored_ok = rest_res.ok
+        if not rest_res.ok:
+            summary.errors.append(f"Failed to restore original channel description: {rest_res.error}")
 
     return summary
 
@@ -609,6 +720,63 @@ def _advance_dry_run_state(
         state.last_health_post_date = now_eat.strftime("%Y-%m-%d")
     if "starting_grid" in types:
         state.posted_grids.append(f"{season}-R{target_round}-race")
+    if "teammate_battles" in types:
+        tb_k = f"{season}-R{target_round}"
+        if tb_k not in state.posted_teammate_battles:
+            state.posted_teammate_battles.append(tb_k)
+    if "quali_speed_chart" in types:
+        ck = f"{season}-R{target_round}-quali-speed-chart"
+        if ck not in state.posted_charts:
+            state.posted_charts.append(ck)
+    if "race_position_chart" in types:
+        ck = f"{season}-R{target_round}-gp-pos-chart"
+        if ck not in state.posted_charts:
+            state.posted_charts.append(ck)
+    if "championship_progression_chart" in types:
+        ck = f"{season}-R{target_round}-points-chart"
+        if ck not in state.posted_charts:
+            state.posted_charts.append(ck)
+    if "tyre_strategy_chart" in types:
+        ck = f"{season}-R{target_round}-gp-strat-chart"
+        if ck not in state.posted_charts:
+            state.posted_charts.append(ck)
+
+    for p in report.planned_posts:
+        if p.post_type == "channel_description":
+            state.last_channel_description = p.text
+        elif p.post_type == "poll_winner":
+            race_dt = None
+            for ev in active_cal.get("events", []):
+                if ev.get("round") == target_round:
+                    race_dt, _ = _parse_iso_utc((ev.get("sessions") or {}).get("gp"))
+            close_iso = (race_dt or (sim_now + timedelta(hours=24))).strftime("%Y-%m-%dT%H:%M:%SZ")
+            state.active_polls[f"{season}-R{target_round}-winner"] = {
+                "message_id": 950,
+                "close_at_utc": close_iso,
+                "kind": "winner",
+                "closed": False,
+            }
+        elif p.post_type == "poll_dotd":
+            days_to_mon = (7 - now_eat.date().weekday()) % 7 or 7
+            nxt_mon = now_eat.date() + timedelta(days=days_to_mon)
+            close_iso = datetime(nxt_mon.year, nxt_mon.month, nxt_mon.day, 6, 0, tzinfo=timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            state.active_polls[f"{season}-R{target_round}-dotd"] = {
+                "message_id": 951,
+                "close_at_utc": close_iso,
+                "kind": "dotd",
+                "closed": False,
+                "announced": False,
+            }
+        elif p.post_type == "stop_poll_winner":
+            pk = f"{season}-R{target_round}-winner"
+            if pk in state.active_polls:
+                state.active_polls[pk]["closed"] = True
+        elif p.post_type == "stop_poll_dotd":
+            pk = f"{season}-R{target_round}-dotd"
+            if pk in state.active_polls:
+                state.active_polls[pk]["closed"] = True
 
     for v in visible_yt:
         if v.video_id not in state.posted_youtube_videos:

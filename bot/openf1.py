@@ -97,6 +97,65 @@ def fetch_pit_stops(session_key: int, *, session: requests.Session | None = None
     return _get_json("pit", {"session_key": session_key}, session=session)
 
 
+def fetch_position(session_key: int, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+    return _get_json("position", {"session_key": session_key}, session=session)
+
+
+def fetch_car_data(
+    session_key: int,
+    driver_number: int,
+    date_start: str,
+    date_end: str,
+    *,
+    session: requests.Session | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch OpenF1 /car_data filtered to a single driver's fastest lap time window."""
+    # OpenF1 uses date>= and date<= query parameters
+    url = f"{OPENF1_BASE_URL}/car_data"
+    client = session or requests
+    if session is None:
+        _rate_limit()
+    try:
+        resp = client.get(
+            f"{url}?session_key={session_key}&driver_number={driver_number}&date>={date_start}&date<={date_end}",
+            timeout=DEFAULT_TIMEOUT,
+            headers={"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"},
+        )
+        if not resp.ok:
+            raise OpenF1Error(f"OpenF1 HTTP {resp.status_code} for car_data")
+        data = resp.json()
+        return data if isinstance(data, list) else []
+    except (requests.RequestException, ValueError) as exc:
+        raise OpenF1Error(f"OpenF1 car_data error: {exc}") from exc
+
+
+def fetch_location(
+    session_key: int,
+    driver_number: int,
+    date_start: str,
+    date_end: str,
+    *,
+    session: requests.Session | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch OpenF1 /location coordinates for one driver's fastest lap."""
+    url = f"{OPENF1_BASE_URL}/location"
+    client = session or requests
+    if session is None:
+        _rate_limit()
+    try:
+        resp = client.get(
+            f"{url}?session_key={session_key}&driver_number={driver_number}&date>={date_start}&date<={date_end}",
+            timeout=DEFAULT_TIMEOUT,
+            headers={"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"},
+        )
+        if not resp.ok:
+            raise OpenF1Error(f"OpenF1 HTTP {resp.status_code} for location")
+        data = resp.json()
+        return data if isinstance(data, list) else []
+    except (requests.RequestException, ValueError) as exc:
+        raise OpenF1Error(f"OpenF1 location error: {exc}") from exc
+
+
 def match_openf1_session(
     sessions: list[dict[str, Any]],
     session_start_utc: datetime,

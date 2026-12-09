@@ -4,3 +4,4 @@ pytest
 tzdata
 pypdf
 beautifulsoup4
+matplotlib
