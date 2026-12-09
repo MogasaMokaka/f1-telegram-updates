@@ -43,6 +43,33 @@ class FIADocument:
     pdf_url: str
 
 
+def is_notable_fia_document(doc: FIADocument) -> bool:
+    """Return True if an FIA document should be posted to the channel.
+
+    Allowed categories:
+    - Stewards' decisions
+    - Penalties / infringements
+    - Summons
+    - Race director notes
+    - Final/provisional race, sprint, and qualifying classifications
+    """
+    t = doc.title.lower()
+
+    if any(kw in t for kw in ("decision", "infringement", "penalty", "penalties", "summons")):
+        return True
+
+    if "race director" in t and any(kw in t for kw in ("note", "notes", "event note")):
+        return True
+
+    if "classification" in t:
+        has_status = any(s in t for s in ("final", "provisional"))
+        has_session = any(s in t for s in ("race", "sprint", "qualifying"))
+        if has_status and has_session:
+            return True
+
+    return False
+
+
 def _esc(value: str) -> str:
     return html.escape(value, quote=False)
 

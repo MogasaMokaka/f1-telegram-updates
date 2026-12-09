@@ -31,6 +31,7 @@ from bot.formatter import (
     format_race_result_post,
     format_standings_post,
 )
+from bot.runner import RunReport, run_poll
 from bot.telegram import TelegramError, send_document, send_message, send_rich_message
 
 
@@ -94,6 +95,37 @@ def _print_dry_run(
         print(f"FIA SUMMARY REPLY #{idx} — {len(summary)} chars")
         print(summary)
         print()
+
+
+def _print_run_report(report: RunReport) -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    if report.is_baseline:
+        return
+
+    prefix = "[DRY-RUN] " if report.dry_run else ""
+    if not report.posts_sent and not report.fia_docs_sent and not report.fia_docs_skipped:
+        if report.keepalive_updated:
+            print(f"{prefix}No new updates. Weekly Monday keepalive updated last_run in state.json.")
+        else:
+            print(f"{prefix}No new updates. Nothing posted; state.json unchanged.")
+        return
+
+    if report.posts_sent:
+        print(f"{prefix}Posts ({len(report.posts_sent)}):")
+        for item in report.posts_sent:
+            print(f"  - {item}")
+    if report.fia_docs_sent:
+        print(f"{prefix}FIA documents ({len(report.fia_docs_sent)}):")
+        for item in report.fia_docs_sent:
+            print(f"  - {item}")
+    if report.fia_docs_skipped:
+        print(f"{prefix}FIA documents skipped (marked seen): {len(report.fia_docs_skipped)}")
+    if report.fia_docs_deferred:
+        print(f"{prefix}FIA documents deferred to next run: {report.fia_docs_deferred}")
+    if report.state_written:
+        print("state.json updated.")
 
 
 def _send_all(
@@ -170,25 +202,43 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
     parser = argparse.ArgumentParser(description="F1 Updates Telegram Bot.")
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument(
+    parser.add_argument(
+        "--run",
+        action="store_true",
+        help="Run one incremental polling pass (posts only what changed since state.json).",
+    )
+    parser.add_argument(
+        "--baseline",
+        action="store_true",
+        help="Record all current FIA docs, results, and calendar hash in state.json without posting.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Fetch live data and print formatted posts without sending.",
+        help="Print what would be posted without sending to Telegram or changing state.json.",
     )
-    group.add_argument(
+    parser.add_argument(
         "--send",
         action="store_true",
-        help="Fetch live data and send formatted posts to TELEGRAM_CHANNEL_ID.",
+        help="Send a full snapshot of formatted posts to TELEGRAM_CHANNEL_ID.",
     )
     parser.add_argument(
         "--fia-latest",
         type=int,
         default=0,
         metavar="N",
-        help="Also fetch (and send with --send) the N most recent official F1 FIA documents + summary replies.",
+        help="With --dry-run or --send, also include the N most recent official F1 FIA documents.",
     )
     args = parser.parse_args(argv)
+
+    if args.baseline:
+        report = run_poll(force_baseline=True, dry_run=args.dry_run)
+        return 1 if report.errors and not report.state_written and not args.dry_run else 0
+
+    if args.run:
+        report = run_poll(force_baseline=False, dry_run=args.dry_run)
+        _print_run_report(report)
+        return 0
 
     if not args.dry_run and not args.send:
         parser.print_help()

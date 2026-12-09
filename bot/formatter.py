@@ -793,3 +793,139 @@ def format_calendar_post(
         rich_html="\n".join(rich_parts),
         max_length=max_length,
     )
+
+
+def format_qualifying_result_post(
+    qualifying_data: dict[str, Any],
+    *,
+    max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
+) -> list[TelegramPost]:
+    """Format the latest qualifying results as native Rich HTML + <pre> fallback."""
+    races = qualifying_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    if not races:
+        return []
+
+    race = races[0]
+    season = race.get("season", "")
+    round_num = race.get("round", "")
+    race_name = race.get("raceName", "Grand Prix")
+    race_date = race.get("date", "")
+    results: list[dict[str, Any]] = race.get("QualifyingResults", [])
+    if not results:
+        return []
+
+    pre_rows: list[list[str]] = []
+    rich_rows: list[list[str]] = []
+    for item in results:
+        pos = str(item.get("position", "-"))
+        driver_code = _format_driver_code(item.get("Driver", {}))
+        driver_full = _format_driver_full_name(item.get("Driver", {}))
+        team_short = _short_team_name(str(item.get("Constructor", {}).get("name", "Unknown")))
+        q1 = str(item.get("Q1") or "—").strip() or "—"
+        q2 = str(item.get("Q2") or "—").strip() or "—"
+        q3 = str(item.get("Q3") or "—").strip() or "—"
+        best = q3 if q3 != "—" else (q2 if q2 != "—" else q1)
+        pre_rows.append([pos, driver_code, team_short, best])
+        rich_rows.append([pos, driver_full, team_short, q1, q2, q3])
+
+    pole_driver = _format_driver_full_name(results[0].get("Driver", {}))
+    pole_time = str(results[0].get("Q3") or results[0].get("Q2") or results[0].get("Q1") or "")
+    pole_line = f"⏱ <b>Pole Position:</b> {_esc(pole_driver)}" + (f" — {_esc(pole_time)}" if pole_time else "")
+
+    hdr, sep, row_lines = _format_table(["#", "Drv", "Team", "Best"], pre_rows, right_align={0})
+    blocks: list[_Block] = [
+        _TextBlock(
+            f"⏱ <b>{_esc(season)} {_esc(race_name)} — Qualifying</b>\n"
+            f"Round {_esc(round_num)}" + (f" • {_esc(race_date)}" if race_date else "")
+        ),
+        _TableBlock(
+            heading_html="<b>Qualifying Classification</b>",
+            header_line=hdr,
+            separator_line=sep,
+            row_lines=row_lines,
+        ),
+        _TextBlock(pole_line),
+    ]
+
+    rich_html = "\n".join(
+        [
+            f"<h1>⏱ {_esc(season)} {_esc(race_name)} — Qualifying</h1>",
+            f"<p>Round {_esc(round_num)}" + (f" • {_esc(race_date)}" if race_date else "") + "</p>",
+            _render_rich_table(["Pos", "Driver", "Team", "Q1", "Q2", "Q3"], rich_rows),
+            f"<p>{pole_line}</p>",
+        ]
+    )
+    return _split_blocks(blocks, post_type="qualifying_result", rich_html=rich_html, max_length=max_length)
+
+
+def format_sprint_result_post(
+    sprint_data: dict[str, Any],
+    *,
+    max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH,
+) -> list[TelegramPost]:
+    """Format the latest sprint race results as native Rich HTML + <pre> fallback."""
+    races = sprint_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    if not races:
+        return []
+
+    race = races[0]
+    season = race.get("season", "")
+    round_num = race.get("round", "")
+    race_name = race.get("raceName", "Grand Prix")
+    race_date = race.get("date", "")
+    results: list[dict[str, Any]] = race.get("SprintResults", [])
+    if not results:
+        return []
+
+    winner_laps: int | None = None
+    if str(results[0].get("laps", "")).isdigit():
+        winner_laps = int(results[0]["laps"])
+
+    pre_rows: list[list[str]] = []
+    rich_rows: list[list[str]] = []
+    for item in results:
+        pos = str(item.get("position", "-"))
+        driver_code = _format_driver_code(item.get("Driver", {}))
+        driver_full = _format_driver_full_name(item.get("Driver", {}))
+        team_short = _short_team_name(str(item.get("Constructor", {}).get("name", "Unknown")))
+        result_str = _format_result_status(item, winner_laps)
+        pts = str(item.get("points", "0"))
+        pre_rows.append([pos, driver_code, team_short, result_str])
+        rich_rows.append([pos, driver_full, team_short, result_str, pts])
+
+    podium_parts = [
+        f"{medal} {_esc(_format_driver_full_name(item.get('Driver', {})))}"
+        for medal, item in zip(PODIUM_MEDALS, results[:3])
+    ]
+    podium_line = "  ".join(podium_parts)
+
+    hdr, sep, row_lines = _format_table(["#", "Drv", "Team", "Time/Status"], pre_rows, right_align={0})
+    blocks: list[_Block] = [
+        _TextBlock(
+            f"⚡ <b>{_esc(season)} {_esc(race_name)} — Sprint Results</b>\n"
+            f"Round {_esc(round_num)}" + (f" • {_esc(race_date)}" if race_date else "")
+        ),
+        _TableBlock(
+            heading_html="<b>Sprint Classification</b>",
+            header_line=hdr,
+            separator_line=sep,
+            row_lines=row_lines,
+        ),
+    ]
+    if podium_line:
+        blocks.append(_TextBlock(podium_line))
+
+    rich_parts = [
+        f"<h1>⚡ {_esc(season)} {_esc(race_name)} — Sprint Results</h1>",
+        f"<p>Round {_esc(round_num)}" + (f" • {_esc(race_date)}" if race_date else "") + "</p>",
+        _render_rich_table(["Pos", "Driver", "Team", "Time/Status", "Pts"], rich_rows),
+    ]
+    if podium_line:
+        rich_parts.append(f"<p>{podium_line}</p>")
+
+    return _split_blocks(
+        blocks,
+        post_type="sprint_result",
+        rich_html="\n".join(rich_parts),
+        max_length=max_length,
+    )

@@ -277,6 +277,38 @@ def fetch_last_race_results(
     )
 
 
+def fetch_last_qualifying_results(
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    retries: int = DEFAULT_RETRIES,
+    session: requests.Session | None = None,
+) -> dict[str, Any]:
+    """Fetch the most recent qualifying session results."""
+    return _fetch_json(
+        "current/last/qualifying.json",
+        params={"limit": 100},
+        timeout=timeout,
+        retries=retries,
+        session=session,
+    )
+
+
+def fetch_last_sprint_results(
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    retries: int = DEFAULT_RETRIES,
+    session: requests.Session | None = None,
+) -> dict[str, Any]:
+    """Fetch the most recent sprint race results."""
+    return _fetch_json(
+        "current/last/sprint.json",
+        params={"limit": 100},
+        timeout=timeout,
+        retries=retries,
+        session=session,
+    )
+
+
 def fetch_driver_standings(
     *,
     timeout: int = DEFAULT_TIMEOUT,

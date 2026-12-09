@@ -1,0 +1,166 @@
+"""Persistent state management (state.json) with atomic writes."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+from typing import Any
+
+DEFAULT_STATE_PATH = Path(__file__).resolve().parent.parent / "state.json"
+
+
+@dataclass
+class BotState:
+    """Tracks what has already been posted to Telegram."""
+
+    posted_fia_docs: list[str] = field(default_factory=list)
+    last_race: dict[str, Any] | None = None
+    last_qualifying: dict[str, Any] | None = None
+    last_sprint: dict[str, Any] | None = None
+    calendar_hash: str | None = None
+    calendar_structure_hash: str | None = None
+    last_weekly_post_date: str | None = None
+    last_run: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "posted_fia_docs": list(self.posted_fia_docs),
+            "last_race": self.last_race,
+            "last_qualifying": self.last_qualifying,
+            "last_sprint": self.last_sprint,
+            "calendar_hash": self.calendar_hash,
+            "calendar_structure_hash": self.calendar_structure_hash,
+            "last_weekly_post_date": self.last_weekly_post_date,
+            "last_run": self.last_run,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BotState:
+        return cls(
+            posted_fia_docs=list(data.get("posted_fia_docs") or []),
+            last_race=data.get("last_race"),
+            last_qualifying=data.get("last_qualifying"),
+            last_sprint=data.get("last_sprint"),
+            calendar_hash=data.get("calendar_hash"),
+            calendar_structure_hash=data.get("calendar_structure_hash"),
+            last_weekly_post_date=data.get("last_weekly_post_date"),
+            last_run=data.get("last_run"),
+        )
+
+
+def load_state(path: Path = DEFAULT_STATE_PATH) -> BotState | None:
+    """Load BotState from state.json, or return None if the file does not exist."""
+    if not path.exists():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Invalid state file {path}: expected JSON object.")
+    return BotState.from_dict(raw)
+
+
+def save_state(state: BotState, path: Path = DEFAULT_STATE_PATH) -> None:
+    """Atomically write BotState to state.json (temp file + os.replace)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = json.dumps(state.to_dict(), indent=2, sort_keys=False) + "\n"
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".state_", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def make_round_ref(season: str | int | None, round_num: str | int | None) -> dict[str, Any] | None:
+    """Create a canonical {season, round} marker, or None if missing."""
+    if not season or round_num is None or str(round_num).strip() == "":
+        return None
+    s_str = str(season).strip()
+    r_str = str(round_num).strip()
+    if not r_str.isdigit():
+        return None
+    return {"season": s_str, "round": int(r_str)}
+
+
+def is_newer_round(candidate: dict[str, Any] | None, previous: dict[str, Any] | None) -> bool:
+    """Return True if candidate {season, round} is strictly newer than previous."""
+    if candidate is None:
+        return False
+    if previous is None:
+        return True
+    cand_key = (int(candidate["season"]) if str(candidate["season"]).isdigit() else 0, int(candidate["round"]))
+    prev_key = (int(previous["season"]) if str(previous["season"]).isdigit() else 0, int(previous["round"]))
+    return cand_key > prev_key
+
+
+def compute_calendar_hashes(calendar: dict[str, Any]) -> tuple[str, str]:
+    """Compute (full_hash, structure_hash) for a normalized calendar dict.
+
+    - full_hash covers season + all rounds + dates + session times + tbc.
+    - structure_hash covers season + round numbers + names + start/end dates
+      (detects added, removed, or moved rounds).
+    """
+    season = str(calendar.get("season") or "")
+    events = calendar.get("events") or []
+
+    full_payload = {
+        "season": season,
+        "events": [
+            {
+                "round": ev.get("round"),
+                "name": ev.get("name"),
+                "venue": ev.get("venue"),
+                "start_date": ev.get("start_date"),
+                "end_date": ev.get("end_date"),
+                "is_sprint": bool(ev.get("is_sprint")),
+                "tbc": bool(ev.get("tbc")),
+                "sessions": dict(sorted((ev.get("sessions") or {}).items())),
+            }
+            for ev in events
+        ],
+    }
+    structure_payload = {
+        "season": season,
+        "events": [
+            {
+                "round": ev.get("round"),
+                "name": ev.get("name"),
+                "start_date": ev.get("start_date"),
+                "end_date": ev.get("end_date"),
+            }
+            for ev in events
+        ],
+    }
+
+    full_hash = hashlib.sha256(
+        json.dumps(full_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    structure_hash = hashlib.sha256(
+        json.dumps(structure_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return full_hash, structure_hash
+
+
+def should_run_weekly_keepalive(state: BotState, now: datetime | None = None) -> bool:
+    """Return True once on Monday (UTC) if last_run is not already from today."""
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if now_utc.weekday() != 0:  # 0 = Monday
+        return False
+    today_str = now_utc.strftime("%Y-%m-%d")
+    if state.last_run and state.last_run.startswith(today_str):
+        return False
+    return True
