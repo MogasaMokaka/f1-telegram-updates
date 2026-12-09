@@ -161,6 +161,27 @@ def _send_telegram_posts(
     return True, False, logs
 
 
+def _apply_prefix_to_html(html_text: str, prefix: str) -> str:
+    if not prefix:
+        return html_text
+    # For Rich Message HTML starting with <h1> or <p>, insert prefix right inside the opening tag
+    for tag in ("<h1>", "<p>"):
+        if html_text.startswith(tag):
+            return f"{tag}{prefix}{html_text[len(tag):]}"
+    return f"{prefix}{html_text}"
+
+
+def _prefix_post(post: TelegramPost, prefix: str) -> TelegramPost:
+    if not prefix:
+        return post
+    return TelegramPost(
+        post_type=post.post_type,
+        text=_apply_prefix_to_html(post.text, prefix),
+        rich_html=_apply_prefix_to_html(post.rich_html, prefix) if post.rich_html else None,
+        disable_notification=post.disable_notification,
+    )
+
+
 def _update_pinned_standings(
     standings_post: TelegramPost,
     gp_name: str,
@@ -168,13 +189,15 @@ def _update_pinned_standings(
     report: RunReport,
     *,
     dry_run: bool,
+    message_prefix: str = "",
     send_rich_fn: Callable[..., SendResult],
     send_plain_fn: Callable[..., SendResult],
     edit_rich_fn: Callable[..., SendResult],
     pin_fn: Callable[..., SendResult],
 ) -> bool:
     """Update the single pinned standings message (edit in place or send+pin) + loud reply."""
-    reply_post = format_standings_update_reply(gp_name)
+    standings_post = _prefix_post(standings_post, message_prefix)
+    reply_post = _prefix_post(format_standings_update_reply(gp_name), message_prefix)
 
     if dry_run:
         action = (
@@ -248,6 +271,10 @@ def run_poll(
     dry_run: bool = False,
     now: datetime | None = None,
     initial_state_override: BotState | None = None,
+    message_prefix: str = "",
+    recorded_weather: bool = False,
+    allow_preview_on_date: date | None = None,
+    fia_max_remaining: int | None = None,
     # Injectable hooks for clean unit testing & simulation
     fetch_schedule_fn: Callable[[str | int], dict[str, Any]] = fetch_season_schedule,
     fetch_calendar_fn: Callable[[int], dict[str, Any]] = fetch_season_calendar,
@@ -382,18 +409,19 @@ def run_poll(
         """Send posts (or record in dry-run). Returns True if safe to mark posted."""
         if not posts:
             return False
+        prefixed = [_prefix_post(p, message_prefix) for p in posts]
         if dry_run:
-            for p in posts:
+            for p in prefixed:
                 notif = "SILENT" if p.disable_notification else "LOUD"
                 report.posts_sent.append(f"[DRY-RUN] {p.post_type} [{notif}] ({len(p.text)} chars)")
                 report.planned_posts.append(p)
             return True
         ok_to_mark, had_err, logs = _send_telegram_posts(
-            posts, rich_sender=send_rich_fn, plain_sender=send_plain_fn
+            prefixed, rich_sender=send_rich_fn, plain_sender=send_plain_fn
         )
         report.posts_sent.extend(logs)
         if had_err:
-            report.errors.append(f"Failed to send {posts[0].post_type}.")
+            report.errors.append(f"Failed to send {prefixed[0].post_type}.")
         return ok_to_mark
 
     active_events = (active_cal or {}).get("events") or []
@@ -478,7 +506,10 @@ def run_poll(
                         state_changed = True
 
     # 3. RACE WEEK PREVIEW (Monday of race week, first run after 06:00 EAT)
-    if now_eat.weekday() == 0 and now_eat.hour >= 6 and this_week_event is not None:
+    is_preview_day = (now_eat.weekday() == 0) or (
+        allow_preview_on_date is not None and today_eat == allow_preview_on_date
+    )
+    if is_preview_day and now_eat.hour >= 6 and this_week_event is not None:
         ev_round = this_week_event.get("round") or 0
         preview_key = f"{active_season}-R{ev_round}"
         if preview_key not in state.posted_previews:
@@ -607,7 +638,7 @@ def run_poll(
         if weather_key not in state.posted_weather and lat is not None and lon is not None and sd and ed:
             try:
                 w_data = fetch_weather_fn(float(lat), float(lon), str(sd), str(ed))
-                w_post = format_weather_post(this_week_event, w_data)
+                w_post = format_weather_post(this_week_event, w_data, recorded=recorded_weather)
                 if _emit_posts([w_post]):
                     state.posted_weather.append(weather_key)
                     state_changed = True
@@ -647,6 +678,7 @@ def run_poll(
                 state,
                 report,
                 dry_run=dry_run,
+                message_prefix=message_prefix,
                 send_rich_fn=send_rich_fn,
                 send_plain_fn=send_plain_fn,
                 edit_rich_fn=edit_rich_fn,
@@ -706,6 +738,9 @@ def run_poll(
     seen_set = set(state.posted_fia_docs)
     unseen_docs = [doc for doc in reversed(fia_docs) if doc.pdf_url not in seen_set]
     fia_posted_count = 0
+    step_cap = MAX_FIA_POSTS_PER_RUN
+    if fia_max_remaining is not None:
+        step_cap = min(step_cap, max(0, fia_max_remaining))
 
     for idx, doc in enumerate(unseen_docs):
         if not is_notable_fia_document(doc):
@@ -716,7 +751,7 @@ def run_poll(
                 state_changed = True
             continue
 
-        if fia_posted_count >= MAX_FIA_POSTS_PER_RUN:
+        if fia_posted_count >= step_cap:
             remaining_notable = sum(1 for d in unseen_docs[idx:] if is_notable_fia_document(d))
             report.fia_docs_deferred = remaining_notable
             break
@@ -725,6 +760,21 @@ def run_poll(
         if dry_run:
             notif = "LOUD" if loud else "SILENT"
             report.fia_docs_sent.append(f"[DRY-RUN] [{notif}] {doc.title} ({doc.grand_prix})")
+            caption_preview = _apply_prefix_to_html(format_document_caption(doc), message_prefix)
+            report.planned_posts.append(
+                TelegramPost(
+                    post_type="fia_document",
+                    text=caption_preview,
+                    disable_notification=not loud,
+                )
+            )
+            report.planned_posts.append(
+                TelegramPost(
+                    post_type="fia_summary_reply",
+                    text=_apply_prefix_to_html(f"Summary reply for: {doc.title}", message_prefix),
+                    disable_notification=not loud,
+                )
+            )
             fia_posted_count += 1
             continue
 
@@ -735,8 +785,10 @@ def run_poll(
             report.errors.append(str(exc))
             continue
 
-        caption = format_document_caption(doc)
-        summary = summarize_fia_pdf(doc, pdf_bytes)
+        caption = _apply_prefix_to_html(format_document_caption(doc), message_prefix)
+        if len(caption) >= 1024:
+            caption = caption[:1023] + "…"
+        summary = _apply_prefix_to_html(summarize_fia_pdf(doc, pdf_bytes), message_prefix)
         doc_res = send_doc_fn(pdf_bytes, filename, caption, disable_notification=not loud)
 
         if doc_res.ok:

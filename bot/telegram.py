@@ -268,6 +268,37 @@ def pin_chat_message(
     return _parse_telegram_response(response, used_rich=False)
 
 
+def unpin_chat_message(
+    message_id: int,
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> SendResult:
+    """Unpin a specific message in the Telegram channel."""
+    token, channel_id = _load_credentials()
+    url = f"{TELEGRAM_API_BASE}/bot{token}/unpinChatMessage"
+
+    payload: dict[str, Any] = {
+        "chat_id": channel_id,
+        "message_id": message_id,
+    }
+
+    client = session or requests
+    try:
+        response = client.post(url, json=payload, timeout=timeout)
+    except requests.Timeout:
+        return SendResult(
+            ok=False,
+            error=f"unpinChatMessage timed out after {timeout}s — delivery uncertain.",
+            delivery_uncertain=True,
+        )
+    except requests.RequestException as exc:
+        safe_msg = str(exc).replace(token, "[REDACTED]")
+        return SendResult(ok=False, error=f"Network error unpinning message: {safe_msg}")
+
+    return _parse_telegram_response(response, used_rich=False)
+
+
 def send_document(
     pdf_bytes: bytes,
     filename: str,

@@ -1164,15 +1164,18 @@ def format_race_week_preview_post(
 def format_weather_post(
     event: dict[str, Any],
     weather_data: dict[str, Any],
+    *,
+    recorded: bool = False,
 ) -> TelegramPost:
-    """Format a silent Thursday Fri-Sun weather forecast rich table from Open-Meteo."""
+    """Format a silent Thursday Fri-Sun weather rich table from Open-Meteo."""
     name = str(event.get("name") or "Grand Prix")
     venue = str(event.get("locality") or event.get("venue") or "")
     daily = weather_data.get("daily") or {}
     times = daily.get("time") or []
     t_max = daily.get("temperature_2m_max") or []
     t_min = daily.get("temperature_2m_min") or []
-    rain = daily.get("precipitation_probability_max") or []
+    rain_prob = daily.get("precipitation_probability_max") or []
+    rain_sum = daily.get("precipitation_sum") or []
     wind = daily.get("wind_speed_10m_max") or []
 
     rich_rows: list[list[str]] = []
@@ -1187,14 +1190,20 @@ def format_weather_post(
 
         hi = f"{round(t_max[idx])}°C" if idx < len(t_max) and t_max[idx] is not None else "—"
         lo = f"{round(t_min[idx])}°C" if idx < len(t_min) and t_min[idx] is not None else "—"
-        rn = f"{round(rain[idx])}%" if idx < len(rain) and rain[idx] is not None else "—"
+        if idx < len(rain_prob) and rain_prob[idx] is not None:
+            rn = f"{round(rain_prob[idx])}%"
+        elif idx < len(rain_sum) and rain_sum[idx] is not None:
+            rn = f"{rain_sum[idx]:.1f}mm"
+        else:
+            rn = "—"
         wd = f"{round(wind[idx])} km/h" if idx < len(wind) and wind[idx] is not None else "—"
         wd_short = f"{round(wind[idx])}k" if idx < len(wind) and wind[idx] is not None else "—"
 
         rich_rows.append([day_lbl, f"{hi} / {lo}", rn, wd])
         pre_rows.append([day_short, f"{hi}/{lo}", rn, wd_short])
 
-    title = f"🌦 <b>Weather Forecast — {_esc(name)}</b>"
+    heading_label = "Recorded weather" if recorded else "Weather Forecast"
+    title = f"🌦 <b>{heading_label} — {_esc(name)}</b>"
     subtitle = f"📍 {_esc(venue)}" if venue else ""
     hdr, sep, row_lines = _format_table(["Day", "Hi/Lo", "Rain", "Wind"], pre_rows)
 
@@ -1204,7 +1213,7 @@ def format_weather_post(
     ]
     rich_html = "\n".join(
         [
-            f"<h1>🌦 Weather Forecast — {_esc(name)}</h1>",
+            f"<h1>🌦 {heading_label} — {_esc(name)}</h1>",
             f"<p>{subtitle}</p>" if subtitle else "",
             _render_rich_table(["Day", "Max / Min", "Rain", "Wind"], rich_rows),
         ]

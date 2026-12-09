@@ -31,6 +31,7 @@ from bot.formatter import (
     format_race_result_post,
     format_standings_post,
 )
+from bot.replay import ReplaySummary, run_replay
 from bot.runner import RunReport, run_poll
 from bot.simulator import run_simulation
 from bot.telegram import TelegramError, send_document, send_message, send_rich_message
@@ -140,6 +141,26 @@ def _print_run_report(report: RunReport) -> None:
             print()
 
 
+def _print_replay_summary(summary: ReplaySummary) -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    mode = "DRY-RUN" if summary.dry_run else "LIVE"
+    print(f"=== REPLAY SUMMARY ({mode}) — {len(summary.entries)} entries ===")
+    for idx, entry in enumerate(summary.entries, start=1):
+        print(
+            f"{idx:2d}. [{entry.sim_time_eat}] {entry.post_type} [{entry.notification}] | "
+            f"{entry.first_line} | {entry.delivery}"
+        )
+    if not summary.dry_run:
+        print(f"\nPinned replay standings message_id: {summary.pinned_standings_id}")
+        print(f"Unpinned replay standings at end:   {summary.unpinned_ok}")
+    if summary.errors:
+        print(f"\nErrors ({len(summary.errors)}):")
+        for err in summary.errors:
+            print(f"  - {err}")
+
+
 def _send_all(
     posts: list[TelegramPost],
     fia_bundle: list[tuple[FIADocument, bytes, str, str, str]],
@@ -237,6 +258,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Simulate --run at the given ISO datetime using saved fixtures (--dry-run forced on).",
     )
     parser.add_argument(
+        "--replay",
+        nargs=2,
+        default=None,
+        metavar=("START_DATE", "END_DATE"),
+        help="Replay a historical race week (YYYY-MM-DD YYYY-MM-DD) in time order using state_replay.json.",
+    )
+    parser.add_argument(
         "--send",
         action="store_true",
         help="Send a full snapshot of formatted posts to TELEGRAM_CHANNEL_ID.",
@@ -249,6 +277,12 @@ def main(argv: list[str] | None = None) -> int:
         help="With --dry-run or --send, also include the N most recent official F1 FIA documents.",
     )
     args = parser.parse_args(argv)
+
+    if args.replay:
+        start_d, end_d = args.replay
+        summary = run_replay(start_d, end_d, dry_run=args.dry_run)
+        _print_replay_summary(summary)
+        return 1 if summary.errors and not args.dry_run else 0
 
     if args.simulate:
         report = run_simulation(args.simulate)

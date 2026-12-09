@@ -11,6 +11,7 @@ import requests
 BASE_URL = "https://api.jolpi.ca/ergast/f1"
 SPORTSTIMES_CALENDAR_URL = "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/{season}.json"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 DEFAULT_TIMEOUT = 10
 DEFAULT_RETRIES = 2
 RETRY_BACKOFF_SECONDS = 1.0
@@ -444,17 +445,21 @@ def fetch_open_meteo_weather(
     start_date: str,
     end_date: str,
     *,
+    historical: bool = False,
     timeout: int = DEFAULT_TIMEOUT,
     retries: int = DEFAULT_RETRIES,
     session: requests.Session | None = None,
 ) -> dict[str, Any]:
-    """Fetch daily Fri-Sun weather forecast from Open-Meteo (no API key required)."""
+    """Fetch daily Fri-Sun weather from Open-Meteo forecast or historical archive (no API key)."""
+    url = OPEN_METEO_ARCHIVE_URL if historical else OPEN_METEO_URL
     return _fetch_json_url(
-        OPEN_METEO_URL,
+        url,
         params={
             "latitude": lat,
             "longitude": lon,
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"
+            if not historical
+            else "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max",
             "timezone": "UTC",
             "start_date": start_date,
             "end_date": end_date,
@@ -464,3 +469,28 @@ def fetch_open_meteo_weather(
         session=session,
         require_mrdata=False,
     )
+
+
+def fetch_round_results(season: int | str, round_num: int | str) -> dict[str, Any]:
+    """Fetch race results for a specific season and round."""
+    return _fetch_json(f"{season}/{round_num}/results.json", params={"limit": 100})
+
+
+def fetch_round_qualifying(season: int | str, round_num: int | str) -> dict[str, Any]:
+    """Fetch qualifying results for a specific season and round."""
+    return _fetch_json(f"{season}/{round_num}/qualifying.json", params={"limit": 100})
+
+
+def fetch_round_sprint(season: int | str, round_num: int | str) -> dict[str, Any]:
+    """Fetch sprint results for a specific season and round."""
+    return _fetch_json(f"{season}/{round_num}/sprint.json", params={"limit": 100})
+
+
+def fetch_round_driver_standings(season: int | str, round_num: int | str) -> dict[str, Any]:
+    """Fetch driver championship standings after a specific season and round."""
+    return _fetch_json(f"{season}/{round_num}/driverstandings.json", params={"limit": 100})
+
+
+def fetch_round_constructor_standings(season: int | str, round_num: int | str) -> dict[str, Any]:
+    """Fetch constructor championship standings after a specific season and round."""
+    return _fetch_json(f"{season}/{round_num}/constructorstandings.json", params={"limit": 100})
