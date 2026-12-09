@@ -17,8 +17,8 @@ from bot.formatter import (
     _event_end_utc,
     _format_driver_code,
     _format_driver_full_name,
+    _full_team_name,
     _parse_iso_utc,
-    _short_team_name,
 )
 
 DEFAULT_SITE_DATA_DIR = Path(__file__).resolve().parent.parent / "site" / "data"
@@ -114,7 +114,7 @@ def compute_season_stats(
                 "driver_id": did,
                 "code": _format_driver_code(drv),
                 "name": _format_driver_full_name(drv),
-                "team": _short_team_name(team_name),
+                "team": _full_team_name(team_name),
                 "wins": 0,
                 "poles": 0,
                 "podiums": 0,
@@ -122,12 +122,12 @@ def compute_season_stats(
                 "points": pts_by_drv.get(did, 0.0),
             }
         else:
-            drv_stats[did]["team"] = _short_team_name(team_name)
+            drv_stats[did]["team"] = _full_team_name(team_name)
         return drv_stats[did]
 
     def _ensure_team(con: dict[str, Any]) -> dict[str, Any]:
         cid = str(con.get("constructorId") or "")
-        cname = _short_team_name(str(con.get("name") or cid or "Unknown"))
+        cname = _full_team_name(str(con.get("name") or cid or "Unknown"))
         if cid not in team_stats:
             team_stats[cid] = {
                 "constructor_id": cid,
@@ -217,7 +217,7 @@ def build_standings_export(
         for e in d_lists[0].get("DriverStandings", []):
             drv = e.get("Driver") or {}
             cons = e.get("Constructors") or []
-            team = _short_team_name(str(cons[-1].get("name") or "Unknown")) if cons else "Unknown"
+            team = _full_team_name(str(cons[-1].get("name") or "Unknown")) if cons else "Unknown"
             drivers_out.append(
                 {
                     "position": int(e["position"]) if str(e.get("position", "")).isdigit() else 0,
@@ -238,7 +238,7 @@ def build_standings_export(
                 {
                     "position": int(e["position"]) if str(e.get("position", "")).isdigit() else 0,
                     "constructor_id": str(con.get("constructorId") or ""),
-                    "name": _short_team_name(str(con.get("name") or "Unknown")),
+                    "name": _full_team_name(str(con.get("name") or "Unknown")),
                     "points": float(e.get("points") or 0),
                     "wins": int(e.get("wins") or 0),
                 }
@@ -281,7 +281,7 @@ def build_last_race_export(
                 "position_text": str(item.get("positionText") or ""),
                 "code": _format_driver_code(drv),
                 "name": _format_driver_full_name(drv),
-                "team": _short_team_name(str(con.get("name") or "Unknown")),
+                "team": _full_team_name(str(con.get("name") or "Unknown")),
                 "grid": int(item["grid"]) if str(item.get("grid", "")).isdigit() else 0,
                 "laps": int(item["laps"]) if str(item.get("laps", "")).isdigit() else 0,
                 "status": str(item.get("status") or ""),
@@ -303,7 +303,7 @@ def build_last_race_export(
                 "position": int(q["position"]) if str(q.get("position", "")).isdigit() else 0,
                 "code": _format_driver_code(q.get("Driver") or {}),
                 "name": _format_driver_full_name(q.get("Driver") or {}),
-                "team": _short_team_name(str((q.get("Constructor") or {}).get("name") or "")),
+                "team": _full_team_name(str((q.get("Constructor") or {}).get("name") or "")),
                 "q1": str(q.get("Q1") or ""),
                 "q2": str(q.get("Q2") or ""),
                 "q3": str(q.get("Q3") or ""),
@@ -323,7 +323,7 @@ def build_last_race_export(
                 "position": int(s["position"]) if str(s.get("position", "")).isdigit() else 0,
                 "code": _format_driver_code(s.get("Driver") or {}),
                 "name": _format_driver_full_name(s.get("Driver") or {}),
-                "team": _short_team_name(str((s.get("Constructor") or {}).get("name") or "")),
+                "team": _full_team_name(str((s.get("Constructor") or {}).get("name") or "")),
                 "status": str(s.get("status") or ""),
                 "time": str((s.get("Time") or {}).get("time") or ""),
                 "points": float(s.get("points") or 0),

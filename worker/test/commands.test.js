@@ -27,7 +27,7 @@ const MOCK_FILES = {
         driver_id: "max_verstappen",
         code: "VER",
         name: "Max Verstappen",
-        team: "Red Bull",
+        team: "Red Bull Racing",
         points: 341,
         wins: 5,
       },
@@ -178,48 +178,79 @@ test("parseCommand handles private, group @bot, args, and ignores other bots", (
   assert.equal(parseCommand("hello world"), null);
 });
 
-test("all 9 commands render expected content and rich HTML", async () => {
+test("all 9 commands render valid rich HTML payloads without thead/tbody or truncation", async () => {
   const fetchImpl = makeMockFetch();
   const nowMs = Date.parse("2027-03-10T11:30:00Z");
 
-  const start = await handleCommand("start", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(start.text, /Welcome to F1 Updates Bot/);
-  assert.match(start.text, /\/standings/);
+  const cases = [
+    ["start", ""],
+    ["help", ""],
+    ["standings", ""],
+    ["constructors", ""],
+    ["next", ""],
+    ["results", ""],
+    ["quali", ""],
+    ["calendar", ""],
+    ["driver", "ANT"],
+  ];
 
-  const help = await handleCommand("help", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(help.text, /\/constructors/);
+  const outputs = {};
+  for (const [cmd, args] of cases) {
+    const out = await handleCommand(cmd, args, TEST_ENV, { fetchImpl, nowMs });
+    assert.ok(out && typeof out.richHtml === "string" && out.richHtml.length > 0, `${cmd} missing richHtml`);
+    assert.doesNotMatch(out.richHtml, /<thead>|<tbody>/i, `${cmd} should not use thead/tbody`);
+    outputs[cmd] = out;
+  }
 
-  const standings = await handleCommand("standings", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(standings.text, /ANT/);
-  assert.match(standings.richHtml, /<table bordered striped>/);
-
-  const constructors = await handleCommand("constructors", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(constructors.text, /Mercedes/);
-  assert.match(constructors.richHtml, /736/);
-
-  const next = await handleCommand("next", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(next.text, /Bahrain Grand Prix/);
-  assert.match(next.text, /EAT/);
-  assert.match(next.text, /2d 0h 0m/);
-
-  const results = await handleCommand("results", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(results.text, /Abu Dhabi Grand Prix/);
-  assert.match(results.text, /Fastest Lap:.*Max Verstappen/);
-
-  const quali = await handleCommand("quali", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(quali.text, /1:22\.100/);
-
-  const cal = await handleCommand("calendar", "", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(cal.text, /2 remaining/);
-  assert.match(cal.text, /Saudi Arabian/);
-
-  const drv = await handleCommand("driver", "ANT", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(drv.text, /Andrea Kimi Antonelli/);
-  assert.match(drv.text, /P1 \(442 pts\)/);
-  assert.match(drv.text, /10/);
+  assert.match(outputs.start.richHtml, /Welcome to F1 Updates Bot/);
+  assert.match(outputs.help.richHtml, /\/constructors/);
+  assert.match(outputs.standings.richHtml, /Red Bull Racing/);
+  assert.match(outputs.standings.richHtml, /<table bordered striped>/);
+  assert.match(outputs.constructors.richHtml, /736/);
+  assert.match(outputs.next.richHtml, /Bahrain Grand Prix/);
+  assert.match(outputs.next.richHtml, /EAT/);
+  assert.match(outputs.next.richHtml, /2d 0h 0m/);
+  assert.match(outputs.results.richHtml, /Abu Dhabi Grand Prix/);
+  assert.match(outputs.results.richHtml, /Fastest Lap:.*Max Verstappen/);
+  assert.match(outputs.quali.richHtml, /1:22\.100/);
+  assert.match(outputs.calendar.richHtml, /2 remaining/);
+  assert.match(outputs.calendar.richHtml, /Saudi Arabian Grand Prix/);
+  assert.match(outputs.driver.richHtml, /Andrea Kimi Antonelli/);
+  assert.match(outputs.driver.richHtml, /P1 \(442 pts\)/);
 
   const missingDrv = await handleCommand("driver", "NOBODY", TEST_ENV, { fetchImpl, nowMs });
-  assert.match(missingDrv.text, /No driver found/);
+  assert.match(missingDrv.richHtml, /Driver Not Found/);
+});
+
+test("webhook sends rich_message as { html } object and does not fall back on success", async () => {
+  resetRateLimiter();
+  const calls = [];
+  const req = new Request("https://worker.test/", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": TEST_ENV.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      message: {
+        message_id: 20,
+        chat: { id: 12345, type: "private" },
+        from: { id: 888 },
+        text: "/calendar",
+      },
+    }),
+  });
+
+  const res = await handleWebhookRequest(req, TEST_ENV, {
+    fetchImpl: makeMockFetch(calls, false),
+    nowMs: Date.parse("2027-03-10T11:30:00Z"),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.endsWith("/sendRichMessage"));
+  assert.equal(typeof calls[0].body.rich_message, "object");
+  assert.equal(typeof calls[0].body.rich_message.html, "string");
+  assert.match(calls[0].body.rich_message.html, /<table bordered striped>/);
 });
 
 test("webhook rejects wrong method and invalid/missing secret token", async () => {

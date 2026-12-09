@@ -18,6 +18,7 @@ from bot.formatter_base import (
     _format_driver_code,
     _format_driver_full_name,
     _format_table,
+    _full_team_name,
     _parse_iso_utc,
     _render_rich_table,
     _short_team_name,
@@ -288,9 +289,11 @@ def format_starting_grid_post(
             pos = str(item.get("position", "-"))
             drv_full = _format_driver_full_name(item.get("Driver", {}))
             drv_code = _format_driver_code(item.get("Driver", {}))
-            team = _short_team_name(str(item.get("Constructor", {}).get("name", "Unknown")))
-            rich_rows.append([pos, drv_full, team])
-            pre_rows.append([pos, drv_code, team])
+            raw_team = str(item.get("Constructor", {}).get("name", "Unknown"))
+            team_short = _short_team_name(raw_team)
+            team_full = _full_team_name(raw_team)
+            rich_rows.append([pos, drv_full, team_full])
+            pre_rows.append([pos, drv_code, team_short])
         rich_table = _render_rich_table(["Pos", "Driver", "Team"], rich_rows)
         hdr, sep, pre_lines = _format_table(["#", "Drv", "Team"], pre_rows, right_align={0})
     else:
@@ -566,7 +569,9 @@ def format_qualifying_split_posts(
             pos = str(it.get("position", "-"))
             drv_code = _format_driver_code(it.get("Driver", {}))
             drv_full = _format_driver_full_name(it.get("Driver", {}))
-            team = _short_team_name(str(it.get("Constructor", {}).get("name", "Unknown")))
+            raw_team = str(it.get("Constructor", {}).get("name", "Unknown"))
+            team_short = _short_team_name(raw_team)
+            team_full = _full_team_name(raw_team)
             t_val = (
                 str(
                     it.get(time_key)
@@ -577,9 +582,9 @@ def format_qualifying_split_posts(
                 ).strip()
                 or "No time"
             )
-            pre_rows.append([pos, drv_code, team, t_val])
+            pre_rows.append([pos, drv_code, team_short, t_val])
             drv_display = f"🏁 {drv_full}" if (highlight_pole and idx == 0) else drv_full
-            rich_rows.append([pos, drv_display, team, t_val])
+            rich_rows.append([pos, drv_display, team_full, t_val])
 
         seg_label = f"{prefix}{seg_num} — {title_suffix}"
         hdr, sep, row_lines = _format_table(

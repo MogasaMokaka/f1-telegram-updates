@@ -10,6 +10,7 @@ from bot.formatter_base import (
     _Block,
     _esc,
     _format_table,
+    _full_team_name,
     _parse_iso_utc,
     _render_rich_table,
     _short_team_name,
@@ -34,12 +35,14 @@ def format_practice_results_post(
         pos = str(r["pos"])
         drv = str(r["driver"])
         code = str(r.get("code") or drv[:3].upper())
-        team = _short_team_name(str(r.get("team") or "Unknown"))
+        raw_team = str(r.get("team") or "Unknown")
+        team_short = _short_team_name(raw_team)
+        team_full = _full_team_name(raw_team)
         best = str(r["best_lap"])
         gap = str(r["gap"])
         laps = str(r["laps"])
-        rich_rows.append([pos, drv, team, best, gap, laps])
-        pre_rows.append([pos, code, team, best if pos == "1" else gap, laps])
+        rich_rows.append([pos, drv, team_full, best, gap, laps])
+        pre_rows.append([pos, code, team_short, best if pos == "1" else gap, laps])
 
     hdr, sep, pre_lines = _format_table(
         ["#", "Drv", "Team", "Time/Gap", "L"], pre_rows, right_align={0, 4}
@@ -185,11 +188,13 @@ def format_testing_day_post(
         pos = str(r["pos"])
         drv = str(r["driver"])
         code = str(r.get("code") or drv[:3].upper())
-        team = _short_team_name(str(r.get("team") or "Unknown"))
+        raw_team = str(r.get("team") or "Unknown")
+        team_short = _short_team_name(raw_team)
+        team_full = _full_team_name(raw_team)
         best = str(r["best_lap"])
         laps = str(r["laps"])
-        rich_rows.append([pos, drv, team, best, laps])
-        pre_rows.append([pos, code, team, best, laps])
+        rich_rows.append([pos, drv, team_full, best, laps])
+        pre_rows.append([pos, code, team_short, best, laps])
 
     title = f"🧪 Testing day {day_num} complete" + (f" ({season})" if season else "")
     hdr, sep, pre_lines = _format_table(
@@ -209,7 +214,7 @@ def format_testing_day_post(
             [
                 str(r["pos"]),
                 str(r["driver"]),
-                _short_team_name(str(r.get("team", ""))),
+                _full_team_name(str(r.get("team", ""))),
                 str(r["best_lap"]),
                 str(r["laps"]),
             ]

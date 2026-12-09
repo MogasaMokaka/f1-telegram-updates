@@ -17,7 +17,7 @@
       "driver_id": "max_verstappen",
       "code": "VER",
       "name": "Max Verstappen",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "wins": 5,
       "poles": 2,
       "podiums": 14,
@@ -83,7 +83,7 @@
       "driver_id": "hadjar",
       "code": "HAD",
       "name": "Isack Hadjar",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "wins": 0,
       "poles": 1,
       "podiums": 3,
@@ -290,7 +290,7 @@
     },
     {
       "constructor_id": "red_bull",
-      "name": "Red Bull",
+      "name": "Red Bull Racing",
       "wins": 5,
       "podiums": 17,
       "poles": 3,
@@ -379,5 +379,5 @@
       "points": 0.0
     }
   ],
-  "updated_at": "2026-12-09T20:25:16Z"
+  "updated_at": "2026-12-09T20:55:43Z"
 }

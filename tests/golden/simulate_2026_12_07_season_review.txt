@@ -9,7 +9,7 @@
   - [DRY-RUN] next_race [LOUD] (155 chars)
   - [DRY-RUN] calendar [LOUD] (885 chars)
   - [DRY-RUN] channel_description [SILENT] (🏎 F1 Updates · Next: Bahrain GP (Sprint) in 95d · Leader: ANT 442 pts)
-Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s(skipped) | total=0.53s
+Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s(skipped) | total=0.30s
 ========================================================================
 SIM/DRY POST #1 [monday_recap_countdown] [SILENT] — 486 chars
 ========================================================================
@@ -56,7 +56,7 @@ SIM/DRY POST #5 [season_review_constructors_chart] [SILENT] — 45 chars
 🏗 2026 Constructors' Championship Progression
 
 ========================================================================
-SIM/DRY POST #6 [season_review_stats] [SILENT] — 1051 chars | rich=3062 chars
+SIM/DRY POST #6 [season_review_stats] [SILENT] — 1058 chars | rich=3090 chars
 ========================================================================
 📊 <b>2026 Season Stats</b>
 
@@ -89,7 +89,7 @@ STR  0    0    0    0</pre>
 <b>Teams (Wins / Podiums / Poles)</b>
 <pre>Team          W  Pod  Pol
 ------------  -  ---  ---
-Red Bull      1    1    1
+Red Bull Rac  1    1    1
 Mercedes      0    1    0
 McLaren       0    1    0
 Ferrari       0    0    0
@@ -101,10 +101,10 @@ Williams      0    0    0
 Aston Martin  0    0    0
 Cadillac      0    0    0</pre>
 
-🏗 <b>Best Team:</b> Red Bull (1 wins, 1 podiums)
+🏗 <b>Best Team:</b> Red Bull Racing (1 wins, 1 podiums)
 
 ========================================================================
-SIM/DRY POST #7 [season_review_highlights] [SILENT] — 776 chars | rich=1625 chars
+SIM/DRY POST #7 [season_review_highlights] [SILENT] — 776 chars | rich=1632 chars
 ========================================================================
 🔍 <b>2026 Season Highlights</b>
 

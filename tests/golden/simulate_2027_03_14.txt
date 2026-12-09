@@ -6,9 +6,9 @@
   - [DRY-RUN] channel_description [SILENT] (🏎 F1 Updates · Next: Bahrain GP (Sprint) in 0d · Leader: ANT 442 pts)
 [DRY-RUN] FIA documents (1):
   - [DRY-RUN] [LOUD] Infringement - Car 12 & Car 99 - Track Limits (2027 Bahrain Grand Prix)
-Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s | total=0.02s
+Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s | total=0.00s
 ========================================================================
-SIM/DRY POST #1 [race_result] [LOUD] — 1122 chars | rich=2147 chars
+SIM/DRY POST #1 [race_result] [LOUD] — 1122 chars | rich=2161 chars
 ========================================================================
 🏁 <b>2027 Bahrain Grand Prix — Race Results</b>
 Round 1 • 2027-03-14
@@ -49,7 +49,7 @@ Bahrain International Circuit (Sakhir, Bahrain)
 📉 Top losers: LIN (-13), HAD (-7), BOR (-4)
 
 ========================================================================
-SIM/DRY POST #2 [standings] [LOUD] — 1341 chars | rich=3016 chars
+SIM/DRY POST #2 [standings] [LOUD] — 1341 chars | rich=3044 chars
 ========================================================================
 🏆 <b>2027 F1 Championship Standings — Round 1</b>
 

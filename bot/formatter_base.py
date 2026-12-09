@@ -140,6 +140,30 @@ def _esc(value: Any) -> str:
     return html.escape(str(value), quote=False)
 
 
+TEAM_FULL_NAMES: dict[str, str] = {
+    "RB F1 Team": "Racing Bulls",
+    "Racing Bulls": "Racing Bulls",
+    "Alpine F1 Team": "Alpine",
+    "Haas F1 Team": "Haas",
+    "Cadillac F1 Team": "Cadillac",
+    "Stake F1 Team Kick Sauber": "Kick Sauber",
+    "Red Bull": "Red Bull Racing",
+    "Red Bull Racing": "Red Bull Racing",
+}
+
+
+def _full_team_name(name: str) -> str:
+    """Return a clean, untruncated constructor name for Telegram Rich Tables."""
+    cleaned = name.strip()
+    if cleaned in TEAM_FULL_NAMES:
+        return TEAM_FULL_NAMES[cleaned]
+    for suffix in (" Formula 1 Team", " F1 Team"):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+            break
+    return cleaned or "Unknown"
+
+
 def _short_team_name(name: str) -> str:
     """Map constructor name to a mobile-friendly short name (<= 12 chars)."""
     cleaned = name.strip()

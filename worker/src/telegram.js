@@ -1,17 +1,18 @@
 /**
  * Telegram Bot API client for the Cloudflare Worker:
- * tries sendRichMessage first when richHtml is present, then falls back to plain HTML sendMessage.
+ * sends native Telegram Rich Messages (`rich_message: { html }`), falling back to plain HTML
+ * only on real API/network errors and logging every fallback.
  */
 
 const TELEGRAM_API_BASE = "https://api.telegram.org";
 
 /**
- * Send a response to a Telegram chat, using Rich Messages with automatic plain HTML fallback.
+ * Send a response to a Telegram chat, using Rich Messages with logged plain HTML fallback.
  * @param {object} env
  * @param {number|string} chatId
- * @param {{ text: string, richHtml?: string | null, replyToMessageId?: number | null }} payload
+ * @param {{ text: string, richHtml?: string | null, replyToMessageId?: number | null, command?: string }} payload
  * @param {typeof fetch} [fetchImpl]
- * @returns {Promise<{ ok: boolean, usedRich: boolean, messageId?: number, error?: string }>}
+ * @returns {Promise<{ ok: boolean, usedRich: boolean, messageId?: number, fallbackReason?: string, error?: string }>}
  */
 export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
   const token = env?.TELEGRAM_BOT_TOKEN;
@@ -22,7 +23,9 @@ export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
   const replyParams = payload.replyToMessageId
     ? { reply_parameters: { message_id: payload.replyToMessageId } }
     : {};
+  const cmdTag = payload.command ? `/${payload.command}` : "message";
 
+  let fallbackReason = null;
   if (payload.richHtml) {
     const richUrl = `${TELEGRAM_API_BASE}/bot${token}/sendRichMessage`;
     try {
@@ -31,18 +34,23 @@ export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           chat_id: chatId,
-          rich_message: payload.richHtml,
+          rich_message: { html: payload.richHtml },
           ...replyParams,
         }),
       });
-      if (res.ok) {
-        const body = await res.json().catch(() => ({}));
-        if (body.ok) {
-          return { ok: true, usedRich: true, messageId: body.result?.message_id };
-        }
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.ok) {
+        return { ok: true, usedRich: true, messageId: body.result?.message_id };
       }
-    } catch {
-      // Fall through to plain HTML fallback
+      fallbackReason = `HTTP ${res.status}: ${body.description || JSON.stringify(body)}`;
+      console.error(
+        `Rich message fallback used for ${cmdTag} (chat=${chatId}): ${fallbackReason}`
+      );
+    } catch (err) {
+      fallbackReason = String(err);
+      console.error(
+        `Rich message fallback used for ${cmdTag} (chat=${chatId}): ${fallbackReason}`
+      );
     }
   }
 
@@ -61,10 +69,25 @@ export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
     });
     const body = await res.json().catch(() => ({}));
     if (res.ok && body.ok) {
-      return { ok: true, usedRich: false, messageId: body.result?.message_id };
+      return {
+        ok: true,
+        usedRich: false,
+        messageId: body.result?.message_id,
+        ...(fallbackReason ? { fallbackReason } : {}),
+      };
     }
-    return { ok: false, usedRich: false, error: body.description || `HTTP ${res.status}` };
+    return {
+      ok: false,
+      usedRich: false,
+      error: body.description || `HTTP ${res.status}`,
+      ...(fallbackReason ? { fallbackReason } : {}),
+    };
   } catch (err) {
-    return { ok: false, usedRich: false, error: String(err) };
+    return {
+      ok: false,
+      usedRich: false,
+      error: String(err),
+      ...(fallbackReason ? { fallbackReason } : {}),
+    };
   }
 }

@@ -20,6 +20,7 @@ from bot.formatter import (
     _format_driver_code,
     _format_driver_full_name,
     _format_table,
+    _full_team_name,
     _render_rich_table,
     _short_team_name,
 )
@@ -205,6 +206,7 @@ def compute_teammate_battles(
         battles.append(
             {
                 "team": _short_team_name(cname),
+                "team_full": _full_team_name(cname),
                 "pair": f"{code_a} vs {code_b}",
                 "quali_h2h": f"{quali_a}–{quali_b}",
                 "race_h2h": f"{race_a}–{race_b}",
@@ -292,7 +294,8 @@ def format_teammate_battles_post(
         return None
 
     rich_rows = [
-        [b["team"], b["pair"], b["quali_h2h"], b["race_h2h"], b["points"]] for b in battles
+        [b.get("team_full") or b["team"], b["pair"], b["quali_h2h"], b["race_h2h"], b["points"]]
+        for b in battles
     ]
     pre_rows = [[b["team"][:10], b["pair"], b["quali_h2h"], b["race_h2h"]] for b in battles]
 

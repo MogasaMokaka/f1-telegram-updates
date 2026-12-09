@@ -16,7 +16,7 @@
       "driver_id": "max_verstappen",
       "code": "VER",
       "name": "Max Verstappen",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "points": 341.0,
       "wins": 5
     },
@@ -70,7 +70,7 @@
       "driver_id": "hadjar",
       "code": "HAD",
       "name": "Isack Hadjar",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "points": 130.0,
       "wins": 0
     },
@@ -79,7 +79,7 @@
       "driver_id": "lawson",
       "code": "LAW",
       "name": "Liam Lawson",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "points": 91.0,
       "wins": 0
     },
@@ -246,7 +246,7 @@
     {
       "position": 3,
       "constructor_id": "red_bull",
-      "name": "Red Bull",
+      "name": "Red Bull Racing",
       "points": 485.0,
       "wins": 5
     },
@@ -307,5 +307,5 @@
       "wins": 0
     }
   ],
-  "updated_at": "2026-12-09T20:25:16Z"
+  "updated_at": "2026-12-09T20:55:43Z"
 }

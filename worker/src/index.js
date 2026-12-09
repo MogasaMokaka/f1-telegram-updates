@@ -109,7 +109,12 @@ export async function handleWebhookRequest(
     await sendRichOrHtml(
       env,
       message.chat.id,
-      { text: reply.text, richHtml: reply.richHtml, replyToMessageId: replyTo },
+      {
+        text: reply.text,
+        richHtml: reply.richHtml,
+        replyToMessageId: replyTo,
+        command: parsed.command,
+      },
       fetchImpl
     );
   } catch (err) {

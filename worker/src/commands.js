@@ -76,11 +76,13 @@ function formatPreTable(headers, rows, rightAlign = new Set()) {
 }
 
 function renderRichTable(headers, rows) {
-  const ths = headers.map((h) => `<th>${esc(h)}</th>`).join("");
-  const trs = rows
-    .map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`)
-    .join("");
-  return `<table bordered striped><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+  const parts = ["<table bordered striped>"];
+  parts.push(`<tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>`);
+  for (const row of rows) {
+    parts.push(`<tr>${row.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`);
+  }
+  parts.push("</table>");
+  return parts.join("\n");
 }
 
 function formatDateRange(startYmd, endYmd) {
@@ -157,19 +159,23 @@ function handleStartOrHelp(isStart) {
   const intro = isStart
     ? "🏎 <b>Welcome to F1 Updates Bot!</b>\nAsk me for live-updated standings, results, schedules, and driver stats.\n\n"
     : "🏎 <b>F1 Updates Bot — Commands</b>\n\n";
-  const lines = [
-    "• /next — Next Grand Prix, EAT schedule &amp; countdown",
-    "• /standings — Drivers' Championship standings",
-    "• /constructors — Constructors' Championship standings",
-    "• /results — Last race top 10 &amp; fastest lap",
-    "• /quali — Last qualifying classification",
-    "• /calendar — Remaining rounds on the calendar",
-    "• /driver &lt;code or name&gt; — Season stats (e.g. <code>/driver ANT</code>)",
-    "• /help — Show this command list",
+  const cmdRows = [
+    ["/next", "Next Grand Prix, EAT schedule & countdown"],
+    ["/standings", "Drivers' Championship standings"],
+    ["/constructors", "Constructors' Championship standings"],
+    ["/results", "Last race top 10 & fastest lap"],
+    ["/quali", "Last qualifying classification"],
+    ["/calendar", "Remaining rounds on the calendar"],
+    ["/driver <code or name>", "Season stats (e.g. /driver ANT)"],
+    ["/help", "Show this command list"],
   ];
+  const lines = cmdRows.map(([cmd, desc]) => `• <code>${esc(cmd)}</code> — ${esc(desc)}`);
+  const richTitle = isStart
+    ? "<h1>🏎 Welcome to F1 Updates Bot!</h1>\n<p>Ask me for live-updated standings, results, schedules, and driver stats.</p>"
+    : "<h1>🏎 F1 Updates Bot — Commands</h1>";
   return {
     text: `${intro}${lines.join("\n")}`,
-    richHtml: null,
+    richHtml: `${richTitle}\n${renderRichTable(["Command", "Description"], cmdRows)}`,
   };
 }
 
@@ -177,7 +183,10 @@ async function handleStandings(env, fetchImpl) {
   const data = await fetchSiteJson(env, "standings.json", fetchImpl);
   const drivers = data?.drivers || [];
   if (!drivers.length) {
-    return { text: "🏆 <b>Drivers' Standings</b>\n\nNo standings available yet.", richHtml: null };
+    return {
+      text: "🏆 <b>Drivers' Standings</b>\n\nNo standings available yet.",
+      richHtml: "<h1>🏆 Drivers' Standings</h1>\n<p>No standings available yet.</p>",
+    };
   }
   const title = `🏆 ${data.season || ""} Drivers' Championship${data.round ? ` — Round ${data.round}` : ""}`;
   const preRows = drivers.map((d) => [
@@ -207,7 +216,7 @@ async function handleConstructors(env, fetchImpl) {
   if (!cons.length) {
     return {
       text: "🏗 <b>Constructors' Standings</b>\n\nNo standings available yet.",
-      richHtml: null,
+      richHtml: "<h1>🏗 Constructors' Standings</h1>\n<p>No standings available yet.</p>",
     };
   }
   const title = `🏗 ${data.season || ""} Constructors' Championship${data.round ? ` — Round ${data.round}` : ""}`;
@@ -236,7 +245,7 @@ async function handleNext(env, fetchImpl, nowMs) {
   if (!ev) {
     return {
       text: "🏁 <b>Next Grand Prix</b>\n\nNo upcoming event on the calendar yet.",
-      richHtml: null,
+      richHtml: "<h1>🏁 Next Grand Prix</h1>\n<p>No upcoming event on the calendar yet.</p>",
     };
   }
   const season = data.season ? `${data.season} ` : "";
@@ -287,7 +296,7 @@ async function handleNext(env, fetchImpl, nowMs) {
 
   return {
     text: bodyParts.join("\n"),
-    richHtml: richRows.length ? richParts.join("\n") : null,
+    richHtml: richParts.join("\n"),
   };
 }
 
@@ -295,7 +304,10 @@ async function handleResults(env, fetchImpl) {
   const data = await fetchSiteJson(env, "last_race.json", fetchImpl);
   const results = data?.results || [];
   if (!results.length) {
-    return { text: "🏁 <b>Last Race Results</b>\n\nNo race results available yet.", richHtml: null };
+    return {
+      text: "🏁 <b>Last Race Results</b>\n\nNo race results available yet.",
+      richHtml: "<h1>🏁 Last Race Results</h1>\n<p>No race results available yet.</p>",
+    };
   }
   const top10 = results.slice(0, 10);
   const title = `🏁 ${data.season || ""} ${data.race_name || "Grand Prix"} — Top 10`;
@@ -330,7 +342,7 @@ async function handleQuali(env, fetchImpl) {
   if (!quali.length) {
     return {
       text: "⏱ <b>Last Qualifying Results</b>\n\nNo qualifying results available yet.",
-      richHtml: null,
+      richHtml: "<h1>⏱ Last Qualifying Results</h1>\n<p>No qualifying results available yet.</p>",
     };
   }
   const title = `⏱ ${data.season || ""} ${data.race_name || "Grand Prix"} — Qualifying`;
@@ -359,7 +371,10 @@ async function handleCalendar(env, fetchImpl, nowMs) {
   const data = await fetchSiteJson(env, "calendar.json", fetchImpl);
   const events = data?.events || [];
   if (!events.length) {
-    return { text: "📅 <b>F1 Calendar</b>\n\nCalendar not available yet.", richHtml: null };
+    return {
+      text: "📅 <b>F1 Calendar</b>\n\nCalendar not available yet.",
+      richHtml: "<h1>📅 F1 Calendar</h1>\n<p>Calendar not available yet.</p>",
+    };
   }
   const remaining = events.filter((ev) => {
     const endStr = ev.end_date || ev.start_date;
@@ -394,7 +409,8 @@ async function handleDriver(env, args, fetchImpl) {
   if (!query) {
     return {
       text: "Usage: <code>/driver &lt;code or name&gt;</code>\nExample: <code>/driver VER</code> or <code>/driver Antonelli</code>",
-      richHtml: null,
+      richHtml:
+        "<h1>🏎 Driver Lookup</h1>\n<p>Usage: <code>/driver &lt;code or name&gt;</code> (e.g. <code>/driver VER</code> or <code>/driver Antonelli</code>)</p>",
     };
   }
   const [stats, standings] = await Promise.all([
@@ -411,7 +427,7 @@ async function handleDriver(env, args, fetchImpl) {
   if (!match) {
     return {
       text: `❓ No driver found matching "<b>${esc(args)}</b>". Try a 3-letter code like <code>/driver ANT</code> or surname like <code>/driver Hamilton</code>.`,
-      richHtml: null,
+      richHtml: `<h1>❓ Driver Not Found</h1>\n<p>No driver found matching <b>${esc(args)}</b>. Try <code>/driver ANT</code> or <code>/driver Hamilton</code>.</p>`,
     };
   }
 

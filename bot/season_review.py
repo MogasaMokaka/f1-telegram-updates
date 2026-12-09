@@ -286,7 +286,14 @@ def build_season_review_bundle(
     if battles:
         b_pre = [[b["team"][:10], b["pair"], b["quali_h2h"], b["race_h2h"]] for b in battles]
         b_rich = [
-            [b["team"], b["pair"], b["quali_h2h"], b["race_h2h"], b["points"]] for b in battles
+            [
+                b.get("team_full") or b["team"],
+                b["pair"],
+                b["quali_h2h"],
+                b["race_h2h"],
+                b["points"],
+            ]
+            for b in battles
         ]
         bh, bs, bl = _format_table(["Team", "Pair", "Q", "R"], b_pre)
         hl_plain.extend(

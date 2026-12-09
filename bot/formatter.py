@@ -84,6 +84,9 @@ from bot.formatter_base import (
     _format_table as _format_table,
 )
 from bot.formatter_base import (
+    _full_team_name as _full_team_name,
+)
+from bot.formatter_base import (
     _parse_iso_utc as _parse_iso_utc,
 )
 from bot.formatter_base import (
@@ -215,9 +218,10 @@ def format_race_result_post(
         driver_full = _format_driver_full_name(item.get("Driver", {}))
         team_raw = str(item.get("Constructor", {}).get("name", "Unknown"))
         team_short = _short_team_name(team_raw)
+        team_full = _full_team_name(team_raw)
         result_str = _format_result_status(item, winner_laps)
         pre_rows.append([pos, driver_code, team_short, result_str])
-        rich_rows.append([pos, driver_full, team_short, result_str])
+        rich_rows.append([pos, driver_full, team_full, result_str])
 
         fl = item.get("FastestLap")
         if isinstance(fl, dict) and str(fl.get("rank")) == "1":
@@ -346,10 +350,11 @@ def format_standings_post(
             constructors = entry.get("Constructors") or []
             raw_team = str(constructors[-1].get("name", "Unknown")) if constructors else "Unknown"
             team_short = _short_team_name(raw_team)
+            team_full = _full_team_name(raw_team)
             pts = str(entry.get("points", "0"))
             wins = str(entry.get("wins", "0"))
             d_pre_rows.append([pos, driver_code, team_short, pts, wins])
-            d_rich_rows.append([pos, driver_full, team_short, pts, wins])
+            d_rich_rows.append([pos, driver_full, team_full, pts, wins])
 
         d_hdr, d_sep, d_rows = _format_table(
             ["#", "Drv", "Team", "Pts", "W"],
@@ -375,11 +380,13 @@ def format_standings_post(
         c_rich_rows: list[list[str]] = []
         for entry in constructor_entries:
             pos = str(entry.get("position") or entry.get("positionText") or "-")
-            team_short = _short_team_name(str(entry.get("Constructor", {}).get("name", "Unknown")))
+            raw_team = str(entry.get("Constructor", {}).get("name", "Unknown"))
+            team_short = _short_team_name(raw_team)
+            team_full = _full_team_name(raw_team)
             pts = str(entry.get("points", "0"))
             wins = str(entry.get("wins", "0"))
             c_pre_rows.append([pos, team_short, pts, wins])
-            c_rich_rows.append([pos, team_short, pts, wins])
+            c_rich_rows.append([pos, team_full, pts, wins])
 
         c_hdr, c_sep, c_rows = _format_table(
             ["#", "Team", "Pts", "W"],
@@ -657,13 +664,15 @@ def format_qualifying_result_post(
         pos_int = int(pos) if pos.isdigit() else 99
         driver_code = _format_driver_code(item.get("Driver", {}))
         driver_full = _format_driver_full_name(item.get("Driver", {}))
-        team_short = _short_team_name(str(item.get("Constructor", {}).get("name", "Unknown")))
+        raw_team = str(item.get("Constructor", {}).get("name", "Unknown"))
+        team_short = _short_team_name(raw_team)
+        team_full = _full_team_name(raw_team)
         q1 = str(item.get("Q1") or item.get("SQ1") or "—").strip() or "—"
         q2 = str(item.get("Q2") or item.get("SQ2") or "—").strip() or "—"
         q3 = str(item.get("Q3") or item.get("SQ3") or "—").strip() or "—"
         best = q3 if q3 != "—" else (q2 if q2 != "—" else q1)
         pre_rows.append([pos, driver_code, team_short, best])
-        rich_rows.append([pos, driver_full, team_short, q1, q2, q3])
+        rich_rows.append([pos, driver_full, team_full, q1, q2, q3])
 
         if q2 == "—" and pos_int > 15:
             ko_q1.append(driver_full)
@@ -755,11 +764,13 @@ def format_sprint_result_post(
         pos = str(item.get("position", "-"))
         driver_code = _format_driver_code(item.get("Driver", {}))
         driver_full = _format_driver_full_name(item.get("Driver", {}))
-        team_short = _short_team_name(str(item.get("Constructor", {}).get("name", "Unknown")))
+        raw_team = str(item.get("Constructor", {}).get("name", "Unknown"))
+        team_short = _short_team_name(raw_team)
+        team_full = _full_team_name(raw_team)
         result_str = _format_result_status(item, winner_laps)
         pts = str(item.get("points", "0"))
         pre_rows.append([pos, driver_code, team_short, result_str])
-        rich_rows.append([pos, driver_full, team_short, result_str, pts])
+        rich_rows.append([pos, driver_full, team_full, result_str, pts])
 
     podium_parts = [
         f"{medal} {_esc(_format_driver_full_name(item.get('Driver', {})))}"

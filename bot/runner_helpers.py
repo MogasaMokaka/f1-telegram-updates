@@ -180,6 +180,40 @@ def _bump_health_post(state: BotState, *, silent: bool) -> None:
         stats["posts_loud"] = int(stats.get("posts_loud") or 0) + 1
 
 
+def notify_rich_fallback(
+    post_type: str,
+    reason: str | None,
+    state: BotState,
+    now_iso: str,
+    *,
+    send_plain_fn: Callable[..., SendResult],
+) -> None:
+    """Log rich-message fallback and send a silent status alert (max 1/hr per post type)."""
+    logger.warning("Rich message fallback used for %s: %s", post_type, reason or "unknown error")
+    err_key = f"rich_fallback:{post_type}"
+    try:
+        now_dt = datetime.fromisoformat(now_iso.replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        now_dt = datetime.now(UTC)
+
+    last_iso = state.error_alert_timestamps.get(err_key)
+    if last_iso:
+        try:
+            last_dt = datetime.fromisoformat(last_iso.replace("Z", "+00:00")).astimezone(UTC)
+            if (now_dt - last_dt).total_seconds() < 3600:
+                return
+        except ValueError:
+            pass
+
+    run_url = _github_run_url()
+    text = f"🛠 <b>Bot status:</b> rich message fallback used for <code>{post_type}</code>"
+    if run_url:
+        text += f"\n🔗 {run_url}"
+    alert_res = send_plain_fn(text, disable_notification=True)
+    if alert_res.ok or alert_res.delivery_uncertain:
+        state.error_alert_timestamps[err_key] = now_iso
+
+
 def _send_telegram_posts(
     posts: list[TelegramPost],
     state: BotState,
@@ -211,6 +245,14 @@ def _send_telegram_posts(
             _bump_health_post(state, silent=post.disable_notification)
             last_msg_id = res.message_id
             logs.append(f"{post.post_type} [{mode}/{notif}] (message_id={res.message_id})")
+            if post.rich_html and not res.used_rich and res.fallback_reason:
+                notify_rich_fallback(
+                    post.post_type,
+                    res.fallback_reason,
+                    state,
+                    now_iso,
+                    send_plain_fn=plain_sender,
+                )
         elif res.delivery_uncertain:
             record_source_health(state, "telegram", False, now_iso)
             logger.warning("Delivery uncertain for %s: %s", post.post_type, res.error)
@@ -288,6 +330,14 @@ def _update_pinned_standings_with_title(
             record_source_health(state, "telegram", True, now_iso)
             mode = "RICH" if edit_res.used_rich else "FALLBACK"
             report.posts_sent.append(f"standings [EDITED/{mode}] (message_id={pinned_id})")
+            if standings_post.rich_html and not edit_res.used_rich and edit_res.fallback_reason:
+                notify_rich_fallback(
+                    "standings",
+                    edit_res.fallback_reason,
+                    state,
+                    now_iso,
+                    send_plain_fn=send_plain_fn,
+                )
         elif edit_res.delivery_uncertain:
             report.posts_sent.append(
                 f"standings [EDIT DELIVERY UNCERTAIN] (message_id={pinned_id})"

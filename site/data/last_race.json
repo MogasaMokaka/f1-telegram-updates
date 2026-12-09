@@ -15,7 +15,7 @@
       "position_text": "1",
       "code": "VER",
       "name": "Max Verstappen",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "grid": 4,
       "laps": 58,
       "status": "Finished",
@@ -106,7 +106,7 @@
       "position_text": "8",
       "code": "HAD",
       "name": "Isack Hadjar",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "grid": 1,
       "laps": 58,
       "status": "Finished",
@@ -302,7 +302,7 @@
       "position": 1,
       "code": "HAD",
       "name": "Isack Hadjar",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "q1": "1:24.544",
       "q2": "1:24.110",
       "q3": "1:23.956"
@@ -329,7 +329,7 @@
       "position": 4,
       "code": "VER",
       "name": "Max Verstappen",
-      "team": "Red Bull",
+      "team": "Red Bull Racing",
       "q1": "1:24.635",
       "q2": "1:24.171",
       "q3": "1:24.164"
@@ -498,5 +498,5 @@
     }
   ],
   "sprint": null,
-  "updated_at": "2026-12-09T20:16:00Z"
+  "updated_at": "2026-12-09T20:55:43Z"
 }
