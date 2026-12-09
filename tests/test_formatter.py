@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime, timezone
+import html
 import json
 from pathlib import Path
 import re
@@ -13,7 +14,11 @@ import pytest
 from bot.formatter import (
     F1_RESULTS_URL,
     F1_SCHEDULE_URL,
+    JOLPICA_SITE_URL,
+    MAX_PRE_LINE_WIDTH,
     InlineButton,
+    _format_driver_code,
+    _short_team_name,
     format_next_race_post,
     format_race_result_post,
     format_standings_post,
@@ -51,23 +56,64 @@ def next_season_schedule() -> dict:
     return _load_fixture("next_season_schedule.json")
 
 
+def _extract_pre_lines(html_text: str) -> list[str]:
+    """Extract every line inside all <pre>...</pre> blocks."""
+    lines: list[str] = []
+    for block in re.findall(r"<pre>(.*?)</pre>", html_text, flags=re.DOTALL):
+        lines.extend(block.splitlines())
+    return lines
+
+
 def _extract_pre_data_rows(html_text: str) -> list[str]:
     """Extract all data rows (excluding header & separator lines) from <pre> blocks."""
     rows: list[str] = []
     for block in re.findall(r"<pre>(.*?)</pre>", html_text, flags=re.DOTALL):
         lines = [line for line in block.splitlines() if line.strip()]
-        # Skip header line and dashed separator line
         if len(lines) >= 2:
             rows.extend(lines[2:])
     return rows
 
 
-def test_race_result_post_matches_source_totals_and_details(last_race_results: dict) -> None:
+def test_all_pre_lines_are_at_most_34_chars(
+    last_race_results: dict,
+    driver_standings: dict,
+    constructor_standings: dict,
+    current_schedule: dict,
+) -> None:
+    all_posts = []
+    all_posts.extend(format_race_result_post(last_race_results))
+    all_posts.extend(format_standings_post(driver_standings, constructor_standings, as_of_date="2026-12-09"))
+    all_posts.extend(format_next_race_post(current_schedule, now=datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)))
+    all_posts.extend(format_next_race_post(current_schedule, now=datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)))
+
+    pre_lines: list[str] = []
+    for post in all_posts:
+        pre_lines.extend(_extract_pre_lines(post.text))
+
+    assert len(pre_lines) > 0
+    for line in pre_lines:
+        visible = html.unescape(line)
+        assert len(visible) <= MAX_PRE_LINE_WIDTH, f"Line exceeds 34 chars ({len(visible)}): {visible!r}"
+
+
+def test_driver_code_fallback_and_short_team_names() -> None:
+    assert _format_driver_code({"code": "VER", "familyName": "Verstappen"}) == "VER"
+    assert _format_driver_code({"familyName": "Antonelli"}) == "ANT"
+    assert _format_driver_code({"code": "", "familyName": "De Vries"}) == "DEV"
+
+    assert _short_team_name("Alpine F1 Team") == "Alpine"
+    assert _short_team_name("Haas F1 Team") == "Haas"
+    assert _short_team_name("RB F1 Team") == "Racing Bulls"
+    assert _short_team_name("Cadillac F1 Team") == "Cadillac"
+    assert len(_short_team_name("Very Long Custom Motorsport Team")) <= 12
+
+
+def test_race_result_post_matches_source_totals_and_podium(last_race_results: dict) -> None:
     posts = format_race_result_post(last_race_results)
     assert len(posts) >= 1
     for post in posts:
         assert len(post.text) < 4096
-        assert any(b.text == "Source: Jolpica" for b in post.buttons)
+        assert any(b.text == "Data: Jolpica" and b.url == JOLPICA_SITE_URL for b in post.buttons)
         assert any(b.url == F1_RESULTS_URL for b in post.buttons)
 
     combined = "\n".join(p.text for p in posts)
@@ -77,15 +123,15 @@ def test_race_result_post_matches_source_totals_and_details(last_race_results: d
     assert race["raceName"] in combined
     assert race["date"] in combined
 
-    # All drivers from source appear in the table and row count matches total
     table_rows = _extract_pre_data_rows(combined)
     assert len(table_rows) == len(source_results) == int(last_race_results["MRData"]["total"])
 
     for result in source_results:
-        driver = result["Driver"]
-        full_name = f"{driver['givenName']} {driver['familyName']}"
-        assert full_name in combined
-        assert result["Constructor"]["name"] in combined
+        assert _format_driver_code(result["Driver"]) in combined
+        assert _short_team_name(result["Constructor"]["name"]) in combined
+
+    # Podium line with full names under result table
+    assert "🥇 Max Verstappen  🥈 Oscar Piastri  🥉 Andrea Kimi Antonelli" in combined
 
     # DNFs are marked
     dnf_count = sum(1 for r in source_results if r.get("positionText") == "R")
@@ -110,7 +156,7 @@ def test_standings_post_matches_source_totals(
     for post in posts:
         assert len(post.text) < 4096
         assert post.text.count("<pre>") == post.text.count("</pre>")
-        assert any(b.text == "Source: Jolpica" for b in post.buttons)
+        assert any(b.text == "Data: Jolpica" and b.url == JOLPICA_SITE_URL for b in post.buttons)
         assert any(b.text == "F1 Standings" and b.url == F1_RESULTS_URL for b in post.buttons)
 
     combined = "\n".join(p.text for p in posts)
@@ -129,18 +175,15 @@ def test_standings_post_matches_source_totals(
     assert len(source_constructors) == int(constructor_standings["MRData"]["total"])
 
     for entry in source_drivers:
-        d = entry["Driver"]
-        name = f"{d['givenName']} {d['familyName']}"
-        assert name in combined
+        assert _format_driver_code(entry["Driver"]) in combined
         assert str(entry["points"]) in combined
 
     for entry in source_constructors:
-        assert entry["Constructor"]["name"] in combined
+        assert _short_team_name(entry["Constructor"]["name"]) in combined
         assert str(entry["points"]) in combined
 
 
 def test_next_race_post_mid_season_sprint_weekend_utc_and_eat(current_schedule: dict) -> None:
-    # Right after Round 1 (2026-03-08), next race is Round 2 (Chinese GP, a Sprint weekend)
     now = datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)
     posts = format_next_race_post(current_schedule, now=now)
     assert len(posts) == 1
@@ -149,14 +192,16 @@ def test_next_race_post_mid_season_sprint_weekend_utc_and_eat(current_schedule: 
 
     assert "Chinese Grand Prix" in text
     assert "FP1" in text
-    assert "Sprint Qualifying" in text
+    assert "Sprint Q" in text
     assert "Sprint" in text
-    assert "Qualifying" in text
-    assert "Grand Prix" in text
+    assert "Quali" in text
+    assert "Race" in text
 
     # Round 2 GP is 2026-03-15 07:00:00Z -> 10:00 EAT (Africa/Dar_es_Salaam, UTC+3)
-    assert "Sun 15 Mar 07:00" in text
-    assert "Sun 15 Mar 10:00" in text
+    assert "15 Mar" in text
+    assert "07:00" in text
+    assert "10:00" in text
+    assert any(b.text == "Data: Jolpica" and b.url == JOLPICA_SITE_URL for b in posts[0].buttons)
     assert any(b.url == F1_SCHEDULE_URL for b in posts[0].buttons)
 
 
@@ -169,7 +214,7 @@ def test_next_race_post_season_over_no_next_calendar(
     text = posts[0].text
     assert len(text) < 4096
     assert "2026 F1 season is over" in text
-    assert "calendar not yet published" in text
+    assert "The 2027 F1 calendar is not yet published." in text
 
 
 def test_next_race_post_season_over_with_next_season_opener(current_schedule: dict) -> None:
@@ -187,17 +232,20 @@ def test_next_race_post_season_over_with_next_season_opener(current_schedule: di
     text = posts[0].text
     assert "2026 F1 season is over" in text
     assert "2027 Australian Grand Prix" in text
-    assert "Sun 07 Mar 04:00" in text
-    assert "Sun 07 Mar 07:00" in text
+    assert "07 Mar" in text
+    assert "04:00" in text
+    assert "07:00" in text
 
 
-def test_html_escaping_prevents_raw_tags(last_race_results: dict, driver_standings: dict, constructor_standings: dict) -> None:
+def test_html_escaping_prevents_raw_tags(
+    last_race_results: dict, driver_standings: dict, constructor_standings: dict
+) -> None:
     race_data = copy.deepcopy(last_race_results)
     race = race_data["MRData"]["RaceTable"]["Races"][0]
     race["raceName"] = "Test <script>alert(1)</script> & Grand Prix"
     race["Results"][0]["Driver"]["givenName"] = "<b>Max</b>"
     race["Results"][0]["Constructor"]["name"] = "Red & <Bull>"
-    race["Results"][-1]["status"] = "Crash <T1 & T2>"
+    race["Results"][-1]["status"] = "T1<T2>&X"
 
     posts = format_race_result_post(race_data)
     text = "\n".join(p.text for p in posts)
@@ -206,43 +254,39 @@ def test_html_escaping_prevents_raw_tags(last_race_results: dict, driver_standin
     assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; Grand Prix" in text
     assert "&lt;b&gt;Max&lt;/b&gt;" in text
     assert "Red &amp; &lt;Bull&gt;" in text
-    assert "DNF (Crash &lt;T1 &amp; T2&gt;)" in text
+    assert "DNF (T1&lt;T2&gt;&amp;X)" in text
 
     d_data = copy.deepcopy(driver_standings)
     c_data = copy.deepcopy(constructor_standings)
-    d_data["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"][0]["Driver"]["familyName"] = "A<B>&C"
-    c_data["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"][0]["Constructor"]["name"] = "Team <X> & Y"
+    d_data["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"][0]["Driver"]["code"] = "A<B"
+    c_data["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"][0]["Constructor"]["name"] = "T<X>&Y"
 
     s_posts = format_standings_post(d_data, c_data, as_of_date="2026-12-09")
     s_text = "\n".join(p.text for p in s_posts)
-    assert "A&lt;B&gt;&amp;C" in s_text
-    assert "Team &lt;X&gt; &amp; Y" in s_text
+    assert "A&lt;B" in s_text
+    assert "T&lt;X&gt;&amp;Y" in s_text
 
 
 def test_splitting_keeps_tables_intact_and_under_limit(
     driver_standings: dict, constructor_standings: dict
 ) -> None:
-    # Choose a limit where drivers + constructors together exceed the limit,
-    # but each individual table fits in its own message (so it splits between tables).
     posts = format_standings_post(
         driver_standings,
         constructor_standings,
         as_of_date="2026-12-09",
-        max_length=1800,
+        max_length=1000,
     )
     assert len(posts) >= 2
     for post in posts:
-        assert len(post.text) <= 1800
+        assert len(post.text) <= 1000
         assert post.text.count("<pre>") == post.text.count("</pre>")
         assert all(isinstance(b, InlineButton) for b in post.buttons)
 
-    # Drivers table should be completely inside one message, not split across two
     driver_msgs = [p for p in posts if "Drivers' Championship" in p.text]
     constructor_msgs = [p for p in posts if "Constructors' Championship" in p.text]
     assert len(driver_msgs) == 1
     assert len(constructor_msgs) == 1
 
-    # Verify total rows across all split messages still match source
     combined = "\n".join(p.text for p in posts)
     d_count = len(driver_standings["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"])
     c_count = len(constructor_standings["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"])
@@ -252,11 +296,10 @@ def test_splitting_keeps_tables_intact_and_under_limit(
 def test_splitting_oversized_single_table_preserves_all_rows_and_valid_pre_tags(
     last_race_results: dict,
 ) -> None:
-    # Force a single race result table to split across multiple messages
-    posts = format_race_result_post(last_race_results, max_length=700)
+    posts = format_race_result_post(last_race_results, max_length=550)
     assert len(posts) >= 3
     for post in posts:
-        assert len(post.text) <= 700
+        assert len(post.text) <= 550
         assert post.text.count("<pre>") == post.text.count("</pre>")
 
     combined = "\n".join(p.text for p in posts)

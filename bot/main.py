@@ -1,4 +1,4 @@
-"""CLI entrypoint for F1 Telegram updates bot (Phase 1: dry-run only)."""
+"""CLI entrypoint for F1 Telegram updates bot."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from bot.formatter import (
     format_race_result_post,
     format_standings_post,
 )
+from bot.telegram import TelegramError, send_message
 
 
 def _fetch_all_posts() -> list[TelegramPost]:
@@ -60,22 +61,55 @@ def _print_dry_run(posts: list[TelegramPost]) -> None:
         print()
 
 
+def _send_posts(posts: list[TelegramPost]) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    had_error = False
+    for idx, post in enumerate(posts, start=1):
+        try:
+            result = send_message(post.text, post.buttons)
+        except TelegramError as exc:
+            print(f"POST #{idx} [{post.post_type}] — ERROR: {exc}", file=sys.stderr)
+            return 1
+
+        if result.ok:
+            print(f"POST #{idx} [{post.post_type}] — SENT (message_id={result.message_id})")
+        elif result.delivery_uncertain:
+            print(
+                f"POST #{idx} [{post.post_type}] — DELIVERY UNCERTAIN: {result.error}",
+                file=sys.stderr,
+            )
+            had_error = True
+        else:
+            print(
+                f"POST #{idx} [{post.post_type}] — ERROR: {result.error}",
+                file=sys.stderr,
+            )
+            had_error = True
+
+    return 1 if had_error else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
 
-    parser = argparse.ArgumentParser(
-        description="F1 Updates Telegram Bot (Phase 1: fetch and format only)."
-    )
-    parser.add_argument(
+    parser = argparse.ArgumentParser(description="F1 Updates Telegram Bot.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--dry-run",
         action="store_true",
         help="Fetch live Jolpica data and print formatted Telegram HTML posts without sending.",
     )
+    group.add_argument(
+        "--send",
+        action="store_true",
+        help="Fetch live Jolpica data and send formatted posts to the configured Telegram channel.",
+    )
     args = parser.parse_args(argv)
 
-    if not args.dry_run:
+    if not args.dry_run and not args.send:
         parser.print_help()
-        print("\nPhase 1 only supports --dry-run (no Telegram sending).")
         return 0
 
     try:
@@ -84,8 +118,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error fetching F1 data: {exc}", file=sys.stderr)
         return 1
 
-    _print_dry_run(posts)
-    return 0
+    if args.dry_run:
+        _print_dry_run(posts)
+        return 0
+
+    return _send_posts(posts)
 
 
 if __name__ == "__main__":

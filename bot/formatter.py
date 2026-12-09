@@ -9,22 +9,46 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 MAX_TELEGRAM_MESSAGE_LENGTH = 4095
+MAX_PRE_LINE_WIDTH = 34
+MAX_TEAM_NAME_LENGTH = 12
 EAT_TZ = ZoneInfo("Africa/Dar_es_Salaam")
 UTC_TZ = timezone.utc
 
+JOLPICA_SITE_URL = "https://jolpi.ca"
 F1_RESULTS_URL = "https://www.formula1.com/en/results"
 F1_SCHEDULE_URL = "https://www.formula1.com/en/racing"
-JOLPICA_BASE_URL = "https://api.jolpi.ca/ergast/f1"
 
 SESSION_LABELS: list[tuple[str, str]] = [
     ("FirstPractice", "FP1"),
     ("SecondPractice", "FP2"),
     ("ThirdPractice", "FP3"),
-    ("SprintQualifying", "Sprint Qualifying"),
+    ("SprintQualifying", "Sprint Q"),
     ("Sprint", "Sprint"),
-    ("Qualifying", "Qualifying"),
+    ("Qualifying", "Quali"),
 ]
 
+TEAM_SHORT_NAMES: dict[str, str] = {
+    "Alpine F1 Team": "Alpine",
+    "Haas F1 Team": "Haas",
+    "RB F1 Team": "Racing Bulls",
+    "Racing Bulls": "Racing Bulls",
+    "Cadillac F1 Team": "Cadillac",
+    "Red Bull Racing": "Red Bull",
+    "Red Bull": "Red Bull",
+    "Mercedes": "Mercedes",
+    "Ferrari": "Ferrari",
+    "McLaren": "McLaren",
+    "Aston Martin": "Aston Martin",
+    "Williams": "Williams",
+    "Audi": "Audi",
+    "Sauber": "Sauber",
+    "Kick Sauber": "Kick Sauber",
+    "Stake F1 Team Kick Sauber": "Kick Sauber",
+    "AlphaTauri": "AlphaTauri",
+    "Alfa Romeo": "Alfa Romeo",
+}
+
+PODIUM_MEDALS = ("🥇", "🥈", "🥉")
 DNF_POSITION_CODES = {"R", "D", "E", "W", "F", "N"}
 
 
@@ -79,23 +103,75 @@ def _esc(value: Any) -> str:
     return html.escape(str(value), quote=False)
 
 
-def _format_table(headers: list[str], rows: list[list[str]], right_align: set[int] | None = None) -> tuple[str, str, list[str]]:
-    """Build aligned monospace header, separator, and row lines with HTML escaping."""
+def _short_team_name(name: str) -> str:
+    """Map constructor name to a mobile-friendly short name (<= 12 chars)."""
+    cleaned = name.strip()
+    if cleaned in TEAM_SHORT_NAMES:
+        return TEAM_SHORT_NAMES[cleaned][:MAX_TEAM_NAME_LENGTH]
+    for suffix in (" Formula 1 Team", " F1 Team", " Racing Team"):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+            break
+    return cleaned[:MAX_TEAM_NAME_LENGTH].rstrip() or "Unknown"
+
+
+def _format_driver_code(driver: dict[str, Any]) -> str:
+    """Return 3-letter driver code, falling back to first 3 letters of family name."""
+    code = str(driver.get("code") or "").strip().upper()
+    if code:
+        return code[:3]
+    family = str(driver.get("familyName") or "").strip()
+    letters = "".join(ch for ch in family if ch.isalpha())
+    fallback = (letters or family or "UNK")[:3]
+    return fallback.upper()
+
+
+def _format_driver_full_name(driver: dict[str, Any]) -> str:
+    given = (driver.get("givenName") or "").strip()
+    family = (driver.get("familyName") or "").strip()
+    full = f"{given} {family}".strip()
+    return full or _format_driver_code(driver)
+
+
+def _format_table(
+    headers: list[str],
+    rows: list[list[str]],
+    right_align: set[int] | None = None,
+    max_width: int = MAX_PRE_LINE_WIDTH,
+) -> tuple[str, str, list[str]]:
+    """Build aligned monospace header, separator, and row lines <= max_width."""
     right_align = right_align or set()
     widths = [len(h) for h in headers]
     for row in rows:
         for idx, cell in enumerate(row):
             widths[idx] = max(widths[idx], len(cell))
 
+    num_gaps = max(0, len(headers) - 1)
+    sep = "  " if (sum(widths) + 2 * num_gaps) <= max_width else " "
+
+    # If the table still exceeds max_width, trim the rightmost column cleanly.
+    total_width = sum(widths) + len(sep) * num_gaps
+    if total_width > max_width and widths:
+        excess = total_width - max_width
+        last_idx = len(widths) - 1
+        new_last = max(len(headers[last_idx]), widths[last_idx] - excess)
+        if sum(widths[:-1]) + new_last + len(sep) * num_gaps > max_width:
+            new_last = max(1, max_width - sum(widths[:-1]) - len(sep) * num_gaps)
+        widths[last_idx] = new_last
+
+    def _fit_cell(cell: str, width: int, align_right: bool) -> str:
+        text = cell[:width] if len(cell) > width else cell
+        return text.rjust(width) if align_right else text.ljust(width)
+
     def _fmt_row(cells: list[str]) -> str:
         parts: list[str] = []
         for idx, cell in enumerate(cells):
-            padded = cell.rjust(widths[idx]) if idx in right_align else cell.ljust(widths[idx])
+            padded = _fit_cell(cell, widths[idx], idx in right_align)
             parts.append(_esc(padded))
-        return "  ".join(parts).rstrip()
+        return sep.join(parts).rstrip()
 
     header_line = _fmt_row(headers)
-    separator_line = "  ".join("-" * w for w in widths)
+    separator_line = sep.join("-" * w for w in widths)
     row_lines = [_fmt_row(row) for row in rows]
     return header_line, separator_line, row_lines
 
@@ -116,7 +192,6 @@ def _split_blocks(
     if len(rendered_all) <= max_length:
         return [TelegramPost(post_type=post_type, text=rendered_all, buttons=list(buttons))]
 
-    # Reserve room for a "(Part X/Y)" suffix on split messages.
     part_budget = max_length - 16
     if part_budget <= 40:
         raise ValueError(f"max_length ({max_length}) is too small to format a post cleanly.")
@@ -138,7 +213,6 @@ def _split_blocks(
             if len(piece) <= part_budget:
                 current_parts.append(piece)
             else:
-                # Split long non-table text on line boundaries.
                 lines = piece.splitlines()
                 buf: list[str] = []
                 for line in lines:
@@ -164,13 +238,11 @@ def _split_blocks(
             current_parts.append(full_table)
             continue
 
-        # Start the table on a fresh message so we never cut mid-table if it fits whole.
         _flush()
         if len(full_table) <= part_budget:
             current_parts.append(full_table)
             continue
 
-        # Single table exceeds part_budget: split cleanly between complete rows, repeating header.
         row_group: list[str] = []
         for row_line in block.row_lines:
             test_render = block.render([*row_group, row_line])
@@ -193,13 +265,6 @@ def _split_blocks(
         labeled = f"{chunk}\n\n<i>(Part {idx}/{total_parts})</i>"
         posts.append(TelegramPost(post_type=post_type, text=labeled, buttons=list(buttons)))
     return posts
-
-
-def _format_driver_name(driver: dict[str, Any]) -> str:
-    given = (driver.get("givenName") or "").strip()
-    family = (driver.get("familyName") or "").strip()
-    full = f"{given} {family}".strip()
-    return full or str(driver.get("code") or driver.get("driverId") or "Unknown")
 
 
 def _format_result_status(result: dict[str, Any], winner_laps: int | None) -> str:
@@ -243,10 +308,9 @@ def format_race_result_post(
     """Format the latest race results as Telegram HTML post(s)."""
     mrdata = race_results_data.get("MRData", {})
     races = mrdata.get("RaceTable", {}).get("Races", [])
-    source_url = mrdata.get("url") or f"{JOLPICA_BASE_URL}/current/last/results.json"
 
     buttons = [
-        InlineButton("Source: Jolpica", source_url),
+        InlineButton("Data: Jolpica", JOLPICA_SITE_URL),
         InlineButton("F1 Results", F1_RESULTS_URL),
     ]
 
@@ -280,17 +344,18 @@ def format_race_result_post(
 
     for item in results:
         pos = str(item.get("position", "-"))
-        driver_name = _format_driver_name(item.get("Driver", {}))
-        team_name = str(item.get("Constructor", {}).get("name", "Unknown"))
+        driver_code = _format_driver_code(item.get("Driver", {}))
+        driver_full = _format_driver_full_name(item.get("Driver", {}))
+        team_short = _short_team_name(str(item.get("Constructor", {}).get("name", "Unknown")))
         result_str = _format_result_status(item, winner_laps)
-        rows.append([pos, driver_name, team_name, result_str])
+        rows.append([pos, driver_code, team_short, result_str])
 
         fl = item.get("FastestLap")
         if isinstance(fl, dict) and str(fl.get("rank")) == "1":
             fl_time = str((fl.get("Time") or {}).get("time") or "")
             fl_lap = str(fl.get("lap") or "")
             if fl_time:
-                fastest_lap_info = (driver_name, fl_time, fl_lap)
+                fastest_lap_info = (driver_full, fl_time, fl_lap)
 
     header_lines = [
         f"🏁 <b>{_esc(season)} {_esc(race_name)} — Race Results</b>",
@@ -303,7 +368,7 @@ def format_race_result_post(
         header_lines.append(circuit_line)
 
     hdr, sep, row_lines = _format_table(
-        ["Pos", "Driver", "Team", "Time / Status"],
+        ["#", "Drv", "Team", "Time/Status"],
         rows,
         right_align={0},
     )
@@ -317,6 +382,12 @@ def format_race_result_post(
             row_lines=row_lines,
         ),
     ]
+
+    podium_parts: list[str] = []
+    for medal, item in zip(PODIUM_MEDALS, results[:3]):
+        podium_parts.append(f"{medal} {_esc(_format_driver_full_name(item.get('Driver', {})))}")
+    if podium_parts:
+        blocks.append(_TextBlock("  ".join(podium_parts)))
 
     if fastest_lap_info:
         fl_driver, fl_time, fl_lap = fastest_lap_info
@@ -362,9 +433,8 @@ def format_standings_post(
         or ""
     )
 
-    source_url = d_mrdata.get("url") or f"{JOLPICA_BASE_URL}/current/driverstandings.json"
     buttons = [
-        InlineButton("Source: Jolpica", source_url),
+        InlineButton("Data: Jolpica", JOLPICA_SITE_URL),
         InlineButton("F1 Standings", F1_RESULTS_URL),
     ]
 
@@ -380,15 +450,16 @@ def format_standings_post(
         driver_rows: list[list[str]] = []
         for entry in driver_entries:
             pos = str(entry.get("position") or entry.get("positionText") or "-")
-            driver_name = _format_driver_name(entry.get("Driver", {}))
+            driver_code = _format_driver_code(entry.get("Driver", {}))
             constructors = entry.get("Constructors") or []
-            team_name = str(constructors[-1].get("name", "Unknown")) if constructors else "Unknown"
+            raw_team = str(constructors[-1].get("name", "Unknown")) if constructors else "Unknown"
+            team_short = _short_team_name(raw_team)
             pts = str(entry.get("points", "0"))
             wins = str(entry.get("wins", "0"))
-            driver_rows.append([pos, driver_name, team_name, pts, wins])
+            driver_rows.append([pos, driver_code, team_short, pts, wins])
 
         d_hdr, d_sep, d_rows = _format_table(
-            ["Pos", "Driver", "Team", "Pts", "W"],
+            ["#", "Drv", "Team", "Pts", "W"],
             driver_rows,
             right_align={0, 3, 4},
         )
@@ -407,13 +478,13 @@ def format_standings_post(
         constructor_rows: list[list[str]] = []
         for entry in constructor_entries:
             pos = str(entry.get("position") or entry.get("positionText") or "-")
-            team_name = str(entry.get("Constructor", {}).get("name", "Unknown"))
+            team_short = _short_team_name(str(entry.get("Constructor", {}).get("name", "Unknown")))
             pts = str(entry.get("points", "0"))
             wins = str(entry.get("wins", "0"))
-            constructor_rows.append([pos, team_name, pts, wins])
+            constructor_rows.append([pos, team_short, pts, wins])
 
         c_hdr, c_sep, c_rows = _format_table(
-            ["Pos", "Constructor", "Pts", "W"],
+            ["#", "Team", "Pts", "W"],
             constructor_rows,
             right_align={0, 2, 3},
         )
@@ -439,10 +510,7 @@ def format_standings_post(
 
 
 def _parse_session_utc(date_str: str | None, time_str: str | None) -> tuple[datetime | None, bool]:
-    """Parse Jolpica date and optional time into a UTC datetime.
-
-    Returns (dt_utc, has_time).
-    """
+    """Parse Jolpica date and optional time into a UTC datetime."""
     if not date_str:
         return None, False
     if time_str:
@@ -473,7 +541,7 @@ def _collect_race_sessions(race: dict[str, Any]) -> list[tuple[datetime | None, 
 
     if race.get("date"):
         dt_utc, has_time = _parse_session_utc(race.get("date"), race.get("time"))
-        sessions.append((dt_utc, has_time, "Grand Prix", str(race.get("date"))))
+        sessions.append((dt_utc, has_time, "Race", str(race.get("date"))))
 
     sessions.sort(key=lambda item: item[0] or datetime.max.replace(tzinfo=UTC_TZ))
     return sessions
@@ -503,21 +571,25 @@ def _format_race_weekend_blocks(race: dict[str, Any], header_prefix: str) -> lis
     for dt_utc, has_time, label, raw_date in sessions:
         if dt_utc and has_time:
             dt_eat = dt_utc.astimezone(EAT_TZ)
-            utc_str = dt_utc.strftime("%a %d %b %H:%M")
-            eat_str = dt_eat.strftime("%a %d %b %H:%M")
-            rows.append([label, utc_str, eat_str])
+            date_lbl = dt_utc.strftime("%d %b")
+            utc_str = dt_utc.strftime("%H:%M")
+            eat_str = dt_eat.strftime("%H:%M")
+            if dt_eat.date() != dt_utc.date():
+                eat_str += "+1"
+            rows.append([date_lbl, label, utc_str, eat_str])
         else:
-            rows.append([label, f"{raw_date} (TBD)", f"{raw_date} (TBD)"])
+            short_date = dt_utc.strftime("%d %b") if dt_utc else raw_date[:6]
+            rows.append([short_date, label, "TBD", "TBD"])
 
     blocks: list[_Block] = [_TextBlock("\n".join(header_lines))]
     if rows:
         hdr, sep, row_lines = _format_table(
-            ["Session", "UTC", "EAT (UTC+3)"],
+            ["Date", "Session", "UTC", "EAT"],
             rows,
         )
         blocks.append(
             _TableBlock(
-                heading_html="<b>Session Schedule</b>",
+                heading_html="<b>Session Schedule (EAT = UTC+3)</b>",
                 header_line=hdr,
                 separator_line=sep,
                 row_lines=row_lines,
@@ -540,9 +612,8 @@ def format_next_race_post(
     current_season = str(race_table.get("season") or "")
     races: list[dict[str, Any]] = race_table.get("Races", [])
 
-    source_url = mrdata.get("url") or f"{JOLPICA_BASE_URL}/current.json"
     buttons = [
-        InlineButton("Source: Jolpica", source_url),
+        InlineButton("Data: Jolpica", JOLPICA_SITE_URL),
         InlineButton("F1 Schedule", F1_SCHEDULE_URL),
     ]
 
@@ -562,7 +633,6 @@ def format_next_race_post(
             max_length=max_length,
         )
 
-    # Current season is over.
     next_season_label = str(int(current_season) + 1) if current_season.isdigit() else "next"
     season_over_header = (
         f"🏁 <b>The {_esc(current_season)} F1 season is over.</b>"
@@ -592,7 +662,7 @@ def format_next_race_post(
     blocks = [
         _TextBlock(
             f"{season_over_header}\n\n"
-            f"The {_esc(next_season_label)} F1 calendar not yet published."
+            f"The {_esc(next_season_label)} F1 calendar is not yet published."
         )
     ]
     return _split_blocks(
