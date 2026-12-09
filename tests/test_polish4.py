@@ -1,8 +1,8 @@
-"""Tests for Polish 4: F1-only YouTube filter, fast-run source gating, pinned status & estimated laps."""
+"""Tests for Polish 4: F1-only YouTube filter, source gating, pinned status & est. laps."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -12,14 +12,26 @@ from bot.openf1_hook import has_openf1_window_active
 from bot.runner import run_poll
 from bot.state import BotState, is_source_due, save_state
 from bot.telegram import SendResult, pin_and_try_delete_service_message
-from bot.youtube import YouTubeVideo, classify_f1_highlight_session, is_f1_highlight_video, is_loud_youtube_video
+from bot.youtube import (
+    YouTubeVideo,
+    classify_f1_highlight_session,
+    is_f1_highlight_video,
+    is_loud_youtube_video,
+)
 
 
 def test_youtube_part_a_real_titles() -> None:
     skip_cases = [
-        YouTubeVideo("1", "F2 Feature Race Highlights | 2026 Abu Dhabi Grand Prix", "https://youtu.be/1", None),
+        YouTubeVideo(
+            "1",
+            "F2 Feature Race Highlights | 2026 Abu Dhabi Grand Prix",
+            "https://youtu.be/1",
+            None,
+        ),
         YouTubeVideo("2", "Formula 3 Sprint Highlights | 2026 Monza", "https://youtu.be/2", None),
-        YouTubeVideo("3", "F1 Academy Race Highlights | 2026 Singapore", "https://youtu.be/3", None),
+        YouTubeVideo(
+            "3", "F1 Academy Race Highlights | 2026 Singapore", "https://youtu.be/3", None
+        ),
         YouTubeVideo("4", "F1 Sim Racing Highlights | Round 3", "https://youtu.be/4", None),
         YouTubeVideo("5", "Esports Race Highlights | 2026", "https://youtu.be/5", None),
         YouTubeVideo("6", "An EPIC Fight For P1!", "https://www.youtube.com/shorts/6", None),
@@ -30,10 +42,21 @@ def test_youtube_part_a_real_titles() -> None:
     for v in skip_cases:
         assert is_f1_highlight_video(v) is False, f"Expected skip for {v.title}"
 
-    race = YouTubeVideo("r", "Race Highlights | 2026 Singapore Grand Prix", "https://youtu.be/r", None)
-    quali = YouTubeVideo("q", "Qualifying Highlights | 2026 Singapore Grand Prix", "https://youtu.be/q", None)
-    sprint = YouTubeVideo("s", "Sprint Highlights | 2026 Singapore Grand Prix", "https://youtu.be/s", None)
-    sq = YouTubeVideo("sq", "Sprint Qualifying Highlights | 2026 Singapore Grand Prix", "https://youtu.be/sq", None)
+    race = YouTubeVideo(
+        "r", "Race Highlights | 2026 Singapore Grand Prix", "https://youtu.be/r", None
+    )
+    quali = YouTubeVideo(
+        "q", "Qualifying Highlights | 2026 Singapore Grand Prix", "https://youtu.be/q", None
+    )
+    sprint = YouTubeVideo(
+        "s", "Sprint Highlights | 2026 Singapore Grand Prix", "https://youtu.be/s", None
+    )
+    sq = YouTubeVideo(
+        "sq",
+        "Sprint Qualifying Highlights | 2026 Singapore Grand Prix",
+        "https://youtu.be/sq",
+        None,
+    )
 
     assert classify_f1_highlight_session(race) == "race"
     assert classify_f1_highlight_session(quali) == "qualifying"
@@ -47,14 +70,14 @@ def test_youtube_part_a_real_titles() -> None:
 
 
 def test_source_gating_and_openf1_window(tmp_path: Path) -> None:
-    now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
     st = BotState(
         active_season="2026",
         source_last_checked={
             "calendar": "2026-12-09T11:30:00Z",  # 30m ago (< 6h)
-            "jolpica": "2026-12-09T11:30:00Z",   # 30m ago (< 6h)
-            "fia": "2026-12-09T11:50:00Z",       # 10m ago (< 30m)
-            "youtube": "2026-12-09T11:30:00Z",   # 30m ago (< 60m)
+            "jolpica": "2026-12-09T11:30:00Z",  # 30m ago (< 6h)
+            "fia": "2026-12-09T11:50:00Z",  # 10m ago (< 30m)
+            "youtube": "2026-12-09T11:30:00Z",  # 30m ago (< 60m)
         },
         cached_active_calendar={"season": "2027", "events": []},
     )
@@ -92,8 +115,8 @@ def test_source_gating_and_openf1_window(tmp_path: Path) -> None:
             {"round": 18, "name": "Singapore GP", "sessions": {"gp": "2026-10-11T12:00:00Z"}}
         ],
     }
-    assert has_openf1_window_active(cal, datetime(2026, 10, 11, 14, 30, tzinfo=timezone.utc)) is True
-    assert has_openf1_window_active(cal, datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc)) is False
+    assert has_openf1_window_active(cal, datetime(2026, 10, 11, 14, 30, tzinfo=UTC)) is True
+    assert has_openf1_window_active(cal, datetime(2026, 10, 12, 12, 0, tzinfo=UTC)) is False
 
 
 def test_estimated_laps_and_pinned_live_status_lifecycle(tmp_path: Path) -> None:
@@ -125,7 +148,11 @@ def test_estimated_laps_and_pinned_live_status_lifecycle(tmp_path: Path) -> None
                         "season": "2026",
                         "round": "18",
                         "raceName": "Singapore Grand Prix",
-                        "Circuit": {"circuitId": "marina_bay", "circuitName": "Marina Bay", "Location": {"locality": "Singapore", "country": "Singapore"}},
+                        "Circuit": {
+                            "circuitId": "marina_bay",
+                            "circuitName": "Marina Bay",
+                            "Location": {"locality": "Singapore", "country": "Singapore"},
+                        },
                         "date": "2026-10-11",
                         "time": "12:00:00Z",
                     }
@@ -166,14 +193,14 @@ def test_estimated_laps_and_pinned_live_status_lifecycle(tmp_path: Path) -> None
     )
 
     # T-60 -> send + pin
-    run_poll(now=datetime(2026, 10, 11, 11, 0, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 10, 11, 11, 0, tzinfo=UTC), **common)
     pin_fn.assert_called_once_with(800, disable_notification=True)
     del_fn.assert_called_once_with(801)
 
     # LIVE T+41m -> estimated lap
-    run_poll(now=datetime(2026, 10, 11, 12, 41, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 10, 11, 12, 41, tzinfo=UTC), **common)
     assert "~Lap 25/62 (est.) · 41 min in" in edit_plain.call_args.args[1]
 
     # Finished T+120m -> edit + unpin
-    run_poll(now=datetime(2026, 10, 11, 14, 0, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 10, 11, 14, 0, tzinfo=UTC), **common)
     unpin_fn.assert_called_once_with(800)

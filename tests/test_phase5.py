@@ -1,9 +1,9 @@
-"""Tests for Phase 5: Charts, Track Map, Polls, Teammate Battles, Channel Description, Penalty Points."""
+"""Tests for Phase 5: Charts, Track Map, Polls, Teammate Battles, Description, Penalty Pts."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import io
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -45,9 +45,24 @@ def _assert_valid_1280x720_png(png_bytes: bytes | None) -> None:
 # ---------------------------------------------------------------------------
 def test_render_position_chart_with_dnf() -> None:
     drivers = [
-        {"driver_number": 1, "name_acronym": "VER", "team_name": "Red Bull", "team_colour": "3671C6"},
-        {"driver_number": 12, "name_acronym": "ANT", "team_name": "Mercedes", "team_colour": "27F4D2"},
-        {"driver_number": 16, "name_acronym": "LEC", "team_name": "Ferrari", "team_colour": "E8002D"},
+        {
+            "driver_number": 1,
+            "name_acronym": "VER",
+            "team_name": "Red Bull",
+            "team_colour": "3671C6",
+        },
+        {
+            "driver_number": 12,
+            "name_acronym": "ANT",
+            "team_name": "Mercedes",
+            "team_colour": "27F4D2",
+        },
+        {
+            "driver_number": 16,
+            "name_acronym": "LEC",
+            "team_name": "Ferrari",
+            "team_colour": "E8002D",
+        },
     ]
     laps = [
         {"driver_number": 1, "lap_number": 1, "date_start": "2026-12-06T13:03:00+00:00"},
@@ -80,12 +95,26 @@ def test_render_tyre_strategy_chart() -> None:
         {"driver_number": 12, "name_acronym": "ANT", "team_colour": "27F4D2"},
     ]
     stints = [
-        {"driver_number": 1, "stint_number": 1, "compound": "MEDIUM", "lap_start": 1, "lap_end": 22},
+        {
+            "driver_number": 1,
+            "stint_number": 1,
+            "compound": "MEDIUM",
+            "lap_start": 1,
+            "lap_end": 22,
+        },
         {"driver_number": 1, "stint_number": 2, "compound": "HARD", "lap_start": 23, "lap_end": 58},
         {"driver_number": 12, "stint_number": 1, "compound": "SOFT", "lap_start": 1, "lap_end": 16},
-        {"driver_number": 12, "stint_number": 2, "compound": "HARD", "lap_start": 17, "lap_end": 58},
+        {
+            "driver_number": 12,
+            "stint_number": 2,
+            "compound": "HARD",
+            "lap_start": 17,
+            "lap_end": 58,
+        },
     ]
-    png = render_tyre_strategy_chart("Abu Dhabi Grand Prix", drivers, stints, finishing_order=[1, 12])
+    png = render_tyre_strategy_chart(
+        "Abu Dhabi Grand Prix", drivers, stints, finishing_order=[1, 12]
+    )
     _assert_valid_1280x720_png(png)
 
 
@@ -94,15 +123,31 @@ def test_render_championship_progression_chart() -> None:
         (
             1,
             [
-                {"Driver": {"driverId": "ant", "code": "ANT", "familyName": "Antonelli"}, "Constructors": [{"constructorId": "mercedes"}], "points": "25"},
-                {"Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"}, "Constructors": [{"constructorId": "red_bull"}], "points": "18"},
+                {
+                    "Driver": {"driverId": "ant", "code": "ANT", "familyName": "Antonelli"},
+                    "Constructors": [{"constructorId": "mercedes"}],
+                    "points": "25",
+                },
+                {
+                    "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"},
+                    "Constructors": [{"constructorId": "red_bull"}],
+                    "points": "18",
+                },
             ],
         ),
         (
             2,
             [
-                {"Driver": {"driverId": "ant", "code": "ANT", "familyName": "Antonelli"}, "Constructors": [{"constructorId": "mercedes"}], "points": "43"},
-                {"Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"}, "Constructors": [{"constructorId": "red_bull"}], "points": "43"},
+                {
+                    "Driver": {"driverId": "ant", "code": "ANT", "familyName": "Antonelli"},
+                    "Constructors": [{"constructorId": "mercedes"}],
+                    "points": "43",
+                },
+                {
+                    "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"},
+                    "Constructors": [{"constructorId": "red_bull"}],
+                    "points": "43",
+                },
             ],
         ),
     ]
@@ -111,8 +156,12 @@ def test_render_championship_progression_chart() -> None:
 
 
 def test_render_quali_speed_trace_chart() -> None:
-    p1_data = [{"date": f"2026-12-05T14:55:{i:02d}+00:00", "speed": 120 + (i % 10) * 20} for i in range(15)]
-    p2_data = [{"date": f"2026-12-05T14:56:{i:02d}+00:00", "speed": 118 + (i % 10) * 19} for i in range(15)]
+    p1_data = [
+        {"date": f"2026-12-05T14:55:{i:02d}+00:00", "speed": 120 + (i % 10) * 20} for i in range(15)
+    ]
+    p2_data = [
+        {"date": f"2026-12-05T14:56:{i:02d}+00:00", "speed": 118 + (i % 10) * 19} for i in range(15)
+    ]
     png = render_quali_speed_trace_chart(
         "Abu Dhabi Grand Prix", "P1 VER", "3671C6", "P2 ANT", "27F4D2", p1_data, p2_data
     )
@@ -138,7 +187,10 @@ def test_render_track_map_saves_and_reuses(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 def test_winner_and_dotd_polls() -> None:
     q_results = [
-        {"position": str(i), "Driver": {"givenName": f"First{i}", "familyName": f"Last{i}", "code": f"D{i:02d}"}}
+        {
+            "position": str(i),
+            "Driver": {"givenName": f"First{i}", "familyName": f"Last{i}", "code": f"D{i:02d}"},
+        }
         for i in range(1, 16)
     ]
     q_data = {"MRData": {"RaceTable": {"Races": [{"QualifyingResults": q_results}]}}}
@@ -166,7 +218,10 @@ def test_winner_and_dotd_polls() -> None:
     assert any("+8 places" in o for o in d_opts)
 
     summary_line = format_dotd_poll_result(
-        [{"text": "P1 First1 Last1", "voter_count": 3}, {"text": "P2 First2 Last2", "voter_count": 7}]
+        [
+            {"text": "P1 First1 Last1", "voter_count": 3},
+            {"text": "P2 First2 Last2", "voter_count": 7},
+        ]
     )
     assert summary_line is not None
     assert "P2 First2 Last2" in summary_line
@@ -201,7 +256,7 @@ def test_poll_closes_even_if_run_missed(tmp_path: Path) -> None:
     # Simulate a missed 06:00 UTC run — running 2 hours late at 08:00 UTC still closes the poll!
     report = run_poll(
         state_path=state_path,
-        now=datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 7, 8, 0, tzinfo=UTC),
         initial_state_override=st,
         enable_phase5_extras=True,
         fetch_schedule_fn=lambda _: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
@@ -231,23 +286,65 @@ def test_teammate_battles_handles_swap_and_dnfs() -> None:
         {
             "round": "1",
             "Results": [
-                {"position": "1", "positionText": "1", "points": "25", "status": "Finished", "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
-                {"position": "4", "positionText": "4", "points": "12", "status": "Finished", "Driver": {"driverId": "law", "code": "LAW", "familyName": "Lawson"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
+                {
+                    "position": "1",
+                    "positionText": "1",
+                    "points": "25",
+                    "status": "Finished",
+                    "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
+                {
+                    "position": "4",
+                    "positionText": "4",
+                    "points": "12",
+                    "status": "Finished",
+                    "Driver": {"driverId": "law", "code": "LAW", "familyName": "Lawson"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
             ],
         },
         {
             "round": "2",
             "Results": [
-                {"position": "1", "positionText": "1", "points": "25", "status": "Finished", "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
+                {
+                    "position": "1",
+                    "positionText": "1",
+                    "points": "25",
+                    "status": "Finished",
+                    "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
                 # Mid-season swap to TSU, who DNFs -> should NOT count in race H2H!
-                {"position": "19", "positionText": "R", "points": "0", "status": "Retired", "Driver": {"driverId": "tsu", "code": "TSU", "familyName": "Tsunoda"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
+                {
+                    "position": "19",
+                    "positionText": "R",
+                    "points": "0",
+                    "status": "Retired",
+                    "Driver": {"driverId": "tsu", "code": "TSU", "familyName": "Tsunoda"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
             ],
         },
         {
             "round": "3",
             "Results": [
-                {"position": "2", "positionText": "2", "points": "18", "status": "Finished", "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
-                {"position": "5", "positionText": "5", "points": "10", "status": "+1 Lap", "Driver": {"driverId": "tsu", "code": "TSU", "familyName": "Tsunoda"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
+                {
+                    "position": "2",
+                    "positionText": "2",
+                    "points": "18",
+                    "status": "Finished",
+                    "Driver": {"driverId": "ver", "code": "VER", "familyName": "Verstappen"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
+                {
+                    "position": "5",
+                    "positionText": "5",
+                    "points": "10",
+                    "status": "+1 Lap",
+                    "Driver": {"driverId": "tsu", "code": "TSU", "familyName": "Tsunoda"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
             ],
         },
     ]
@@ -255,22 +352,46 @@ def test_teammate_battles_handles_swap_and_dnfs() -> None:
         {
             "round": "1",
             "QualifyingResults": [
-                {"position": "1", "Driver": {"driverId": "ver", "code": "VER"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
-                {"position": "5", "Driver": {"driverId": "law", "code": "LAW"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
+                {
+                    "position": "1",
+                    "Driver": {"driverId": "ver", "code": "VER"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
+                {
+                    "position": "5",
+                    "Driver": {"driverId": "law", "code": "LAW"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
             ],
         },
         {
             "round": "2",
             "QualifyingResults": [
-                {"position": "2", "Driver": {"driverId": "ver", "code": "VER"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
-                {"position": "6", "Driver": {"driverId": "tsu", "code": "TSU"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
+                {
+                    "position": "2",
+                    "Driver": {"driverId": "ver", "code": "VER"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
+                {
+                    "position": "6",
+                    "Driver": {"driverId": "tsu", "code": "TSU"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
             ],
         },
         {
             "round": "3",
             "QualifyingResults": [
-                {"position": "3", "Driver": {"driverId": "ver", "code": "VER"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
-                {"position": "1", "Driver": {"driverId": "tsu", "code": "TSU"}, "Constructor": {"constructorId": "red_bull", "name": "Red Bull"}},
+                {
+                    "position": "3",
+                    "Driver": {"driverId": "ver", "code": "VER"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
+                {
+                    "position": "1",
+                    "Driver": {"driverId": "tsu", "code": "TSU"},
+                    "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                },
             ],
         },
     ]

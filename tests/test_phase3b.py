@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import copy
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -48,7 +48,9 @@ def test_simulate_sprint_weekend_friday_reminder_live_and_late_cutoff() -> None:
 
     # 20 min after FP1 start (>15 min late) -> neither reminder nor live!
     late_rep = run_simulation("2026-03-13T03:50:00Z")
-    assert all(p.post_type not in ("session_reminder", "session_live") for p in late_rep.planned_posts)
+    assert all(
+        p.post_type not in ("session_reminder", "session_live") for p in late_rep.planned_posts
+    )
 
 
 def test_simulate_quali_evening() -> None:
@@ -95,7 +97,7 @@ def test_simulate_race_morning() -> None:
 
 
 def test_simulate_post_race() -> None:
-    # Chinese GP 2026 Race starts 2026-03-15T07:00:00Z; at 09:30Z -> Race results + Movers + Pinned Standings + Merged Title Reply
+    # Chinese GP 2026 Race starts 2026-03-15T07:00:00Z; at 09:30Z -> Race + Standings + Reply
     rep = run_simulation("2026-03-15T09:30:00Z")
     types = [p.post_type for p in rep.planned_posts]
     assert "race_result" in types
@@ -133,7 +135,7 @@ def test_simulate_race_week_preview_weather_and_recap() -> None:
     assert weathers[0].disable_notification is True
     assert weathers[0].rich_html is not None and "<table bordered striped>" in weathers[0].rich_html
 
-    # Monday after Chinese GP, 09:00 EAT (06:00 UTC) -> ONE merged Monday post (Recap + Countdown, SILENT)
+    # Monday after Chinese GP, 09:00 EAT (06:00 UTC) -> ONE merged Monday post (SILENT)
     mon_rep = run_simulation("2026-03-16T06:00:00Z")
     merged = [p for p in mon_rep.planned_posts if p.post_type == "monday_recap_countdown"]
     assert len(merged) == 1
@@ -161,7 +163,7 @@ def test_title_fight_math_states() -> None:
     assert post_open is not None
     assert "Title fight is still open" in post_open.text
 
-    # 3. Match point (Round 21 of 23, remaining = 2 GPs + 1 Sprint = 58 pts, gap = 35 pts -> can clinch next round)
+    # 3. Match point (R21/23, remaining = 2 GPs + 1 Sprint = 58 pts, gap = 35 pts)
     clinch_stand = copy.deepcopy(d_stand)
     ds2 = clinch_stand["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"]
     ds2[0]["points"], ds2[1]["points"], ds2[2]["points"] = "400", "365", "300"
@@ -191,21 +193,25 @@ def test_pinned_standings_edit_fallback_and_dedup(tmp_path: Path) -> None:
         state_file,
     )
 
-    # Simulate edit failing -> must send a new standings msg, pin it silently, update ID, and reply loudly!
-    send_rich = MagicMock(side_effect=[
-        SendResult(ok=True, message_id=701, used_rich=True),  # race_result
-        SendResult(ok=True, message_id=702, used_rich=True),  # new standings
-    ])
+    # Simulate edit failing -> send new standings msg, pin silently, update ID, reply loudly
+    send_rich = MagicMock(
+        side_effect=[
+            SendResult(ok=True, message_id=701, used_rich=True),  # race_result
+            SendResult(ok=True, message_id=702, used_rich=True),  # new standings
+        ]
+    )
     edit_rich = MagicMock(return_value=SendResult(ok=False, error="message to edit not found"))
     pin_msg = MagicMock(return_value=SendResult(ok=True))
-    send_plain = MagicMock(side_effect=[
-        SendResult(ok=True, message_id=703),  # standings_update_reply
-        SendResult(ok=True, message_id=704),  # title_fight
-    ])
+    send_plain = MagicMock(
+        side_effect=[
+            SendResult(ok=True, message_id=703),  # standings_update_reply
+            SendResult(ok=True, message_id=704),  # title_fight
+        ]
+    )
 
     run_poll(
         state_path=state_file,
-        now=datetime(2026, 12, 6, 16, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 6, 16, 0, tzinfo=UTC),
         enable_stickers_override=False,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal,
@@ -238,7 +244,7 @@ def test_pinned_standings_edit_fallback_and_dedup(tmp_path: Path) -> None:
     send_plain.reset_mock()
     rep2 = run_poll(
         state_path=state_file,
-        now=datetime(2026, 12, 6, 16, 5, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 6, 16, 5, tzinfo=UTC),
         enable_stickers_override=False,
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal,
@@ -263,15 +269,28 @@ def test_pinned_standings_edit_fallback_and_dedup(tmp_path: Path) -> None:
 
 
 def test_fia_loud_vs_silent_and_countdown_with_testing() -> None:
-    penalty_doc = FIADocument("Infringement - Car 1", "Abu Dhabi GP", "62", "06.12.26", "https://fia.com/1.pdf")
-    notes_doc = FIADocument("Race Director's Event Notes", "Abu Dhabi GP", "10", "04.12.26", "https://fia.com/2.pdf")
+    penalty_doc = FIADocument(
+        "Infringement - Car 1", "Abu Dhabi GP", "62", "06.12.26", "https://fia.com/1.pdf"
+    )
+    notes_doc = FIADocument(
+        "Race Director's Event Notes", "Abu Dhabi GP", "10", "04.12.26", "https://fia.com/2.pdf"
+    )
     assert is_loud_fia_document(penalty_doc) is True
     assert is_loud_fia_document(notes_doc) is False
 
     cd = format_countdown_post(
-        {"name": "Bahrain Grand Prix", "start_date": "2027-03-12", "end_date": "2027-03-14", "is_sprint": True},
+        {
+            "name": "Bahrain Grand Prix",
+            "start_date": "2027-03-12",
+            "end_date": "2027-03-14",
+            "is_sprint": True,
+        },
         days_until=93,
-        preseason_testing={"name": "Pre-Season Testing", "start_date": "2027-02-24", "end_date": "2027-02-26"},
+        preseason_testing={
+            "name": "Pre-Season Testing",
+            "start_date": "2027-02-24",
+            "end_date": "2027-02-26",
+        },
     )
     assert cd.disable_notification is True
     assert "in 93 days" in cd.text

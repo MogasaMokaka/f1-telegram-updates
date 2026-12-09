@@ -1,9 +1,9 @@
-"""Tests for Polish 3: live countdown edits, 429 handling, FIA shared-car grouping, YouTube all+Shorts."""
+"""Tests for Polish 3: live countdown edits, 429 handling, FIA grouping, YouTube Shorts."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -14,7 +14,6 @@ from bot.telegram import SendResult, edit_message_text
 from bot.youtube import (
     MAX_YOUTUBE_POSTS_PER_RUN,
     YouTubeVideo,
-    format_highlight_html,
     is_loud_youtube_video,
 )
 
@@ -107,28 +106,28 @@ def test_live_countdown_edits_only_when_text_changes(tmp_path: Path) -> None:
     )
 
     # T-65m -> sends initial countdown message
-    run_poll(now=datetime(2026, 3, 13, 2, 25, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 3, 13, 2, 25, tzinfo=UTC), **common)
     assert send_plain.call_count == 1
     assert "starts in 65 min (06:30 EAT)" in send_plain.call_args.args[0]
 
     # Same minute again -> text unchanged -> NO edit!
-    run_poll(now=datetime(2026, 3, 13, 2, 25, 10, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 3, 13, 2, 25, 10, tzinfo=UTC), **common)
     assert edit_plain.call_count == 0
 
     # T-64m -> text changed -> EDITS message #901
-    run_poll(now=datetime(2026, 3, 13, 2, 26, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 3, 13, 2, 26, tzinfo=UTC), **common)
     assert edit_plain.call_count == 1
     assert "starts in 64 min (06:30 EAT)" in edit_plain.call_args.args[1]
 
     # During session (T+10m) -> EDITS to LIVE with elapsed & remaining
-    run_poll(now=datetime(2026, 3, 13, 3, 40, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 3, 13, 3, 40, tzinfo=UTC), **common)
     assert edit_plain.call_count == 2
     assert "LIVE" in edit_plain.call_args.args[1]
     assert "10 min in" in edit_plain.call_args.args[1]
     assert "~50 min left" in edit_plain.call_args.args[1]
 
     # After session (T+60m) -> EDITS to finished
-    run_poll(now=datetime(2026, 3, 13, 4, 30, tzinfo=timezone.utc), **common)
+    run_poll(now=datetime(2026, 3, 13, 4, 30, tzinfo=UTC), **common)
     assert edit_plain.call_count == 3
     assert "finished" in edit_plain.call_args.args[1]
 
@@ -138,7 +137,11 @@ def test_edit_message_text_handles_telegram_429_retry_after(monkeypatch) -> None
     monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "-100123")
 
     r429 = MagicMock(status_code=429, ok=False)
-    r429.json.return_value = {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 2}}
+    r429.json.return_value = {
+        "ok": False,
+        "description": "Too Many Requests",
+        "parameters": {"retry_after": 2},
+    }
     r200 = MagicMock(status_code=200, ok=True)
     r200.json.return_value = {"ok": True, "result": {"message_id": 55}}
 
@@ -159,26 +162,71 @@ def test_youtube_f1_session_highlights_only_and_loudness(tmp_path: Path) -> None
 
     # Mix of real-world F1 YouTube titles (newest-first like RSS)
     videos = [
-        YouTubeVideo("v9", "F2 Feature Race Highlights | 2026 Abu Dhabi Grand Prix", "https://youtu.be/v9", datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v8", "An EPIC Fight For P1! 😮‍💨", "https://www.youtube.com/shorts/v8", datetime(2026, 12, 9, 11, 30, tzinfo=timezone.utc)),
-        YouTubeVideo("v7", "FP1 Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v7", datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v6", "F1 Academy Race Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v6", datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)),
-        YouTubeVideo("v5", "F1 Sim Racing Highlights | Round 5", "https://youtu.be/v5", datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v4", "Sprint Qualifying Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v4", datetime(2026, 12, 9, 9, 30, tzinfo=timezone.utc)),
-        YouTubeVideo("v3", "Sprint Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v3", datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc)),
-        YouTubeVideo("v2", "Qualifying Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v2", datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)),
-        YouTubeVideo("v1", "Race Highlights | 2026 Singapore Grand Prix", "https://youtu.be/v1", datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc)),
+        YouTubeVideo(
+            "v9",
+            "F2 Feature Race Highlights | 2026 Abu Dhabi Grand Prix",
+            "https://youtu.be/v9",
+            datetime(2026, 12, 9, 12, 0, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v8",
+            "An EPIC Fight For P1! 😮‍💨",
+            "https://www.youtube.com/shorts/v8",
+            datetime(2026, 12, 9, 11, 30, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v7",
+            "FP1 Highlights | 2026 Singapore Grand Prix",
+            "https://youtu.be/v7",
+            datetime(2026, 12, 9, 11, 0, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v6",
+            "F1 Academy Race Highlights | 2026 Singapore Grand Prix",
+            "https://youtu.be/v6",
+            datetime(2026, 12, 9, 10, 30, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v5",
+            "F1 Sim Racing Highlights | Round 5",
+            "https://youtu.be/v5",
+            datetime(2026, 12, 9, 10, 0, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v4",
+            "Sprint Qualifying Highlights | 2026 Singapore Grand Prix",
+            "https://youtu.be/v4",
+            datetime(2026, 12, 9, 9, 30, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v3",
+            "Sprint Highlights | 2026 Singapore Grand Prix",
+            "https://youtu.be/v3",
+            datetime(2026, 12, 9, 9, 0, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v2",
+            "Qualifying Highlights | 2026 Singapore Grand Prix",
+            "https://youtu.be/v2",
+            datetime(2026, 12, 9, 8, 30, tzinfo=UTC),
+        ),
+        YouTubeVideo(
+            "v1",
+            "Race Highlights | 2026 Singapore Grand Prix",
+            "https://youtu.be/v1",
+            datetime(2026, 12, 9, 8, 0, tzinfo=UTC),
+        ),
     ]
 
-    assert is_loud_youtube_video(videos[8]) is True   # F1 Race Highlights -> LOUD
-    assert is_loud_youtube_video(videos[7]) is True   # F1 Qualifying Highlights -> LOUD
+    assert is_loud_youtube_video(videos[8]) is True  # F1 Race Highlights -> LOUD
+    assert is_loud_youtube_video(videos[7]) is True  # F1 Qualifying Highlights -> LOUD
     assert is_loud_youtube_video(videos[6]) is False  # F1 Sprint Highlights -> SILENT
     assert is_loud_youtube_video(videos[5]) is False  # F1 Sprint Qualifying Highlights -> SILENT
 
     send_plain = MagicMock(return_value=SendResult(ok=True, message_id=777))
     run_poll(
         state_path=sp,
-        now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),  # 15:00 EAT (outside quiet hours)
+        now=datetime(2026, 12, 9, 12, 0, tzinfo=UTC),  # 15:00 EAT (outside quiet hours)
         skip_calendar_change_check=True,
         enable_stickers_override=False,
         fetch_schedule_fn=lambda _: schedule,
@@ -196,10 +244,20 @@ def test_youtube_f1_session_highlights_only_and_loudness(tmp_path: Path) -> None
 
     assert send_plain.call_count == MAX_YOUTUBE_POSTS_PER_RUN == 4
     calls = send_plain.call_args_list
-    assert "Race Highlights" in calls[0].args[0] and calls[0].kwargs["disable_notification"] is False
-    assert "Qualifying Highlights" in calls[1].args[0] and calls[1].kwargs["disable_notification"] is False
-    assert "Sprint Highlights" in calls[2].args[0] and calls[2].kwargs["disable_notification"] is True
-    assert "Sprint Qualifying Highlights" in calls[3].args[0] and calls[3].kwargs["disable_notification"] is True
+    assert (
+        "Race Highlights" in calls[0].args[0] and calls[0].kwargs["disable_notification"] is False
+    )
+    assert (
+        "Qualifying Highlights" in calls[1].args[0]
+        and calls[1].kwargs["disable_notification"] is False
+    )
+    assert (
+        "Sprint Highlights" in calls[2].args[0] and calls[2].kwargs["disable_notification"] is True
+    )
+    assert (
+        "Sprint Qualifying Highlights" in calls[3].args[0]
+        and calls[3].kwargs["disable_notification"] is True
+    )
     assert all(c.kwargs.get("enable_link_preview") is True for c in calls)
 
     saved = load_state(sp)

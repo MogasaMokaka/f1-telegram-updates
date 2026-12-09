@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -14,7 +14,9 @@ DEFAULT_RETRIES = 2
 MIN_REQUEST_INTERVAL_SECONDS = 2.1  # <= 28 req/min (stays safely under 30 req/min)
 
 _OPENF1_SESSION = requests.Session()
-_OPENF1_SESSION.headers.update({"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"})
+_OPENF1_SESSION.headers.update(
+    {"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"}
+)
 _last_request_ts: float = 0.0
 
 
@@ -79,27 +81,39 @@ def fetch_sessions(year: int, *, session: requests.Session | None = None) -> lis
     return _get_json("sessions", {"year": year}, session=session)
 
 
-def fetch_drivers(session_key: int, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+def fetch_drivers(
+    session_key: int, *, session: requests.Session | None = None
+) -> list[dict[str, Any]]:
     return _get_json("drivers", {"session_key": session_key}, session=session)
 
 
-def fetch_laps(session_key: int, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+def fetch_laps(
+    session_key: int, *, session: requests.Session | None = None
+) -> list[dict[str, Any]]:
     return _get_json("laps", {"session_key": session_key}, session=session)
 
 
-def fetch_race_control(session_key: int, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+def fetch_race_control(
+    session_key: int, *, session: requests.Session | None = None
+) -> list[dict[str, Any]]:
     return _get_json("race_control", {"session_key": session_key}, session=session)
 
 
-def fetch_stints(session_key: int, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+def fetch_stints(
+    session_key: int, *, session: requests.Session | None = None
+) -> list[dict[str, Any]]:
     return _get_json("stints", {"session_key": session_key}, session=session)
 
 
-def fetch_pit_stops(session_key: int, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+def fetch_pit_stops(
+    session_key: int, *, session: requests.Session | None = None
+) -> list[dict[str, Any]]:
     return _get_json("pit", {"session_key": session_key}, session=session)
 
 
-def fetch_position(session_key: int, *, session: requests.Session | None = None) -> list[dict[str, Any]]:
+def fetch_position(
+    session_key: int, *, session: requests.Session | None = None
+) -> list[dict[str, Any]]:
     return _get_json("position", {"session_key": session_key}, session=session)
 
 
@@ -182,7 +196,7 @@ def match_openf1_session(
         if not ds:
             continue
         try:
-            dt = datetime.fromisoformat(ds.replace("Z", "+00:00")).astimezone(timezone.utc)
+            dt = datetime.fromisoformat(ds.replace("Z", "+00:00")).astimezone(UTC)
         except ValueError:
             continue
         if abs((dt - session_start_utc).total_seconds()) <= 6 * 3600:
@@ -219,9 +233,13 @@ def compute_practice_classification(
         n = int(num)
         lap_counts[n] = lap_counts.get(n, 0) + 1
         dur = lap.get("lap_duration")
-        if dur is not None and isinstance(dur, (int, float)) and dur > 0:
-            if n not in best_lap or dur < best_lap[n]:
-                best_lap[n] = float(dur)
+        if (
+            dur is not None
+            and isinstance(dur, (int, float))
+            and dur > 0
+            and (n not in best_lap or dur < best_lap[n])
+        ):
+            best_lap[n] = float(dur)
 
     if not best_lap:
         return []
@@ -305,7 +323,7 @@ def summarize_stints_and_pits(
     pit_stops: list[dict[str, Any]],
     finishing_order_numbers: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Build tyre strategy summary (top 10 + unusual strategies), pit counts, and fastest pit stop."""
+    """Build tyre strategy summary (top 10 + unusual), pit counts, and fastest pit stop."""
     drv_map: dict[int, dict[str, str]] = {}
     for d in drivers:
         num = d.get("driver_number")
@@ -340,16 +358,20 @@ def summarize_stints_and_pits(
         if dur is None or not isinstance(dur, (int, float)) or dur <= 0:
             dur = pit.get("pit_duration") or pit.get("lane_duration")
             dur_kind = "pit lane"
-        if dur is not None and isinstance(dur, (int, float)) and dur > 0:
-            if fastest_pit is None or float(dur) < fastest_pit["duration"]:
-                info = drv_map.get(n, {"name": f"Car #{n}", "code": str(n), "team": "Unknown"})
-                fastest_pit = {
-                    "driver": info["name"],
-                    "team": info["team"],
-                    "lap": pit.get("lap_number"),
-                    "duration": float(dur),
-                    "kind": dur_kind,
-                }
+        if (
+            dur is not None
+            and isinstance(dur, (int, float))
+            and dur > 0
+            and (fastest_pit is None or float(dur) < fastest_pit["duration"])
+        ):
+            info = drv_map.get(n, {"name": f"Car #{n}", "code": str(n), "team": "Unknown"})
+            fastest_pit = {
+                "driver": info["name"],
+                "team": info["team"],
+                "lap": pit.get("lap_number"),
+                "duration": float(dur),
+                "kind": dur_kind,
+            }
 
     compound_short = {
         "SOFT": "S",

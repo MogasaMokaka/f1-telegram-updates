@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import logging
-from pathlib import Path
 import subprocess
 import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
-from bot.f1_data import F1DataError, estimate_current_lap, fetch_season_schedule, normalize_jolpica_schedule
+from bot.f1_data import (
+    F1DataError,
+    estimate_current_lap,
+    fetch_season_schedule,
+    normalize_jolpica_schedule,
+)
 from bot.formatter import (
     _parse_iso_utc,
     format_session_finished_post,
@@ -18,7 +23,12 @@ from bot.formatter import (
 from bot.openf1_hook import SESSION_DURATION_MIN, make_openf1_hook
 from bot.runner import run_poll
 from bot.state import DEFAULT_STATE_PATH
-from bot.telegram import edit_message_text, pin_and_try_delete_service_message, send_message, unpin_chat_message
+from bot.telegram import (
+    edit_message_text,
+    pin_and_try_delete_service_message,
+    send_message,
+    unpin_chat_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +56,10 @@ def find_active_watch_window_end(now_utc: datetime) -> datetime | None:
             dur_min = SESSION_DURATION_MIN.get(sess_key, 65)
             window_start = start_utc - timedelta(minutes=WATCH_LEAD_MINUTES)
             window_end = start_utc + timedelta(minutes=dur_min + WATCH_TRAIL_MINUTES)
-            if window_start <= now_utc <= window_end:
-                if latest_end is None or window_end > latest_end:
-                    latest_end = window_end
+            if window_start <= now_utc <= window_end and (
+                latest_end is None or window_end > latest_end
+            ):
+                latest_end = window_end
     return latest_end
 
 
@@ -89,31 +100,35 @@ def run_with_watcher(
     if auto_git_push and not dry_run and report.state_written:
         commit_and_push_state(state_path)
 
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     watch_until = find_active_watch_window_end(now_utc)
     if watch_until is None or dry_run:
         return 0
 
     logger.info("Session watcher active until %s UTC.", watch_until.strftime("%Y-%m-%d %H:%M"))
     iteration = 0
-    while datetime.now(timezone.utc) < watch_until:
+    while datetime.now(UTC) < watch_until:
         if (time.monotonic() - started_mono) >= WATCH_MAX_RUNTIME_SECONDS:
             logger.info("Reached 5.5h watcher safety limit; exiting cleanly.")
             break
         time.sleep(WATCH_POLL_INTERVAL_SECONDS)
         iteration += 1
         # Check FIA every 2 minutes (even iterations) to stay polite on fia.com
-        fetch_fia = None if (iteration % 2 == 0) else (lambda **_: [])
-        kwargs = {
-            "state_path": state_path,
-            "dry_run": False,
-            "max_runtime_seconds": None,
-            "openf1_hook_fn": openf1_hook,
-        }
-        if fetch_fia is not None:
-            kwargs["fetch_fia_docs_fn"] = fetch_fia
-
-        rep = run_poll(**kwargs)
+        if iteration % 2 == 0:
+            rep = run_poll(
+                state_path=state_path,
+                dry_run=False,
+                max_runtime_seconds=None,
+                openf1_hook_fn=openf1_hook,
+            )
+        else:
+            rep = run_poll(
+                state_path=state_path,
+                dry_run=False,
+                max_runtime_seconds=None,
+                openf1_hook_fn=openf1_hook,
+                fetch_fia_docs_fn=lambda **_: [],
+            )
         if auto_git_push and rep.state_written:
             commit_and_push_state(state_path)
 
@@ -136,17 +151,22 @@ def run_countdown_demo(
     """
     prefix = "🔁 DEMO · "
     session_name = "Demo Race"
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     start_utc = now_utc + timedelta(minutes=lead_minutes)
 
-    first_text = prefix + format_session_reminder_post("", session_name, start_utc, lead_minutes).text
+    first_text = (
+        prefix + format_session_reminder_post("", session_name, start_utc, lead_minutes).text
+    )
     res = send_message(first_text, disable_notification=True)
     if not res.ok or res.message_id is None:
         raise RuntimeError(f"Failed sending demo countdown message: {res.error}")
 
     msg_id = res.message_id
     pin_res, service_deleted = pin_and_try_delete_service_message(msg_id, disable_notification=True)
-    print(f"[T-{lead_minutes}m] SENT message_id={msg_id} | pinned={pin_res.ok} | pin_service_msg_deleted={service_deleted}")
+    print(
+        f"[T-{lead_minutes}m] SENT message_id={msg_id} | pinned={pin_res.ok} | "
+        f"pin_service_msg_deleted={service_deleted}"
+    )
     print(f"  {first_text}")
 
     last_text = first_text
@@ -155,7 +175,9 @@ def run_countdown_demo(
     # Countdown ticks: lead-1 down to 1
     for mins_left in range(lead_minutes - 1, 0, -1):
         time.sleep(tick_seconds)
-        new_text = prefix + format_session_reminder_post("", session_name, start_utc, mins_left).text
+        new_text = (
+            prefix + format_session_reminder_post("", session_name, start_utc, mins_left).text
+        )
         if new_text != last_text:
             er = edit_message_text(msg_id, new_text)
             if er.ok:
@@ -170,14 +192,17 @@ def run_countdown_demo(
         time.sleep(tick_seconds)
         rem = duration_minutes - mins_in
         est_lap = estimate_current_lap(mins_in * 60.0, total_laps, avg_lap_seconds)
-        new_text = prefix + format_session_live_post(
-            "",
-            session_name,
-            minutes_in=mins_in,
-            minutes_left=rem,
-            est_lap=est_lap,
-            total_laps=total_laps,
-        ).text
+        new_text = (
+            prefix
+            + format_session_live_post(
+                "",
+                session_name,
+                minutes_in=mins_in,
+                minutes_left=rem,
+                est_lap=est_lap,
+                total_laps=total_laps,
+            ).text
+        )
         if new_text != last_text:
             er = edit_message_text(msg_id, new_text)
             if er.ok:

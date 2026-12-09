@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import copy
-from datetime import datetime, timezone
 import html
 import json
-from pathlib import Path
 import re
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -84,9 +84,17 @@ def test_all_pre_lines_are_at_most_34_chars_and_no_links(
 ) -> None:
     all_posts = []
     all_posts.extend(format_race_result_post(last_race_results))
-    all_posts.extend(format_standings_post(driver_standings, constructor_standings, as_of_date="2026-12-09"))
-    all_posts.extend(format_next_race_post(current_schedule, now=datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)))
-    all_posts.extend(format_next_race_post(current_schedule, sportstimes_2027, now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)))
+    all_posts.extend(
+        format_standings_post(driver_standings, constructor_standings, as_of_date="2026-12-09")
+    )
+    all_posts.extend(
+        format_next_race_post(current_schedule, now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    )
+    all_posts.extend(
+        format_next_race_post(
+            current_schedule, sportstimes_2027, now=datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        )
+    )
     all_posts.extend(format_calendar_post(sportstimes_2027))
 
     pre_lines: list[str] = []
@@ -97,13 +105,17 @@ def test_all_pre_lines_are_at_most_34_chars_and_no_links(
         if post.rich_html:
             assert "jolpi.ca" not in post.rich_html.lower()
             assert "formula1.com" not in post.rich_html.lower()
-            assert "http://" not in post.rich_html.lower() and "https://" not in post.rich_html.lower()
+            assert (
+                "http://" not in post.rich_html.lower() and "https://" not in post.rich_html.lower()
+            )
         pre_lines.extend(_extract_pre_lines(post.text))
 
     assert len(pre_lines) > 0
     for line in pre_lines:
         visible = html.unescape(line)
-        assert len(visible) <= MAX_PRE_LINE_WIDTH, f"Line exceeds 34 chars ({len(visible)}): {visible!r}"
+        assert len(visible) <= MAX_PRE_LINE_WIDTH, (
+            f"Line exceeds 34 chars ({len(visible)}): {visible!r}"
+        )
 
 
 def test_driver_code_fallback_and_short_team_names() -> None:
@@ -149,9 +161,7 @@ def test_race_result_post_rich_and_fallback(last_race_results: dict) -> None:
 def test_standings_post_rich_and_fallback(
     driver_standings: dict, constructor_standings: dict
 ) -> None:
-    posts = format_standings_post(
-        driver_standings, constructor_standings, as_of_date="2026-12-09"
-    )
+    posts = format_standings_post(driver_standings, constructor_standings, as_of_date="2026-12-09")
     assert len(posts) == 1
     post = posts[0]
     assert len(post.text) < 4096
@@ -160,8 +170,12 @@ def test_standings_post_rich_and_fallback(
     assert "Data as of 2026-12-09" in post.text
     assert "Data as of 2026-12-09" in post.rich_html
 
-    source_drivers = driver_standings["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"]
-    source_constructors = constructor_standings["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"]
+    source_drivers = driver_standings["MRData"]["StandingsTable"]["StandingsLists"][0][
+        "DriverStandings"
+    ]
+    source_constructors = constructor_standings["MRData"]["StandingsTable"]["StandingsLists"][0][
+        "ConstructorStandings"
+    ]
     assert len(_extract_pre_data_rows(post.text)) == len(source_drivers) + len(source_constructors)
     assert post.rich_html.count("<tr>") == len(source_drivers) + len(source_constructors) + 2
 
@@ -182,7 +196,7 @@ def test_2027_calendar_parsing_and_next_race_tbc(
     assert len(_extract_pre_data_rows(cal_post.text)) == 24
 
     # Next race after 2026-12-09 should be Round 1 of 2027 (Bahrain) with Session times TBC
-    now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
     next_posts = format_next_race_post(current_schedule, sportstimes_2027, now=now)
     assert len(next_posts) == 1
     text = next_posts[0].text
@@ -193,7 +207,7 @@ def test_2027_calendar_parsing_and_next_race_tbc(
 
 
 def test_next_race_post_mid_season_utc_and_eat(current_schedule: dict) -> None:
-    now = datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
     posts = format_next_race_post(current_schedule, now=now)
     assert len(posts) == 1
     text = posts[0].text
@@ -207,7 +221,7 @@ def test_next_race_post_mid_season_utc_and_eat(current_schedule: dict) -> None:
 def test_next_race_post_season_over_no_next_calendar(
     current_schedule: dict, next_season_schedule: dict
 ) -> None:
-    now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
     posts = format_next_race_post(current_schedule, next_season_schedule, now=now)
     assert len(posts) == 1
     assert "The 2027 F1 calendar is not yet published." in posts[0].text

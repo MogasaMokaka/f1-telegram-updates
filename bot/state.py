@@ -1,17 +1,32 @@
-"""Persistent state management (state.json) with atomic writes, season rollover, and health stats."""
+"""Persistent state management (state.json) with atomic writes, rollover, and health."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+import contextlib
 import hashlib
 import json
 import os
-from pathlib import Path
 import tempfile
-from typing import Any
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, TypedDict
 
 DEFAULT_STATE_PATH = Path(__file__).resolve().parent.parent / "state.json"
+
+
+class RoundRef(TypedDict):
+    """Canonical pointer to a completed session round."""
+
+    season: str
+    round: int
+
+
+class SourceHealthEntry(TypedDict, total=False):
+    """Per-source health status tracked in state.json."""
+
+    ok: bool
+    since: str
 
 
 @dataclass
@@ -20,10 +35,10 @@ class BotState:
 
     active_season: str | None = None
     posted_fia_docs: list[str] = field(default_factory=list)
-    last_race: dict[str, Any] | None = None
-    last_qualifying: dict[str, Any] | None = None
-    last_sprint_qualifying: dict[str, Any] | None = None
-    last_sprint: dict[str, Any] | None = None
+    last_race: RoundRef | dict[str, Any] | None = None
+    last_qualifying: RoundRef | dict[str, Any] | None = None
+    last_sprint_qualifying: RoundRef | dict[str, Any] | None = None
+    last_sprint: RoundRef | dict[str, Any] | None = None
     calendar_hash: str | None = None
     calendar_structure_hash: str | None = None
     last_weekly_post_date: str | None = None
@@ -189,7 +204,7 @@ def prune_old_state(
     """Drop seen FIA doc IDs, YouTube video IDs, and penalty point records older than 13 months."""
     from datetime import timedelta
 
-    cutoff_dt = now_utc.astimezone(timezone.utc) - timedelta(days=max_age_days)
+    cutoff_dt = now_utc.astimezone(UTC) - timedelta(days=max_age_days)
     cutoff_date = cutoff_dt.date()
     removed = 0
 
@@ -197,7 +212,7 @@ def prune_old_state(
         if not iso_str:
             return False
         try:
-            dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00")).astimezone(timezone.utc)
+            dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00")).astimezone(UTC)
             return dt < cutoff_dt
         except ValueError:
             return False
@@ -266,23 +281,26 @@ def is_source_due(
     if not last_iso:
         return True
     try:
-        last_dt = datetime.fromisoformat(last_iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+        last_dt = datetime.fromisoformat(last_iso.replace("Z", "+00:00")).astimezone(UTC)
     except ValueError:
         return True
     return (now_utc - last_dt).total_seconds() >= interval_minutes * 60
 
 
 def rollover_season(state: BotState, new_season: str) -> bool:
-    """Reset per-season state when a new season's first event starts, preserving posted ID history."""
+    """Reset per-season state when a new season starts, preserving posted ID history."""
     if not new_season or not str(new_season).isdigit():
         return False
     if state.active_season and str(state.active_season).isdigit():
         if int(new_season) <= int(state.active_season):
             return False
-    elif state.last_race and str(state.last_race.get("season", "")).isdigit():
-        if int(new_season) <= int(state.last_race["season"]):
-            state.active_season = str(state.last_race["season"])
-            return False
+    elif (
+        state.last_race
+        and str(state.last_race.get("season", "")).isdigit()
+        and int(new_season) <= int(state.last_race["season"])
+    ):
+        state.active_season = str(state.last_race["season"])
+        return False
 
     state.active_season = str(new_season)
     state.last_race = None
@@ -332,14 +350,12 @@ def save_state(state: BotState, path: Path = DEFAULT_STATE_PATH) -> None:
         os.replace(str(tmp_path), str(path))
     except Exception:
         if tmp_path.exists():
-            try:
+            with contextlib.suppress(OSError):
                 tmp_path.unlink()
-            except OSError:
-                pass
         raise
 
 
-def make_round_ref(season: str | int | None, round_num: str | int | None) -> dict[str, Any] | None:
+def make_round_ref(season: str | int | None, round_num: str | int | None) -> RoundRef | None:
     """Create a canonical {season, round} marker, or None if missing."""
     if not season or round_num is None or str(round_num).strip() == "":
         return None
@@ -350,14 +366,23 @@ def make_round_ref(season: str | int | None, round_num: str | int | None) -> dic
     return {"season": s_str, "round": int(r_str)}
 
 
-def is_newer_round(candidate: dict[str, Any] | None, previous: dict[str, Any] | None) -> bool:
+def is_newer_round(
+    candidate: RoundRef | dict[str, Any] | None,
+    previous: RoundRef | dict[str, Any] | None,
+) -> bool:
     """Return True if candidate {season, round} is strictly newer than previous."""
     if candidate is None:
         return False
     if previous is None:
         return True
-    cand_key = (int(candidate["season"]) if str(candidate["season"]).isdigit() else 0, int(candidate["round"]))
-    prev_key = (int(previous["season"]) if str(previous["season"]).isdigit() else 0, int(previous["round"]))
+    cand_key = (
+        int(candidate["season"]) if str(candidate["season"]).isdigit() else 0,
+        int(candidate["round"]),
+    )
+    prev_key = (
+        int(previous["season"]) if str(previous["season"]).isdigit() else 0,
+        int(previous["round"]),
+    )
     return cand_key > prev_key
 
 
@@ -406,10 +431,8 @@ def compute_calendar_hashes(calendar: dict[str, Any]) -> tuple[str, str]:
 
 def should_run_weekly_keepalive(state: BotState, now: datetime | None = None) -> bool:
     """Return True once on Monday (UTC) if last_run is not already from today."""
-    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now_utc = (now or datetime.now(UTC)).astimezone(UTC)
     if now_utc.weekday() != 0:
         return False
     today_str = now_utc.strftime("%Y-%m-%d")
-    if state.last_run and state.last_run.startswith(today_str):
-        return False
-    return True
+    return not (state.last_run and state.last_run.startswith(today_str))

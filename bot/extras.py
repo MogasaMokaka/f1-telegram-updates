@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
-import html
 import re
+from collections.abc import Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
 from bot.f1_data import F1DataError, _fetch_json, fetch_round_driver_standings
@@ -24,7 +24,9 @@ from bot.telegram import MAX_POLL_OPTIONS
 # ---------------------------------------------------------------------------
 # 3. POLLS (max 12 options per current Telegram Bot API)
 # ---------------------------------------------------------------------------
-def build_winner_poll(gp_name: str, qualifying_data: dict[str, Any]) -> tuple[str, list[str]] | None:
+def build_winner_poll(
+    gp_name: str, qualifying_data: dict[str, Any]
+) -> tuple[str, list[str]] | None:
     """Build '🏆 Who wins the <GP>?' poll: top 11 qualifiers + 'Someone else' (12 options)."""
     races = qualifying_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
     if not races:
@@ -43,7 +45,9 @@ def build_winner_poll(gp_name: str, qualifying_data: dict[str, Any]) -> tuple[st
     return f"🏆 Who wins the {gp_name}?", options
 
 
-def build_dotd_poll(gp_name: str, race_results_data: dict[str, Any]) -> tuple[str, list[str]] | None:
+def build_dotd_poll(
+    gp_name: str, race_results_data: dict[str, Any]
+) -> tuple[str, list[str]] | None:
     """Build '⭐ Driver of the Day?' poll: top finishers + notable movers (up to 12 options)."""
     races = race_results_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
     if not races:
@@ -93,7 +97,7 @@ def build_dotd_poll(gp_name: str, race_results_data: dict[str, Any]) -> tuple[st
     return f"⭐ Driver of the Day — {gp_name}?", options[:MAX_POLL_OPTIONS]
 
 
-def format_dotd_poll_result(options_with_votes: list[dict[str, Any]]) -> str | None:
+def format_dotd_poll_result(options_with_votes: Sequence[dict[str, Any]]) -> str | None:
     """Format the winning option from a closed Driver of the Day poll."""
     if not options_with_votes:
         return None
@@ -102,7 +106,11 @@ def format_dotd_poll_result(options_with_votes: list[dict[str, Any]]) -> str | N
     votes = int(top.get("voter_count") or 0)
     if votes <= 0:
         return None
-    return f"⭐ <b>Driver of the Day (Channel Poll):</b> {_esc(top.get('text', ''))} ({votes} vote{'s' if votes != 1 else ''})"
+    plural = "s" if votes != 1 else ""
+    return (
+        f"⭐ <b>Driver of the Day (Channel Poll):</b> "
+        f"{_esc(top.get('text', ''))} ({votes} vote{plural})"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -118,12 +126,14 @@ def compute_teammate_battles(
     season_qualis: list[dict[str, Any]],
     driver_standings_data: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Compute per-team teammate H2H (quali, race both classified, points) handling mid-season swaps."""
+    """Compute per-team teammate H2H (quali, race both classified, points) across swaps."""
     # Determine current driver pair per team from the most recent race
     if not season_races:
         return []
     latest_race = season_races[-1]
-    team_current_drivers: dict[str, list[tuple[str, str, str]]] = {}  # team_id -> [(drv_id, code, team_name)]
+    team_current_drivers: dict[
+        str, list[tuple[str, str, str]]
+    ] = {}  # team_id -> [(drv_id, code, team_name)]
     for item in latest_race.get("Results", []):
         c = item.get("Constructor") or {}
         d = item.get("Driver") or {}
@@ -138,7 +148,9 @@ def compute_teammate_battles(
 
     # Points map from driver standings
     pts_by_drv: dict[str, str] = {}
-    d_lists = driver_standings_data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+    d_lists = (
+        driver_standings_data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+    )
     if d_lists:
         for entry in d_lists[0].get("DriverStandings", []):
             did = str((entry.get("Driver") or {}).get("driverId") or "")
@@ -199,7 +211,9 @@ def compute_teammate_battles(
     return battles
 
 
-def fetch_season_all_races_and_qualis(season: int | str, max_round: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def fetch_season_all_races_and_qualis(
+    season: int | str, max_round: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch season race results and qualifying results up to max_round from Jolpica (paginated)."""
     import time as _time
 
@@ -272,7 +286,9 @@ def format_teammate_battles_post(
     if not battles:
         return None
 
-    rich_rows = [[b["team"], b["pair"], b["quali_h2h"], b["race_h2h"], b["points"]] for b in battles]
+    rich_rows = [
+        [b["team"], b["pair"], b["quali_h2h"], b["race_h2h"], b["points"]] for b in battles
+    ]
     pre_rows = [[b["team"][:10], b["pair"], b["quali_h2h"], b["race_h2h"]] for b in battles]
 
     hdr, sep, lines = _format_table(["Team", "Pair", "Q", "R"], pre_rows)
@@ -343,7 +359,10 @@ def extract_penalty_points_from_pdf(pdf_text: str) -> dict[str, Any] | None:
     if added <= 0:
         return None
 
-    m_drv = re.search(r"No\s*/\s*Driver\s+(\d{1,3})\s*[-–]\s*([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\- ]+?)(?=\s+Competitor\b)", norm)
+    m_drv = re.search(
+        r"No\s*/\s*Driver\s+(\d{1,3})\s*[-–]\s*([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\- ]+?)(?=\s+Competitor\b)",
+        norm,
+    )
     if not m_drv:
         return None
     driver_name = m_drv.group(2).strip()
@@ -383,7 +402,9 @@ def update_penalty_points_tracker(
         ref_d = datetime.strptime(event_date[:10], "%Y-%m-%d").date()
         cutoff = ref_d - timedelta(days=365)
         rec["entries"] = [
-            e for e in rec["entries"] if datetime.strptime(e["date"][:10], "%Y-%m-%d").date() >= cutoff
+            e
+            for e in rec["entries"]
+            if datetime.strptime(e["date"][:10], "%Y-%m-%d").date() >= cutoff
         ]
     except ValueError:
         pass
@@ -404,7 +425,9 @@ def format_penalty_points_update_post(
     until_ban = max(0, 12 - total_12m)
     rich_rows = [[driver, f"+{added}", f"{total_12m} / 12", str(until_ban)]]
     pre_rows = [[driver[:14], f"+{added}", f"{total_12m}/12", str(until_ban)]]
-    hdr, sep, lines = _format_table(["Driver", "Add", "12m", "Left"], pre_rows, right_align={1, 2, 3})
+    hdr, sep, lines = _format_table(
+        ["Driver", "Add", "12m", "Left"], pre_rows, right_align={1, 2, 3}
+    )
 
     text = (
         f"⚠️ <b>FIA Penalty Points Update</b>\n\n"
@@ -414,7 +437,9 @@ def format_penalty_points_update_post(
     rich_html = "\n".join(
         [
             "<h1>⚠️ FIA Penalty Points Update</h1>",
-            _render_rich_table(["Driver", "Points Added", "12-Month Total", "Until Ban (12)"], rich_rows),
+            _render_rich_table(
+                ["Driver", "Points Added", "12-Month Total", "Until Ban (12)"], rich_rows
+            ),
             "<p><i>12 points in 12 months = race ban • Tracked since Dec 2026</i></p>",
         ]
     )
@@ -443,7 +468,9 @@ def format_monthly_penalty_points_summary(tracker: dict[str, Any]) -> str | None
     return "\n".join(lines)
 
 
-def fetch_per_round_driver_standings(season: int | str, up_to_round: int) -> list[tuple[int, list[dict[str, Any]]]]:
+def fetch_per_round_driver_standings(
+    season: int | str, up_to_round: int
+) -> list[tuple[int, list[dict[str, Any]]]]:
     """Fetch Jolpica DriverStandings list after each round 1..up_to_round for progression charts."""
     import time as _time
 

@@ -1,0 +1,136 @@
+[DRY-RUN] Posts (5):
+  - [DRY-RUN] race_result [LOUD] (1122 chars)
+  - [DRY-RUN] standings [SEND+PIN + UNPIN prev #36] (1341 chars)
+  - [DRY-RUN] standings_update_reply [LOUD] (303 chars)
+  - [DRY-RUN] poll_dotd [SILENT] (12 options)
+  - [DRY-RUN] channel_description [SILENT] (🏎 F1 Updates · Next: Bahrain GP (Sprint) in 0d · Leader: ANT 442 pts)
+[DRY-RUN] FIA documents (1):
+  - [DRY-RUN] [LOUD] Infringement - Car 12 & Car 99 - Track Limits (2027 Bahrain Grand Prix)
+Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s | total=0.02s
+========================================================================
+SIM/DRY POST #1 [race_result] [LOUD] — 1122 chars | rich=2147 chars
+========================================================================
+🏁 <b>2027 Bahrain Grand Prix — Race Results</b>
+Round 1 • 2027-03-14
+Bahrain International Circuit (Sakhir, Bahrain)
+
+<b>Full Classification</b>
+<pre> #  Drv  Team          Time/Status
+--  ---  ------------  -----------
+ 1  VER  Red Bull      1:27:36.635
+ 2  PIA  McLaren       +1.672
+ 3  ANT  Mercedes      +2.315
+ 4  RUS  Mercedes      +9.533
+ 5  NOR  McLaren       +13.790
+ 6  HAM  Ferrari       +15.802
+ 7  LEC  Ferrari       +17.050
+ 8  HAD  Red Bull      +23.772
+ 9  GAS  Alpine        +1:14.443
+10  BEA  Haas          +1:23.174
+11  COL  Alpine        +1:25.366
+12  HUL  Audi          +1:26.310
+13  LAW  Racing Bulls  +1:26.852
+14  SAI  Williams      +1 Lap
+15  CAM  Haas          +1 Lap
+16  ALO  Aston Martin  +1 Lap
+17  ALB  Williams      +1 Lap
+18  STR  Aston Martin  +1 Lap
+19  PER  Cadillac      +2 Laps
+20  BOR  Audi          DNF
+21  BOT  Cadillac      DNF
+22  LIN  Racing Bulls  DNF</pre>
+
+🥇 Max Verstappen  🥈 Oscar Piastri  🥉 Andrea Kimi Antonelli
+
+⚡ <b>Fastest Lap:</b> Max Verstappen — 1:27.335 (Lap 36)
+
+<b>Movers</b>
+📈 Top gainers: BEA (+4), ALO (+3), CAM (+3)
+📉 Top losers: LIN (-13), HAD (-7), BOR (-4)
+
+========================================================================
+SIM/DRY POST #2 [standings] [LOUD] — 1341 chars | rich=3016 chars
+========================================================================
+🏆 <b>2027 F1 Championship Standings — Round 1</b>
+
+<b>Drivers' Championship</b>
+<pre> #  Drv  Team          Pts   W
+--  ---  ------------  ---  --
+ 1  ANT  Mercedes      442  10
+ 2  VER  Red Bull      341   5
+ 3  RUS  Mercedes      294   3
+ 4  NOR  McLaren       284   3
+ 5  HAM  Ferrari       283   1
+ 6  LEC  Ferrari       262   1
+ 7  PIA  McLaren       200   0
+ 8  HAD  Red Bull      130   0
+ 9  LAW  Red Bull       91   0
+10  GAS  Alpine         54   0
+11  LIN  Racing Bulls   38   0
+12  COL  Alpine         35   0
+13  BEA  Haas           24   0
+14  BOR  Audi           15   0
+15  HUL  Audi           14   0
+16  SAI  Williams       11   0
+17  OCO  Haas            7   0
+18  ALO  Aston Martin    7   0
+19  ALB  Williams        5   0
+20  TSU  Racing Bulls    1   0
+21  HIR  Haas            1   0
+22  STR  Aston Martin    0   0
+23  BOT  Cadillac        0   0
+24  PER  Cadillac        0   0
+25  CAM  Haas            0   0</pre>
+
+<b>Constructors' Championship</b>
+<pre> #  Team          Pts   W
+--  ------------  ---  --
+ 1  Mercedes      736  13
+ 2  Ferrari       545   2
+ 3  Red Bull      485   5
+ 4  McLaren       484   3
+ 5  Racing Bulls  116   0
+ 6  Alpine         89   0
+ 7  Haas           32   0
+ 8  Audi           29   0
+ 9  Williams       16   0
+10  Aston Martin    7   0
+11  Cadillac        0   0</pre>
+
+<i>Data as of 2026-12-09</i>
+
+========================================================================
+SIM/DRY POST #3 [standings_update_reply] [LOUD] — 303 chars
+========================================================================
+📊 <b>Standings updated after the Bahrain Grand Prix</b>
+
+🏆 <b>Championship Title Fight</b>
+1. <b>Andrea Kimi Antonelli</b> — 442 pts
+2. Max Verstappen — 341 pts (-101)
+3. George Russell — 294 pts (-148)
+
+Points still available: <b>647</b> (23 GP × 25 + 9 Sprint × 8)
+⚔️ <b>Title fight is still open.</b>
+
+========================================================================
+SIM/DRY POST #4 [poll_dotd] [SILENT] — 41 chars
+========================================================================
+⭐ Driver of the Day — Bahrain Grand Prix?
+
+========================================================================
+SIM/DRY POST #5 [fia_document] [LOUD] — 129 chars
+========================================================================
+📄 <b>Infringement - Car 12 (Kimi Antonelli) &amp; Car 99 - Track Limits</b>
+🏁 2027 Bahrain Grand Prix
+Doc 42 • 14.03.27 19:30 CET
+
+========================================================================
+SIM/DRY POST #6 [fia_summary_reply] [LOUD] — 78 chars
+========================================================================
+Rich summary reply for 1 doc(s): Infringement - Car 12 & Car 99 - Track Limits
+
+========================================================================
+SIM/DRY POST #7 [channel_description] [SILENT] — 68 chars
+========================================================================
+🏎 F1 Updates · Next: Bahrain GP (Sprint) in 0d · Leader: ANT 442 pts
+

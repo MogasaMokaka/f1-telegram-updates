@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+import contextlib
 import logging
-from pathlib import Path
 import re
 import time
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from bot.extras import (
@@ -48,16 +49,34 @@ from bot.formatter import (
 from bot.openf1 import (
     OpenF1Error,
     compute_practice_classification,
-    fetch_car_data as openf1_fetch_car_data,
-    fetch_drivers as openf1_fetch_drivers,
-    fetch_laps as openf1_fetch_laps,
-    fetch_location as openf1_fetch_location,
-    fetch_pit_stops as openf1_fetch_pit_stops,
-    fetch_position as openf1_fetch_position,
-    fetch_race_control as openf1_fetch_race_control,
-    fetch_sessions as openf1_fetch_sessions,
-    fetch_stints as openf1_fetch_stints,
     match_openf1_session,
+)
+from bot.openf1 import (
+    fetch_car_data as openf1_fetch_car_data,
+)
+from bot.openf1 import (
+    fetch_drivers as openf1_fetch_drivers,
+)
+from bot.openf1 import (
+    fetch_laps as openf1_fetch_laps,
+)
+from bot.openf1 import (
+    fetch_location as openf1_fetch_location,
+)
+from bot.openf1 import (
+    fetch_pit_stops as openf1_fetch_pit_stops,
+)
+from bot.openf1 import (
+    fetch_position as openf1_fetch_position,
+)
+from bot.openf1 import (
+    fetch_race_control as openf1_fetch_race_control,
+)
+from bot.openf1 import (
+    fetch_sessions as openf1_fetch_sessions,
+)
+from bot.openf1 import (
+    fetch_stints as openf1_fetch_stints,
 )
 from bot.openf1_hook import (
     SESSION_DURATION_MIN,
@@ -103,7 +122,9 @@ SEND_DELAY_SECONDS = 3.0
 
 logger = logging.getLogger(__name__)
 
-_FIA_PUB_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})\s*(CET|CEST|UTC)?", re.IGNORECASE)
+_FIA_PUB_RE = re.compile(
+    r"(\d{2})\.(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})\s*(CET|CEST|UTC)?", re.IGNORECASE
+)
 
 
 @dataclass
@@ -137,8 +158,10 @@ def parse_fia_published_utc(published: str) -> datetime | None:
     day, month, yr2, hour, minute = (int(m.group(i)) for i in range(1, 6))
     tz_label = (m.group(6) or "CET").upper()
     offset_hours = 2 if tz_label == "CEST" else (1 if tz_label == "CET" else 0)
-    dt_local = datetime(2000 + yr2, month, day, hour, minute, tzinfo=timezone(timedelta(hours=offset_hours)))
-    return dt_local.astimezone(timezone.utc)
+    dt_local = datetime(
+        2000 + yr2, month, day, hour, minute, tzinfo=timezone(timedelta(hours=offset_hours))
+    )
+    return dt_local.astimezone(UTC)
 
 
 def _strip_html_tags(text: str) -> str:
@@ -189,7 +212,7 @@ def _prefetch_openf1_for_event(
     season: int,
     target_event: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch OpenF1 sessions, session bundles, and circuit location once upfront for the replayed GP."""
+    """Fetch OpenF1 sessions, bundles, and circuit location once upfront for the replay."""
     try:
         sessions = openf1_fetch_sessions(season)
     except OpenF1Error as exc:
@@ -222,20 +245,16 @@ def _prefetch_openf1_for_event(
                     win = _lap_time_window(lap)
                     if win:
                         dnum = int(lap["driver_number"])
-                        try:
+                        with contextlib.suppress(OpenF1Error):
                             car_data_map[dnum] = openf1_fetch_car_data(sk, dnum, win[0], win[1])
-                        except OpenF1Error:
-                            pass
                 bundle["car_data"] = car_data_map
                 if ranked and not track_location_pts:
                     win0 = _lap_time_window(ranked[0], pad_seconds=1.5)
                     if win0:
-                        try:
+                        with contextlib.suppress(OpenF1Error):
                             track_location_pts = openf1_fetch_location(
                                 sk, int(ranked[0]["driver_number"]), win0[0], win0[1]
                             )
-                        except OpenF1Error:
-                            pass
             if sess_key in ("gp", "sprint"):
                 bundle["laps"] = openf1_fetch_laps(sk)
                 bundle["position"] = openf1_fetch_position(sk)
@@ -340,7 +359,11 @@ def _build_sprint_qualifying_data(
     # Order by Sprint grid position (fallback to finishing position)
     ordered = sorted(
         s_results,
-        key=lambda x: int(x.get("grid") or 99) if str(x.get("grid") or "0").isdigit() and int(x.get("grid") or 0) > 0 else 99,
+        key=lambda x: (
+            int(x.get("grid") or 99)
+            if str(x.get("grid") or "0").isdigit() and int(x.get("grid") or 0) > 0
+            else 99
+        ),
     )
     q_rows: list[dict[str, Any]] = []
     for idx, item in enumerate(ordered, start=1):
@@ -446,8 +469,12 @@ def run_replay(
     )
 
     # Historical circuit lap stats for estimated laps during LIVE Race & Sprint
-    race_lap_stats = fetch_circuit_lap_stats(circuit_id, season, is_sprint=False) if circuit_id else None
-    sprint_lap_stats = fetch_circuit_lap_stats(circuit_id, season, is_sprint=True) if circuit_id else None
+    race_lap_stats = (
+        fetch_circuit_lap_stats(circuit_id, season, is_sprint=False) if circuit_id else None
+    )
+    sprint_lap_stats = (
+        fetch_circuit_lap_stats(circuit_id, season, is_sprint=True) if circuit_id else None
+    )
 
     # Finishing order car numbers for tyre strategy top-10 ordering
     finish_order: list[int] = []
@@ -482,11 +509,13 @@ def run_replay(
         _prefetch_openf1_for_event(season, target_event) if target_event else ([], {}, [])
     )
 
-    # Pre-fetch Jolpica per-round standings (progression chart) & full season races/qualis (teammate battles)
+    # Pre-fetch Jolpica per-round standings & full season races/qualis for charts/battles
     per_round_standings = fetch_per_round_driver_standings(season, target_round)
     time.sleep(1.0)
     try:
-        season_races_all, season_qualis_all = fetch_season_all_races_and_qualis(season, target_round)
+        season_races_all, season_qualis_all = fetch_season_all_races_and_qualis(
+            season, target_round
+        )
     except F1DataError:
         season_races_all, season_qualis_all = [], []
 
@@ -510,12 +539,11 @@ def run_replay(
 
     # Fetch official F1 YouTube RSS videos only if replay window is within the last 14 days
     all_yt_videos: list[YouTubeVideo] = []
-    if end_d >= datetime.now(timezone.utc).date() - timedelta(days=14):
+    if end_d >= datetime.now(UTC).date() - timedelta(days=14):
         try:
             for v in fetch_f1_youtube_videos():
-                if v.published_utc is not None:
-                    if start_d <= v.published_utc.date() <= end_d:
-                        all_yt_videos.append(v)
+                if v.published_utc is not None and start_d <= v.published_utc.date() <= end_d:
+                    all_yt_videos.append(v)
         except YouTubeError as exc:
             logger.warning("Could not fetch YouTube RSS for replay: %s", exc)
 
@@ -530,13 +558,17 @@ def run_replay(
 
     sprint_sess = target_race.get("Sprint") or {}
     sprint_start_utc, _ = _parse_iso_utc(
-        f"{sprint_sess.get('date')}T{sprint_sess.get('time', '09:00:00Z')}" if sprint_sess.get("date") else None
+        f"{sprint_sess.get('date')}T{sprint_sess.get('time', '09:00:00Z')}"
+        if sprint_sess.get("date")
+        else None
     )
     sprint_avail_utc = (sprint_start_utc + timedelta(minutes=50)) if sprint_start_utc else None
 
     quali_sess = target_race.get("Qualifying") or {}
     quali_start_utc, _ = _parse_iso_utc(
-        f"{quali_sess.get('date')}T{quali_sess.get('time', '14:00:00Z')}" if quali_sess.get("date") else None
+        f"{quali_sess.get('date')}T{quali_sess.get('time', '14:00:00Z')}"
+        if quali_sess.get("date")
+        else None
     )
     quali_avail_utc = (quali_start_utc + timedelta(minutes=75)) if quali_start_utc else None
 
@@ -577,7 +609,9 @@ def run_replay(
         _pace()
         return send_message(html, **kwargs)
 
-    def _paced_edit_rich(message_id: int, rich_html: str, fallback_html: str, **kwargs: Any) -> SendResult:
+    def _paced_edit_rich(
+        message_id: int, rich_html: str, fallback_html: str, **kwargs: Any
+    ) -> SendResult:
         _pace()
         return edit_rich_message(message_id, rich_html, fallback_html, **kwargs)
 
@@ -600,7 +634,9 @@ def run_replay(
         _pace()
         return send_document(pdf_bytes, filename, caption, **kwargs)
 
-    def _paced_send_media_group(documents: list[tuple[bytes, str, str]], **kwargs: Any) -> SendResult:
+    def _paced_send_media_group(
+        documents: list[tuple[bytes, str, str]], **kwargs: Any
+    ) -> SendResult:
         _pace()
         return send_media_group(documents, **kwargs)
 
@@ -643,7 +679,7 @@ def run_replay(
     )
 
     # 3. Post & pin initial Round 22 replay standings at 09:00 EAT on start_d
-    init_standings_time = datetime(start_d.year, start_d.month, start_d.day, 6, 0, tzinfo=timezone.utc)
+    init_standings_time = datetime(start_d.year, start_d.month, start_d.day, 6, 0, tzinfo=UTC)
     init_standings_posts = format_standings_post(
         d_stand_before, c_stand_before, as_of_date=start_d.strftime("%Y-%m-%d")
     )
@@ -662,7 +698,9 @@ def run_replay(
                 )
             )
         else:
-            res = _paced_send_rich(st_post.rich_html or st_post.text, st_post.text, disable_notification=True)
+            res = _paced_send_rich(
+                st_post.rich_html or st_post.text, st_post.text, disable_notification=True
+            )
             if res.ok and res.message_id is not None:
                 replay_state.pinned_standings_message_id = res.message_id
                 _record_msg_id(replay_state, res.message_id)
@@ -684,8 +722,8 @@ def run_replay(
                 summary.errors.append(f"Initial R{prev_round} standings failed: {err}")
 
     # 4. Step through the week (15-min steps Mon-Thu, 5-min steps Fri-Sun)
-    cur_utc = datetime(start_d.year, start_d.month, start_d.day, 0, 0, tzinfo=timezone.utc)
-    end_utc = datetime(end_d.year, end_d.month, end_d.day, 23, 59, tzinfo=timezone.utc)
+    cur_utc = datetime(start_d.year, start_d.month, start_d.day, 0, 0, tzinfo=UTC)
+    end_utc = datetime(end_d.year, end_d.month, end_d.day, 23, 59, tzinfo=UTC)
     total_fia_sent = 0
 
     while cur_utc <= end_utc:
@@ -698,7 +736,9 @@ def run_replay(
         race_ready = race_avail_utc is not None and sim_now >= race_avail_utc
 
         visible_fia = [doc for pub_dt, doc in all_fia_docs if pub_dt <= sim_now]
-        visible_yt = [v for v in all_yt_videos if v.published_utc is not None and v.published_utc <= sim_now]
+        visible_yt = [
+            v for v in all_yt_videos if v.published_utc is not None and v.published_utc <= sim_now
+        ]
         fia_remaining = max(0, MAX_REPLAY_FIA_DOCS - total_fia_sent)
 
         step_state_override = replay_state if dry_run else None
@@ -716,6 +756,24 @@ def run_replay(
             if sp:
                 return c_stand_after_sprint
             return c_stand_before
+
+        def _race_now(ready: bool = race_ready) -> dict[str, Any]:
+            return race_data if ready else {"MRData": {"RaceTable": {"Races": []}}}
+
+        def _quali_now(ready: bool = quali_ready) -> dict[str, Any]:
+            return quali_data if ready else {"MRData": {"RaceTable": {"Races": []}}}
+
+        def _sq_now(ready: bool = sq_ready) -> dict[str, Any] | None:
+            return sq_data if ready else None
+
+        def _sprint_now(ready: bool = sprint_ready) -> dict[str, Any]:
+            return sprint_data if ready else {"MRData": {"RaceTable": {"Races": []}}}
+
+        def _fia_now(docs: list[FIADocument] = visible_fia, **_: Any) -> list[FIADocument]:
+            return docs
+
+        def _yt_now(vids: list[YouTubeVideo] = visible_yt) -> list[YouTubeVideo]:
+            return vids
 
         report = run_poll(
             state_path=state_path,
@@ -737,17 +795,19 @@ def run_replay(
             fetch_calendar_fn=lambda _: next_cal or active_cal,
             fetch_drivers_fn=lambda _: car_map,
             fetch_openf1_car_map_fn=lambda _: car_map,
-            fetch_race_fn=lambda r=race_ready: race_data if r else {"MRData": {"RaceTable": {"Races": []}}},
-            fetch_qualifying_fn=lambda q=quali_ready: quali_data if q else {"MRData": {"RaceTable": {"Races": []}}},
-            fetch_sprint_qualifying_fn=lambda s=sq_ready: sq_data if s else None,
-            fetch_sprint_fn=lambda sp=sprint_ready: sprint_data if sp else {"MRData": {"RaceTable": {"Races": []}}},
+            fetch_race_fn=_race_now,
+            fetch_qualifying_fn=_quali_now,
+            fetch_sprint_qualifying_fn=_sq_now,
+            fetch_sprint_fn=_sprint_now,
             fetch_driver_standings_fn=_d_stand_now,
             fetch_constructor_standings_fn=_c_stand_now,
             fetch_history_fn=lambda cid, yr: history_data,
-            fetch_lap_stats_fn=lambda cid, yr, is_sprint=False: sprint_lap_stats if is_sprint else race_lap_stats,
+            fetch_lap_stats_fn=lambda cid, yr, is_sprint=False: (
+                sprint_lap_stats if is_sprint else race_lap_stats
+            ),
             fetch_weather_fn=lambda la, lo, sd, ed: weather_data or {"daily": {}},
-            fetch_fia_docs_fn=lambda **_: visible_fia,
-            fetch_youtube_fn=lambda y=visible_yt: y,
+            fetch_fia_docs_fn=_fia_now,
+            fetch_youtube_fn=_yt_now,
             download_pdf_fn=_cached_download,
             send_rich_fn=_paced_send_rich,
             send_plain_fn=_paced_send_plain,
@@ -763,13 +823,15 @@ def run_replay(
             send_poll_fn=_paced_send_poll,
             stop_poll_fn=_paced_stop_poll,
             set_chat_description_fn=_paced_set_desc,
-            build_position_chart_fn=lambda yr, st, gn, is_sprint=False: build_race_position_chart_png(
-                yr,
-                st,
-                gn,
-                is_sprint=is_sprint,
-                sessions_cache=openf1_sessions,
-                session_data_cache=openf1_bundles,
+            build_position_chart_fn=lambda yr, st, gn, is_sprint=False: (
+                build_race_position_chart_png(
+                    yr,
+                    st,
+                    gn,
+                    is_sprint=is_sprint,
+                    sessions_cache=openf1_sessions,
+                    session_data_cache=openf1_bundles,
+                )
             ),
             build_quali_speed_chart_fn=lambda yr, st, gn: build_quali_speed_trace_png(
                 yr,
@@ -849,14 +911,15 @@ def run_replay(
         step_minutes = 5 if cur_utc.weekday() in (4, 5, 6) else 15
         cur_utc += timedelta(minutes=step_minutes)
 
-    # 5. Unpin the replay standings message & restore original channel description at the end of a live replay
+    # 5. Unpin replay standings & restore channel description at the end of a live replay
     if not dry_run and summary.pinned_standings_id is not None:
         _pace()
         unpin_res = unpin_chat_message(summary.pinned_standings_id)
         summary.unpinned_ok = unpin_res.ok
         if not unpin_res.ok:
             summary.errors.append(
-                f"Failed to unpin replay standings #{summary.pinned_standings_id}: {unpin_res.error}"
+                f"Failed to unpin replay standings #{summary.pinned_standings_id}: "
+                f"{unpin_res.error}"
             )
 
     if not dry_run and original_channel_desc is not None:
@@ -864,7 +927,9 @@ def run_replay(
         rest_res = set_chat_description(original_channel_desc)
         summary.description_restored_ok = rest_res.ok
         if not rest_res.ok:
-            summary.errors.append(f"Failed to restore original channel description: {rest_res.error}")
+            summary.errors.append(
+                f"Failed to restore original channel description: {rest_res.error}"
+            )
 
     return summary
 
@@ -909,7 +974,9 @@ def _advance_dry_run_state(
     if "starting_grid" in types:
         for p in report.planned_posts:
             if p.post_type == "starting_grid":
-                gk = f"{season}-R{target_round}-{'sprint' if 'sprint' in p.text.lower() else 'race'}"
+                gk = (
+                    f"{season}-R{target_round}-{'sprint' if 'sprint' in p.text.lower() else 'race'}"
+                )
                 if gk not in state.posted_grids:
                     state.posted_grids.append(gk)
     if "teammate_battles" in types:
@@ -935,7 +1002,8 @@ def _advance_dry_run_state(
     if "tyre_strategy_chart" in types:
         for p in report.planned_posts:
             if p.post_type == "tyre_strategy_chart":
-                ck = f"{season}-R{target_round}-{'sprint' if 'sprint' in p.text.lower() else 'gp'}-strat-chart"
+                kind = "sprint" if "sprint" in p.text.lower() else "gp"
+                ck = f"{season}-R{target_round}-{kind}-strat-chart"
                 if ck not in state.posted_charts:
                     state.posted_charts.append(ck)
 
@@ -957,9 +1025,9 @@ def _advance_dry_run_state(
         elif p.post_type == "poll_dotd":
             days_to_mon = (7 - now_eat.date().weekday()) % 7 or 7
             nxt_mon = now_eat.date() + timedelta(days=days_to_mon)
-            close_iso = datetime(nxt_mon.year, nxt_mon.month, nxt_mon.day, 6, 0, tzinfo=timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
+            close_iso = datetime(
+                nxt_mon.year, nxt_mon.month, nxt_mon.day, 6, 0, tzinfo=UTC
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
             state.active_polls[f"{season}-R{target_round}-dotd"] = {
                 "message_id": 951,
                 "close_at_utc": close_iso,
@@ -991,7 +1059,9 @@ def _advance_dry_run_state(
             dur_min = SESSION_DURATION_MIN.get(sess_key, 60)
             s_key = f"{season}-R{target_round}-{sess_key}"
             if 0 < delta_min <= 65 and "session_reminder" in types:
-                rem_p = next((p for p in report.planned_posts if p.post_type == "session_reminder"), None)
+                rem_p = next(
+                    (p for p in report.planned_posts if p.post_type == "session_reminder"), None
+                )
                 state.session_status_messages[s_key] = {
                     "message_id": 900,
                     "stage": "reminder",
@@ -1000,7 +1070,9 @@ def _advance_dry_run_state(
                     "pinned": True,
                 }
             elif -dur_min < delta_min <= 0 and "session_live" in types:
-                live_p = next((p for p in report.planned_posts if p.post_type == "session_live"), None)
+                live_p = next(
+                    (p for p in report.planned_posts if p.post_type == "session_live"), None
+                )
                 state.session_status_messages[s_key] = {
                     "message_id": 900,
                     "stage": "live",
@@ -1008,10 +1080,13 @@ def _advance_dry_run_state(
                     "last_edit_min": max(0, int(round(-delta_min))),
                     "pinned": True,
                 }
-            elif delta_min <= -dur_min and "session_finished" in types:
-                if s_key in state.session_status_messages:
-                    state.session_status_messages[s_key]["stage"] = "finished"
-                    state.session_status_messages[s_key]["pinned"] = False
+            elif (
+                delta_min <= -dur_min
+                and "session_finished" in types
+                and s_key in state.session_status_messages
+            ):
+                state.session_status_messages[s_key]["stage"] = "finished"
+                state.session_status_messages[s_key]["pinned"] = False
 
             ready_after = start_utc + timedelta(minutes=dur_min + 5)
             if sim_now >= ready_after:

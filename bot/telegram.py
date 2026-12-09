@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import os
+from dataclasses import dataclass
 from typing import Any
 
-from dotenv import load_dotenv
 import requests
+from dotenv import load_dotenv
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
 SEND_TIMEOUT_SECONDS = 10
@@ -22,6 +22,7 @@ def _bump_send_seq() -> None:
     """Increment process-local send counter whenever a new channel message is sent."""
     global _send_seq
     _send_seq += 1
+
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,9 @@ def _parse_telegram_response(response: requests.Response, *, used_rich: bool = F
     if not response.ok or not data.get("ok"):
         description = data.get("description") or f"HTTP {response.status_code} error"
         params = data.get("parameters") or {}
-        retry_after = int(params["retry_after"]) if str(params.get("retry_after", "")).isdigit() else None
+        retry_after = (
+            int(params["retry_after"]) if str(params.get("retry_after", "")).isdigit() else None
+        )
         return SendResult(
             ok=False,
             error=str(description),
@@ -79,10 +82,16 @@ def _parse_telegram_response(response: requests.Response, *, used_rich: bool = F
 
     result_obj = data.get("result")
     if isinstance(result_obj, list):
-        ids = tuple(int(item["message_id"]) for item in result_obj if isinstance(item, dict) and "message_id" in item)
+        ids = tuple(
+            int(item["message_id"])
+            for item in result_obj
+            if isinstance(item, dict) and "message_id" in item
+        )
         if ids:
             _bump_send_seq()
-        return SendResult(ok=True, message_id=ids[0] if ids else None, message_ids=ids, used_rich=used_rich)
+        return SendResult(
+            ok=True, message_id=ids[0] if ids else None, message_ids=ids, used_rich=used_rich
+        )
     message_id = result_obj.get("message_id") if isinstance(result_obj, dict) else None
     ids = (int(message_id),) if message_id is not None else ()
     if ids:
@@ -210,7 +219,7 @@ def edit_rich_message(
     timeout: int = SEND_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
 ) -> SendResult:
-    """Edit an existing Telegram message in place via editMessageText (rich_message, fallback HTML)."""
+    """Edit a Telegram message in place via editMessageText (rich_message, HTML fallback)."""
     token, channel_id = _load_credentials()
     url = f"{TELEGRAM_API_BASE}/bot{token}/editMessageText"
     client = session or _TELEGRAM_SESSION
@@ -354,6 +363,7 @@ def send_document(
     }
     if reply_to_message_id is not None:
         import json as _json
+
         data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
     files = {
         "document": (filename, pdf_bytes, "application/pdf"),
@@ -382,7 +392,7 @@ def edit_message_text(
     timeout: int = SEND_TIMEOUT_SECONDS,
     session: requests.Session | None = None,
 ) -> SendResult:
-    """Edit an existing plain HTML message in place via editMessageText (handles 429 retry_after)."""
+    """Edit a plain HTML message in place via editMessageText (handles 429 retry_after)."""
     import time as _time
 
     token, channel_id = _load_credentials()
@@ -411,7 +421,9 @@ def edit_message_text(
         res = _parse_telegram_response(resp, used_rich=False)
         if res.ok or res.retry_after is None or attempt == 1:
             return res
-        logger.warning("Telegram 429 on editMessageText; sleeping %ss (retry_after).", res.retry_after)
+        logger.warning(
+            "Telegram 429 on editMessageText; sleeping %ss (retry_after).", res.retry_after
+        )
         _time.sleep(res.retry_after)
 
     return SendResult(ok=False, error="editMessageText failed after 429 retry.")
@@ -651,7 +663,9 @@ def stop_poll(
     try:
         response = client.post(url, json=payload, timeout=timeout)
     except requests.Timeout:
-        return SendResult(ok=False, error="stopPoll timed out — delivery uncertain.", delivery_uncertain=True)
+        return SendResult(
+            ok=False, error="stopPoll timed out — delivery uncertain.", delivery_uncertain=True
+        )
     except requests.RequestException as exc:
         safe_msg = str(exc).replace(token, "[REDACTED]")
         return SendResult(ok=False, error=f"Network error stopping poll: {safe_msg}")
@@ -662,7 +676,9 @@ def stop_poll(
         return SendResult(ok=False, error=f"HTTP {response.status_code} non-JSON from stopPoll")
 
     if not response.ok or not data.get("ok"):
-        return SendResult(ok=False, error=str(data.get("description") or f"HTTP {response.status_code}"))
+        return SendResult(
+            ok=False, error=str(data.get("description") or f"HTTP {response.status_code}")
+        )
 
     poll_obj = data.get("result") or {}
     opts = poll_obj.get("options") if isinstance(poll_obj, dict) else []

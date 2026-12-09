@@ -90,9 +90,11 @@ def _print_dry_run(
         print(post.text)
         print()
 
-    for idx, (doc, pdf_bytes, filename, caption, summary) in enumerate(fia_bundle, start=1):
+    for idx, (_doc, pdf_bytes, filename, caption, summary) in enumerate(fia_bundle, start=1):
         print(divider)
-        print(f"FIA DOC #{idx} [{filename}] — {len(pdf_bytes)} bytes | caption={len(caption)} chars")
+        print(
+            f"FIA DOC #{idx} [{filename}] — {len(pdf_bytes)} bytes | caption={len(caption)} chars"
+        )
         print(divider)
         print(caption)
         print("-" * 72)
@@ -111,7 +113,9 @@ def _print_run_report(report: RunReport) -> None:
     prefix = "[DRY-RUN] " if report.dry_run else ""
     if not report.posts_sent and not report.fia_docs_sent and not report.fia_docs_skipped:
         if report.keepalive_updated:
-            print(f"{prefix}No new updates. Weekly Monday keepalive updated last_run in state.json.")
+            print(
+                f"{prefix}No new updates. Weekly Monday keepalive updated last_run in state.json."
+            )
         else:
             print(f"{prefix}No new updates. Nothing posted; state.json unchanged.")
         if report.step_timings:
@@ -143,7 +147,10 @@ def _print_run_report(report: RunReport) -> None:
             notif = "SILENT" if post.disable_notification else "LOUD"
             rich_tag = f" | rich={len(post.rich_html)} chars" if post.rich_html else ""
             print(divider)
-            print(f"SIM/DRY POST #{idx} [{post.post_type}] [{notif}] — {len(post.text)} chars{rich_tag}")
+            print(
+                f"SIM/DRY POST #{idx} [{post.post_type}] [{notif}] — "
+                f"{len(post.text)} chars{rich_tag}"
+            )
             print(divider)
             print(post.text)
             print()
@@ -191,7 +198,10 @@ def _send_all(
         mode = "RICH" if result.used_rich else "FALLBACK"
         fb_note = f" (fallback_reason={result.fallback_reason})" if result.fallback_reason else ""
         if result.ok:
-            print(f"POST #{idx} [{post.post_type}] — SENT [{mode}] (message_id={result.message_id}){fb_note}")
+            print(
+                f"POST #{idx} [{post.post_type}] — SENT [{mode}] "
+                f"(message_id={result.message_id}){fb_note}"
+            )
         elif result.delivery_uncertain:
             print(
                 f"POST #{idx} [{post.post_type}] — DELIVERY UNCERTAIN: {result.error}",
@@ -213,9 +223,14 @@ def _send_all(
             return 1
 
         if doc_res.ok:
-            print(f"FIA DOC #{idx} [{doc.title}] — SENT [DOCUMENT] (message_id={doc_res.message_id})")
+            print(
+                f"FIA DOC #{idx} [{doc.title}] — SENT [DOCUMENT] (message_id={doc_res.message_id})"
+            )
         elif doc_res.delivery_uncertain:
-            print(f"FIA DOC #{idx} [{doc.title}] — DELIVERY UNCERTAIN: {doc_res.error}", file=sys.stderr)
+            print(
+                f"FIA DOC #{idx} [{doc.title}] — DELIVERY UNCERTAIN: {doc_res.error}",
+                file=sys.stderr,
+            )
             had_error = True
             continue
         else:
@@ -252,7 +267,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         action="store_true",
-        help="Record all current FIA docs, results, and calendar hash in state.json without posting.",
+        help=(
+            "Record all current FIA docs, results, and calendar hash in state.json without posting."
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -271,7 +288,10 @@ def main(argv: list[str] | None = None) -> int:
         nargs=2,
         default=None,
         metavar=("START_DATE", "END_DATE"),
-        help="Replay a historical race week (YYYY-MM-DD YYYY-MM-DD) in time order using state_replay.json.",
+        help=(
+            "Replay a historical race week (YYYY-MM-DD YYYY-MM-DD) in time order "
+            "using state_replay.json."
+        ),
     )
     parser.add_argument(
         "--cleanup-replay",
@@ -286,7 +306,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--demo-countdown",
         action="store_true",
-        help="Run a live 8-minute Demo Session countdown (5 min before + 3 min live + finished) in the channel.",
+        help=(
+            "Run a live 8-minute Demo Session countdown "
+            "(5 min before + 3 min live + finished) in the channel."
+        ),
     )
     parser.add_argument(
         "--watch",
@@ -327,7 +350,10 @@ def main(argv: list[str] | None = None) -> int:
         if res and res.ok:
             print(f"Sent test Bot status alert (message_id={res.message_id})")
             return 0
-        print(f"Failed sending test Bot status alert: {res.error if res else 'skipped'}", file=sys.stderr)
+        print(
+            f"Failed sending test Bot status alert: {res.error if res else 'skipped'}",
+            file=sys.stderr,
+        )
         return 1
 
     if args.cleanup_replay:

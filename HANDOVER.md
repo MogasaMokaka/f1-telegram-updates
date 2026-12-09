@@ -24,8 +24,10 @@ f1-telegram-updates/
 │   ├── state.py                # Atomic state.json persistence, season rollover, 13-month pruning, source health
 │   ├── simulator.py            # Fixture-backed --simulate harness (2026 & 2027 rollover)
 │   └── replay.py               # Historical race-week --replay engine (uses gitignored state_replay.json) + --cleanup-replay
-├── tests/                      # Pytest suite (62 tests) + saved JSON/HTML/PDF fixtures
-├── requirements.txt            # Exact pinned Python package versions
+├── tests/                      # Pytest suite (68 tests: unit + golden snapshots) + fixtures
+├── pyproject.toml              # Ruff & Mypy configuration
+├── requirements.txt            # Exact pinned runtime Python packages
+├── requirements-dev.txt        # Exact pinned dev tools (ruff, mypy, types-requests)
 └── state.json                  # Persistent bot state (committed by GitHub Actions on change)
 ```
 
@@ -83,8 +85,16 @@ Run from `C:\Users\mokaka\f1-telegram-updates` using `.venv\Scripts\python.exe`:
 # Live 10-minute countdown demo (pin, ticking countdown, est. laps, unpin)
 .venv\Scripts\python.exe -m bot.main --demo-countdown
 
-# Run full test suite
+# Run full test suite (includes offline golden-output tests)
 .venv\Scripts\python.exe -m pytest -v
+
+# Run golden-output tests INCLUDING the ~2-minute live Singapore replay check
+$env:RUN_LIVE_GOLDEN="1"; .venv\Scripts\python.exe -m pytest tests/test_golden.py -v
+
+# Code quality checks (ruff lint, ruff format, mypy)
+.venv\Scripts\ruff.exe check bot tests
+.venv\Scripts\ruff.exe format --check bot tests
+.venv\Scripts\mypy.exe bot
 ```
 
 ## 6. Pausing & Resuming Automation

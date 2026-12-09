@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import html
 import re
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import requests
 
@@ -75,7 +75,7 @@ def parse_youtube_rss(xml_text: str) -> list[YouTubeVideo]:
         pub_dt: datetime | None = None
         if pub_raw:
             try:
-                pub_dt = datetime.fromisoformat(pub_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+                pub_dt = datetime.fromisoformat(pub_raw.replace("Z", "+00:00")).astimezone(UTC)
             except ValueError:
                 pub_dt = None
 
@@ -137,7 +137,7 @@ def is_race_highlight_video(video: YouTubeVideo) -> bool:
 
 
 def is_loud_youtube_video(video: YouTubeVideo) -> bool:
-    """LOUD: F1 Race and Qualifying highlights (outside quiet hours). SILENT: Sprint & Sprint Qualifying."""
+    """LOUD: F1 Race & Qualifying highlights (non-quiet). SILENT: Sprint & Sprint Quali."""
     kind = classify_f1_highlight_session(video)
     return kind in ("race", "qualifying")
 

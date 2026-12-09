@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -14,7 +14,6 @@ from bot.fia_documents import (
     is_deleted_lap_times_doc,
 )
 from bot.formatter import (
-    format_bot_status_alert,
     format_qualifying_split_posts,
     format_testing_day_post,
     format_weekly_health_post,
@@ -51,14 +50,21 @@ def test_quali_split_loudness_and_stickers_silent() -> None:
             "RaceTable": {
                 "season": "2026",
                 "round": "23",
-                "Races": [{"season": "2026", "round": "23", "raceName": "Abu Dhabi Grand Prix", "QualifyingResults": q_rows}],
+                "Races": [
+                    {
+                        "season": "2026",
+                        "round": "23",
+                        "raceName": "Abu Dhabi Grand Prix",
+                        "QualifyingResults": q_rows,
+                    }
+                ],
             }
         }
     }
     posts = format_qualifying_split_posts(payload, is_sprint_quali=False)
     assert len(posts) == 3
-    assert posts[0].post_type == "qualifying_q1" and posts[0].disable_notification is True   # SILENT
-    assert posts[1].post_type == "qualifying_q2" and posts[1].disable_notification is True   # SILENT
+    assert posts[0].post_type == "qualifying_q1" and posts[0].disable_notification is True  # SILENT
+    assert posts[1].post_type == "qualifying_q2" and posts[1].disable_notification is True  # SILENT
     assert posts[2].post_type == "qualifying_q3" and posts[2].disable_notification is False  # LOUD
 
     sq_posts = format_qualifying_split_posts(payload, is_sprint_quali=True)
@@ -68,10 +74,34 @@ def test_quali_split_loudness_and_stickers_silent() -> None:
 
 
 def test_fia_grouping_and_deleted_laps_excluded_standalone() -> None:
-    s1 = FIADocument("Summons - Car 10 - Alleged impeding of Car 27", "Abu Dhabi Grand Prix", "20", "04.12.26 17:15 CET", "https://fia.com/s1.pdf")
-    s2 = FIADocument("Summons - Car 27 - Alleged impeding by Car 10", "Abu Dhabi Grand Prix", "21", "04.12.26 17:25 CET", "https://fia.com/s2.pdf")
-    other = FIADocument("Race Director Notes", "Abu Dhabi Grand Prix", "22", "04.12.26 17:40 CET", "https://fia.com/n.pdf")
-    deleted = FIADocument("Infringement - Free Practice 1 Deleted Lap Times", "Abu Dhabi Grand Prix", "15", "04.12.26 15:05 CET", "https://fia.com/dl.pdf")
+    s1 = FIADocument(
+        "Summons - Car 10 - Alleged impeding of Car 27",
+        "Abu Dhabi Grand Prix",
+        "20",
+        "04.12.26 17:15 CET",
+        "https://fia.com/s1.pdf",
+    )
+    s2 = FIADocument(
+        "Summons - Car 27 - Alleged impeding by Car 10",
+        "Abu Dhabi Grand Prix",
+        "21",
+        "04.12.26 17:25 CET",
+        "https://fia.com/s2.pdf",
+    )
+    other = FIADocument(
+        "Race Director Notes",
+        "Abu Dhabi Grand Prix",
+        "22",
+        "04.12.26 17:40 CET",
+        "https://fia.com/n.pdf",
+    )
+    deleted = FIADocument(
+        "Infringement - Free Practice 1 Deleted Lap Times",
+        "Abu Dhabi Grand Prix",
+        "15",
+        "04.12.26 15:05 CET",
+        "https://fia.com/dl.pdf",
+    )
 
     assert is_deleted_lap_times_doc(deleted) is True
     groups = group_incident_fia_docs([s1, s2, other])
@@ -80,7 +110,10 @@ def test_fia_grouping_and_deleted_laps_excluded_standalone() -> None:
     assert len(groups[1]) == 1
 
     sample_pdf = (FIXTURES_DIR / "fia_sample_decision.pdf").read_bytes()
-    rich, plain = build_grouped_fia_reply([(s1, sample_pdf), (s2, sample_pdf)], car_map={"10": "Pierre Gasly", "27": "Nico Hülkenberg"})
+    rich, plain = build_grouped_fia_reply(
+        [(s1, sample_pdf), (s2, sample_pdf)],
+        car_map={"10": "Pierre Gasly", "27": "Nico Hülkenberg"},
+    )
     assert "<table bordered striped>" in rich
     assert "Pierre Gasly" in rich and "Nico Hülkenberg" in rich
     assert "Pierre Gasly" in plain
@@ -114,21 +147,21 @@ def test_session_status_message_lifecycle_send_edit_live_edit_finished(tmp_path:
     )
 
     # 1. T-30 min -> sends ONE status message (reminder)
-    run_poll(now=datetime(2026, 3, 13, 3, 0, tzinfo=timezone.utc), **common_kwargs)
+    run_poll(now=datetime(2026, 3, 13, 3, 0, tzinfo=UTC), **common_kwargs)
     assert send_plain.call_count == 1
     assert edit_plain.call_count == 0
     entry = load_state(sp).session_status_messages["2026-R2-fp1"]
     assert entry["message_id"] == 888 and entry["stage"] == "reminder"
 
     # 2. T+5 min -> EDITS message #888 to LIVE (no new message!)
-    run_poll(now=datetime(2026, 3, 13, 3, 35, tzinfo=timezone.utc), **common_kwargs)
+    run_poll(now=datetime(2026, 3, 13, 3, 35, tzinfo=UTC), **common_kwargs)
     assert send_plain.call_count == 1
     assert edit_plain.call_count == 1
     assert "LIVE" in edit_plain.call_args.args[1]
     assert load_state(sp).session_status_messages["2026-R2-fp1"]["stage"] == "live"
 
     # 3. T+65 min -> EDITS message #888 to finished (no new message!)
-    run_poll(now=datetime(2026, 3, 13, 4, 35, tzinfo=timezone.utc), **common_kwargs)
+    run_poll(now=datetime(2026, 3, 13, 4, 35, tzinfo=UTC), **common_kwargs)
     assert send_plain.call_count == 1
     assert edit_plain.call_count == 2
     assert "finished" in edit_plain.call_args.args[1]
@@ -177,7 +210,16 @@ def test_youtube_rss_parsing_and_highlights_filter() -> None:
 
 
 def test_testing_day_formatter_and_hardening_alerts(tmp_path: Path) -> None:
-    rows = [{"pos": 1, "driver": "Max Verstappen", "code": "VER", "team": "Red Bull", "best_lap": "1:30.123", "laps": 85}]
+    rows = [
+        {
+            "pos": 1,
+            "driver": "Max Verstappen",
+            "code": "VER",
+            "team": "Red Bull",
+            "best_lap": "1:30.123",
+            "laps": 85,
+        }
+    ]
     t_post = format_testing_day_post(1, rows, season="2027", is_final_day=True, overall_rows=rows)
     assert t_post is not None
     assert t_post.disable_notification is False  # LOUD
@@ -188,9 +230,11 @@ def test_testing_day_formatter_and_hardening_alerts(tmp_path: Path) -> None:
     sp = tmp_path / "state.json"
     save_state(BotState(), sp)
     mock_send = MagicMock(return_value=SendResult(ok=True, message_id=999))
-    t0 = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 
-    r1 = send_rate_limited_bot_status("TimeoutError", "run_poll", state_path=sp, now=t0, send_plain_fn=mock_send)
+    r1 = send_rate_limited_bot_status(
+        "TimeoutError", "run_poll", state_path=sp, now=t0, send_plain_fn=mock_send
+    )
     assert r1 is not None and r1.ok is True
     assert mock_send.call_count == 1
     assert "🛠" in mock_send.call_args.args[0]
@@ -200,7 +244,7 @@ def test_testing_day_formatter_and_hardening_alerts(tmp_path: Path) -> None:
         "TimeoutError",
         "run_poll",
         state_path=sp,
-        now=datetime(2026, 12, 9, 12, 30, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 9, 12, 30, tzinfo=UTC),
         send_plain_fn=mock_send,
     )
     assert r2 is None

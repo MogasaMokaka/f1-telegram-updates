@@ -1,0 +1,8 @@
+[DRY-RUN] Posts (1):
+  - [DRY-RUN] channel_description [SILENT] (🏎 F1 Updates · Next: Bahrain GP (Sprint) in 0d · Leader: ANT 442 pts)
+Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s | total=0.02s
+========================================================================
+SIM/DRY POST #1 [channel_description] [SILENT] — 68 chars
+========================================================================
+🏎 F1 Updates · Next: Bahrain GP (Sprint) in 0d · Leader: ANT 442 pts
+

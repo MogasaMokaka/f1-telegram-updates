@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import copy
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
-
-import pytest
 
 from bot.f1_data import normalize_sportstimes_calendar
 from bot.fia_documents import FIADocument, is_notable_fia_document
@@ -56,7 +53,11 @@ def _sample_qualifying_payload(season: str = "2026", round_num: str = "23") -> d
                         "QualifyingResults": [
                             {
                                 "position": "1",
-                                "Driver": {"code": "VER", "givenName": "Max", "familyName": "Verstappen"},
+                                "Driver": {
+                                    "code": "VER",
+                                    "givenName": "Max",
+                                    "familyName": "Verstappen",
+                                },
                                 "Constructor": {"name": "Red Bull"},
                                 "Q1": "1:23.000",
                                 "Q2": "1:22.500",
@@ -90,7 +91,11 @@ def _sample_sprint_payload(season: str = "2026", round_num: str = "22") -> dict:
                                 "laps": "19",
                                 "status": "Finished",
                                 "Time": {"time": "27:10.123"},
-                                "Driver": {"code": "ANT", "givenName": "Andrea Kimi", "familyName": "Antonelli"},
+                                "Driver": {
+                                    "code": "ANT",
+                                    "givenName": "Andrea Kimi",
+                                    "familyName": "Antonelli",
+                                },
                                 "Constructor": {"name": "Mercedes"},
                             }
                         ],
@@ -146,9 +151,13 @@ def test_fia_document_filter() -> None:
         "Final Starting Grid",
     ]
     for title in should_post:
-        assert is_notable_fia_document(_sample_fia_doc(1, title)) is True, f"Expected notable: {title}"
+        assert is_notable_fia_document(_sample_fia_doc(1, title)) is True, (
+            f"Expected notable: {title}"
+        )
     for title in should_skip:
-        assert is_notable_fia_document(_sample_fia_doc(2, title)) is False, f"Expected skip: {title}"
+        assert is_notable_fia_document(_sample_fia_doc(2, title)) is False, (
+            f"Expected skip: {title}"
+        )
 
 
 def test_baseline_records_everything_and_sends_nothing(tmp_path: Path) -> None:
@@ -156,7 +165,10 @@ def test_baseline_records_everything_and_sends_nothing(tmp_path: Path) -> None:
     schedule = _load_fixture("current_schedule.json")
     cal_2027 = normalize_sportstimes_calendar(_load_fixture("sportstimes_2027.json"), 2027)
     race = _load_fixture("last_race_results.json")
-    docs = [_sample_fia_doc(64, "Championship Points"), _sample_fia_doc(63, "Final Race Classification")]
+    docs = [
+        _sample_fia_doc(64, "Championship Points"),
+        _sample_fia_doc(63, "Final Race Classification"),
+    ]
 
     send_rich = MagicMock()
     send_plain = MagicMock()
@@ -166,7 +178,7 @@ def test_baseline_records_everything_and_sends_nothing(tmp_path: Path) -> None:
         state_path=state_file,
         force_baseline=False,  # state.json doesn't exist -> auto baseline!
         dry_run=False,
-        now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 9, 14, 0, tzinfo=UTC),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_drivers_fn=lambda _: {},
@@ -213,7 +225,7 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
         last_qualifying={"season": "2026", "round": 22},
         last_sprint={"season": "2026", "round": 21},
         calendar_hash="old_hash",
-        calendar_structure_hash=struct_hash,  # structure unchanged -> next_race only, no full calendar
+        calendar_structure_hash=struct_hash,  # structure unchanged -> next_race only
         last_run="2026-12-08T12:00:00Z",
     )
     save_state(initial_state, state_file)
@@ -229,7 +241,7 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
         dry_run=True,
         quali_split_delay=0.0,
         enable_stickers_override=False,
-        now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 9, 14, 0, tzinfo=UTC),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_drivers_fn=lambda _: {},
@@ -247,7 +259,7 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
         edit_rich_fn=edit_rich,
         pin_fn=pin_msg,
     )
-    # quali_q3 + sprint (+ standings, merged reply) + race (+ standings, merged reply) + next_race = 8
+    # quali_q3 + sprint (+ standings, reply) + race (+ standings, reply) + next_race = 8
     assert len(dry_report.posts_sent) == 8
     assert send_rich.call_count == 0
     assert load_state(state_file) == initial_state
@@ -265,7 +277,7 @@ def test_change_detection_and_dry_run_and_timeout(tmp_path: Path) -> None:
         dry_run=False,
         quali_split_delay=0.0,
         enable_stickers_override=False,
-        now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 9, 14, 0, tzinfo=UTC),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_drivers_fn=lambda _: {},
@@ -331,7 +343,7 @@ def test_fia_per_run_cap_and_skip_marking(tmp_path: Path) -> None:
     report = run_poll(
         state_path=state_file,
         dry_run=False,
-        now=datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 9, 14, 0, tzinfo=UTC),
         fetch_schedule_fn=lambda _: schedule,
         fetch_calendar_fn=lambda _: cal_2027,
         fetch_drivers_fn=lambda _: {},
@@ -383,7 +395,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
     mock_send = MagicMock(return_value=SendResult(ok=True, message_id=1))
 
     # Wednesday (quiet run) -> should NOT write state.json
-    wed = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+    wed = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
     assert should_run_weekly_keepalive(base, wed) is False
     rep_wed = run_poll(
         state_path=state_file,
@@ -405,7 +417,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
     assert rep_wed.keepalive_updated is False
 
     # Next Monday (2026-12-14) -> SHOULD update last_run once
-    mon_1 = datetime(2026, 12, 14, 0, 15, tzinfo=timezone.utc)
+    mon_1 = datetime(2026, 12, 14, 0, 15, tzinfo=UTC)
     assert should_run_weekly_keepalive(base, mon_1) is True
     rep_mon1 = run_poll(
         state_path=state_file,
@@ -427,7 +439,7 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
     assert rep_mon1.keepalive_updated is True
 
     # Later on the SAME Monday (before 09:00 EAT digest) -> should NOT write again
-    mon_2 = datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc)
+    mon_2 = datetime(2026, 12, 14, 2, 0, tzinfo=UTC)
     rep_mon2 = run_poll(
         state_path=state_file,
         now=mon_2,

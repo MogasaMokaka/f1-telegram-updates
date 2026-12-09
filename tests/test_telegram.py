@@ -25,7 +25,9 @@ def test_send_rich_message_success(monkeypatch: pytest.MonkeyPatch) -> None:
     session = MagicMock()
     session.post.return_value = _mock_response(200, {"ok": True, "result": {"message_id": 101}})
 
-    res = send_rich_message("<h1>Hi</h1><table><tr><td>A</td></tr></table>", "<pre>A</pre>", session=session)
+    res = send_rich_message(
+        "<h1>Hi</h1><table><tr><td>A</td></tr></table>", "<pre>A</pre>", session=session
+    )
     assert res.ok is True
     assert res.used_rich is True
     assert res.message_id == 101

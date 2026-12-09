@@ -1,16 +1,16 @@
-"""Tests for Final Polish: pin service message guard, 13-month state pruning, and 2027 rollover simulation."""
+"""Tests for Final Polish: pin service guard, 13-month pruning, and 2027 rollover sim."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import bot.telegram as tg
 from bot.runner import run_poll
 from bot.simulator import run_simulation
 from bot.state import BotState, load_state, prune_old_state, save_state
-import bot.telegram as tg
 
 
 def test_pin_service_message_guard_skips_delete_if_another_send_happened() -> None:
@@ -40,17 +40,17 @@ def test_pin_service_message_guard_skips_delete_if_another_send_happened() -> No
 
 
 def test_prune_old_state_drops_records_older_than_13_months() -> None:
-    now = datetime(2027, 4, 1, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2027, 4, 1, 12, 0, tzinfo=UTC)
     st = BotState(
         active_season="2027",
         posted_fia_docs=["https://fia.com/old.pdf", "https://fia.com/recent.pdf"],
         fia_doc_timestamps={
-            "https://fia.com/old.pdf": "2025-12-01T10:00:00Z",      # > 13 months old -> drop
-            "https://fia.com/recent.pdf": "2027-03-14T10:00:00Z",   # recent -> keep
+            "https://fia.com/old.pdf": "2025-12-01T10:00:00Z",  # > 13 months old -> drop
+            "https://fia.com/recent.pdf": "2027-03-14T10:00:00Z",  # recent -> keep
         },
         posted_youtube_videos=["old_vid", "recent_vid"],
         youtube_video_timestamps={
-            "old_vid": "2026-01-01T10:00:00Z",     # > 13 months old -> drop
+            "old_vid": "2026-01-01T10:00:00Z",  # > 13 months old -> drop
             "recent_vid": "2027-03-14T18:00:00Z",  # recent -> keep
         },
         penalty_points={
@@ -95,7 +95,7 @@ def test_2027_rollover_simulations() -> None:
 
 
 def test_real_rollover_reads_pinned_id_from_state_file_and_unpins_351(tmp_path: Path) -> None:
-    """Confirm real rollover reads pinned_standings_message_id=351 from state.json and unpins #351."""
+    """Confirm real rollover reads pinned_standings_message_id=351 and unpins #351."""
     fixtures = Path(__file__).resolve().parent / "fixtures"
     base_race = json.loads((fixtures / "last_race_results.json").read_text(encoding="utf-8"))
     d_st = json.loads((fixtures / "driver_standings.json").read_text(encoding="utf-8"))
@@ -141,14 +141,20 @@ def test_real_rollover_reads_pinned_id_from_state_file_and_unpins_351(tmp_path: 
     )
 
     msg_counter = iter(range(900, 920))
-    send_rich = MagicMock(side_effect=lambda *a, **kw: tg.SendResult(ok=True, message_id=next(msg_counter), used_rich=True))
-    send_plain = MagicMock(side_effect=lambda *a, **kw: tg.SendResult(ok=True, message_id=next(msg_counter)))
+    send_rich = MagicMock(
+        side_effect=lambda *a, **kw: tg.SendResult(
+            ok=True, message_id=next(msg_counter), used_rich=True
+        )
+    )
+    send_plain = MagicMock(
+        side_effect=lambda *a, **kw: tg.SendResult(ok=True, message_id=next(msg_counter))
+    )
     pin_fn = MagicMock(return_value=tg.SendResult(ok=True))
     unpin_fn = MagicMock(return_value=tg.SendResult(ok=True))
 
     run_poll(
         state_path=sp,
-        now=datetime(2027, 3, 14, 17, 30, tzinfo=timezone.utc),
+        now=datetime(2027, 3, 14, 17, 30, tzinfo=UTC),
         skip_calendar_change_check=True,
         respect_source_gates=False,
         enable_stickers_override=False,

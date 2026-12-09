@@ -1,13 +1,21 @@
-"""OpenF1 post-session polling hook: Practice, Session Recaps (+ Deleted Laps), Tyre Strategy, Testing."""
+"""OpenF1 post-session hook: Practice, Session Recaps (+ Deleted Laps), Strategy, Testing."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import logging
-from pathlib import Path
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
+from bot.charts import (
+    ASSETS_TRACKS_DIR,
+    render_position_chart,
+    render_quali_speed_trace_chart,
+    render_track_map,
+    render_tyre_strategy_chart,
+)
 from bot.fia_documents import (
     FIADocument,
     FIADocumentsError,
@@ -26,13 +34,6 @@ from bot.formatter import (
     format_session_recap_post,
     format_strategy_and_pit_post,
     format_testing_day_post,
-)
-from bot.charts import (
-    ASSETS_TRACKS_DIR,
-    render_position_chart,
-    render_quali_speed_trace_chart,
-    render_track_map,
-    render_tyre_strategy_chart,
 )
 from bot.openf1 import (
     OpenF1Error,
@@ -99,7 +100,7 @@ def _apply_prefix(html_text: str, prefix: str) -> str:
         return html_text
     for tag in ("<h1>", "<p>"):
         if html_text.startswith(tag):
-            return f"{tag}{prefix}{html_text[len(tag):]}"
+            return f"{tag}{prefix}{html_text[len(tag) :]}"
     return f"{prefix}{html_text}"
 
 
@@ -115,14 +116,18 @@ def _prefix_post(post: TelegramPost, prefix: str) -> TelegramPost:
 
 
 def _record_ids(state: BotState, res: SendResult) -> None:
-    ids = list(res.message_ids) if res.message_ids else ([res.message_id] if res.message_id is not None else [])
+    ids = (
+        list(res.message_ids)
+        if res.message_ids
+        else ([res.message_id] if res.message_id is not None else [])
+    )
     for mid in ids:
         if mid is not None and mid not in state.sent_message_ids:
             state.sent_message_ids.append(int(mid))
 
 
 def _fastest_valid_laps_by_driver(laps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return each driver's fastest lap (with lap_duration > 0 and date_start), sorted fastest first."""
+    """Return each driver's fastest lap (lap_duration > 0, date_start), fastest first."""
     best: dict[int, dict[str, Any]] = {}
     for lap in laps:
         num = lap.get("driver_number")
@@ -149,7 +154,7 @@ def _lap_time_window(lap: dict[str, Any], pad_seconds: float = 2.0) -> tuple[str
     if not ds_raw or dur is None:
         return None
     try:
-        dt_start = datetime.fromisoformat(ds_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+        dt_start = datetime.fromisoformat(ds_raw.replace("Z", "+00:00")).astimezone(UTC)
         dt_end = dt_start + timedelta(seconds=float(dur) + pad_seconds)
     except (ValueError, TypeError):
         return None
@@ -179,9 +184,15 @@ def build_race_position_chart_png(
             return None
         sk = int(matched["session_key"])
         cached = (session_data_cache or {}).get(sk) or {}
-        drivers = cached.get("drivers") if "drivers" in cached else fetch_drivers(sk)
-        laps = cached.get("laps") if "laps" in cached else fetch_laps(sk)
-        positions = cached.get("position") if "position" in cached else fetch_position(sk)
+        drivers: list[dict[str, Any]] = (
+            (cached.get("drivers") or []) if "drivers" in cached else fetch_drivers(sk)
+        )
+        laps: list[dict[str, Any]] = (
+            (cached.get("laps") or []) if "laps" in cached else fetch_laps(sk)
+        )
+        positions: list[dict[str, Any]] = (
+            (cached.get("position") or []) if "position" in cached else fetch_position(sk)
+        )
         return render_position_chart(gp_name, drivers, laps, positions, is_sprint=is_sprint)
     except OpenF1Error:
         return None
@@ -205,8 +216,12 @@ def build_quali_speed_trace_png(
             return None
         sk = int(matched["session_key"])
         cached = (session_data_cache or {}).get(sk) or {}
-        drivers = cached.get("drivers") if "drivers" in cached else fetch_drivers(sk)
-        laps = cached.get("laps") if "laps" in cached else fetch_laps(sk)
+        drivers: list[dict[str, Any]] = (
+            (cached.get("drivers") or []) if "drivers" in cached else fetch_drivers(sk)
+        )
+        laps: list[dict[str, Any]] = (
+            (cached.get("laps") or []) if "laps" in cached else fetch_laps(sk)
+        )
         ranked = _fastest_valid_laps_by_driver(laps)
         if len(ranked) < 2:
             return None
@@ -219,10 +234,20 @@ def build_quali_speed_trace_png(
             return None
 
         car_cache = cached.get("car_data") or {}
-        p1_cd = car_cache.get(p1_num) if p1_num in car_cache else fetch_car_data(sk, p1_num, w1[0], w1[1])
-        p2_cd = car_cache.get(p2_num) if p2_num in car_cache else fetch_car_data(sk, p2_num, w2[0], w2[1])
+        p1_cd: list[dict[str, Any]] = (
+            (car_cache.get(p1_num) or [])
+            if p1_num in car_cache
+            else fetch_car_data(sk, p1_num, w1[0], w1[1])
+        )
+        p2_cd: list[dict[str, Any]] = (
+            (car_cache.get(p2_num) or [])
+            if p2_num in car_cache
+            else fetch_car_data(sk, p2_num, w2[0], w2[1])
+        )
 
-        drv_by_num = {int(d["driver_number"]): d for d in drivers if d.get("driver_number") is not None}
+        drv_by_num = {
+            int(d["driver_number"]): d for d in drivers if d.get("driver_number") is not None
+        }
         d1 = drv_by_num.get(p1_num, {})
         d2 = drv_by_num.get(p2_num, {})
         p1_code = str(d1.get("name_acronym") or f"#{p1_num}")
@@ -232,9 +257,9 @@ def build_quali_speed_trace_png(
         return render_quali_speed_trace_chart(
             gp_name,
             p1_lbl,
-            d1.get("team_colour"),
+            str(d1.get("team_colour") or ""),
             p2_lbl,
-            d2.get("team_colour"),
+            str(d2.get("team_colour") or ""),
             p1_cd,
             p2_cd,
         )
@@ -252,7 +277,9 @@ def build_track_map_png(
     save_dir: Path = ASSETS_TRACKS_DIR,
 ) -> bytes | None:
     """Return cached assets/tracks/<circuit_id>.png or generate from OpenF1 /location."""
-    safe_id = "".join(c for c in (circuit_id or gp_name.lower().replace(" ", "_")) if c.isalnum() or c in "_-")
+    safe_id = "".join(
+        c for c in (circuit_id or gp_name.lower().replace(" ", "_")) if c.isalnum() or c in "_-"
+    )
     existing = save_dir / f"{safe_id}.png"
     if existing.exists():
         return existing.read_bytes()
@@ -264,7 +291,11 @@ def build_track_map_png(
     cid_key = (circuit_id or "").lower().replace("_", " ").strip()
     for yr in (season_hint, season_hint - 1):
         try:
-            sessions = sessions_cache if (sessions_cache is not None and yr == season_hint) else fetch_sessions(yr)
+            sessions = (
+                sessions_cache
+                if (sessions_cache is not None and yr == season_hint)
+                else fetch_sessions(yr)
+            )
         except OpenF1Error:
             continue
         candidates = [
@@ -277,7 +308,9 @@ def build_track_map_png(
         ]
         # Prefer Qualifying or Race (most recent)
         preferred = [
-            s for s in candidates if str(s.get("session_name") or "").lower() in ("qualifying", "race")
+            s
+            for s in candidates
+            if str(s.get("session_name") or "").lower() in ("qualifying", "race")
         ] or candidates
         if not preferred:
             continue
@@ -354,7 +387,9 @@ def make_openf1_hook(
             cached_sessions[year] = fetch_sessions(year)
         return cached_sessions[year]
 
-    def _get_session_bundle(session_key: int, need_laps: bool, need_strategy: bool) -> dict[str, Any]:
+    def _get_session_bundle(
+        session_key: int, need_laps: bool, need_strategy: bool
+    ) -> dict[str, Any]:
         if session_data_cache is not None and session_key in session_data_cache:
             return session_data_cache[session_key]
         bundle: dict[str, Any] = {
@@ -379,17 +414,25 @@ def make_openf1_hook(
         prepared = apply_quiet_hours(_prefix_post(post, prefix), now_utc)
         notif = "SILENT" if prepared.disable_notification else "LOUD"
         if dry_run:
-            report.posts_sent.append(f"[DRY-RUN] {prepared.post_type} [{notif}] ({len(prepared.text)} chars)")
+            report.posts_sent.append(
+                f"[DRY-RUN] {prepared.post_type} [{notif}] ({len(prepared.text)} chars)"
+            )
             report.planned_posts.append(prepared)
             return True, None
         if prepared.rich_html:
-            res = send_rich_fn(prepared.rich_html, prepared.text, disable_notification=prepared.disable_notification)
+            res = send_rich_fn(
+                prepared.rich_html,
+                prepared.text,
+                disable_notification=prepared.disable_notification,
+            )
         else:
             res = send_plain_fn(prepared.text, disable_notification=prepared.disable_notification)
         mode = "RICH" if res.used_rich else "FALLBACK"
         if res.ok:
             _record_ids(state, res)
-            report.posts_sent.append(f"{prepared.post_type} [{mode}/{notif}] (message_id={res.message_id})")
+            report.posts_sent.append(
+                f"{prepared.post_type} [{mode}/{notif}] (message_id={res.message_id})"
+            )
             return True, res.message_id
         if res.delivery_uncertain:
             report.posts_sent.append(f"{prepared.post_type} [DELIVERY UNCERTAIN]")
@@ -442,7 +485,7 @@ def make_openf1_hook(
                 if not sk or not end_raw:
                     continue
                 try:
-                    end_dt = datetime.fromisoformat(end_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+                    end_dt = datetime.fromisoformat(end_raw.replace("Z", "+00:00")).astimezone(UTC)
                 except ValueError:
                     continue
                 t_key = f"{year}-testing-day{idx_t}"
@@ -451,7 +494,9 @@ def make_openf1_hook(
                 if end_dt <= now_utc <= end_dt + timedelta(hours=OPENF1_GIVE_UP_HOURS):
                     try:
                         b = _get_session_bundle(int(sk), need_laps=True, need_strategy=False)
-                        rows = compute_practice_classification(b.get("drivers", []), b.get("laps", []))
+                        rows = compute_practice_classification(
+                            b.get("drivers", []), b.get("laps", [])
+                        )
                         is_final = idx_t == len(testing_sessions)
                         t_post = format_testing_day_post(
                             idx_t,
@@ -461,7 +506,9 @@ def make_openf1_hook(
                             overall_rows=rows if is_final else None,
                         )
                         if t_post:
-                            ok_t, _ = _emit_post(t_post, state, report, now_utc, dry_run, message_prefix)
+                            ok_t, _ = _emit_post(
+                                t_post, state, report, now_utc, dry_run, message_prefix
+                            )
                             if ok_t:
                                 state.posted_testing_days.append(t_key)
                                 changed = True
@@ -470,7 +517,9 @@ def make_openf1_hook(
 
         # --- GP sessions: Practice Results, Session Recaps (+ Deleted Laps), Tyre Strategy ---
         seen_fia = set(state.posted_fia_docs)
-        deleted_docs_all = [d for d in (fia_docs or []) if is_deleted_lap_times_doc(d) and d.pdf_url not in seen_fia]
+        deleted_docs_all = [
+            d for d in (fia_docs or []) if is_deleted_lap_times_doc(d) and d.pdf_url not in seen_fia
+        ]
 
         for ev in active_cal.get("events", []):
             if ev.get("tbc"):
@@ -517,15 +566,19 @@ def make_openf1_hook(
 
                 # Practice results (FP1/FP2/FP3)
                 if need_practice:
-                    rows = compute_practice_classification(bundle.get("drivers", []), bundle.get("laps", []))
+                    rows = compute_practice_classification(
+                        bundle.get("drivers", []), bundle.get("laps", [])
+                    )
                     prac_post = format_practice_results_post(gp_name, sess_label, rows)
                     if prac_post:
-                        ok_p, _ = _emit_post(prac_post, state, report, now_utc, dry_run, message_prefix)
+                        ok_p, _ = _emit_post(
+                            prac_post, state, report, now_utc, dry_run, message_prefix
+                        )
                         if ok_p:
                             state.posted_practices.append(prac_key)
                             changed = True
 
-                # Session Recap from /race_control + attached Deleted Lap Times table & PDF media group reply
+                # Session Recap from /race_control + Deleted Lap Times table & PDF reply
                 if need_recap:
                     notable = extract_notable_race_control_events(bundle.get("race_control", []))
                     sess_del_docs = [
@@ -542,12 +595,16 @@ def make_openf1_hook(
                             try:
                                 pdf_b, fname = download_pdf_fn(ddoc.pdf_url)
                                 del_rows.extend(extract_deleted_lap_rows(pdf_b, car_map=car_map))
-                                cap = _apply_prefix(format_document_caption(ddoc, car_map=car_map), message_prefix)
+                                cap = _apply_prefix(
+                                    format_document_caption(ddoc, car_map=car_map), message_prefix
+                                )
                                 del_pdfs.append((pdf_b, fname, cap))
                             except FIADocumentsError:
                                 pass
                     elif sess_del_docs:
-                        del_rows = [["#—", f"{len(sess_del_docs)} deleted-lap PDF(s)", "—", "—", "attached"]]
+                        del_rows = [
+                            ["#—", f"{len(sess_del_docs)} deleted-lap PDF(s)", "—", "—", "attached"]
+                        ]
 
                     if notable or del_rows:
                         rc_post = format_session_recap_post(
@@ -563,13 +620,15 @@ def make_openf1_hook(
                                 if sess_del_docs:
                                     if dry_run:
                                         report.posts_sent.append(
-                                            f"[DRY-RUN] deleted_laps_media_group [SILENT] ({len(sess_del_docs)} PDF(s))"
+                                            "[DRY-RUN] deleted_laps_media_group [SILENT] "
+                                            f"({len(sess_del_docs)} PDF(s))"
                                         )
                                         report.planned_posts.append(
                                             TelegramPost(
                                                 post_type="deleted_laps_media_group",
                                                 text=_apply_prefix(
-                                                    f"📎 Deleted laps PDFs ({len(sess_del_docs)}) replying to {sess_label} recap",
+                                                    f"📎 Deleted laps PDFs ({len(sess_del_docs)}) "
+                                                    f"replying to {sess_label} recap",
                                                     message_prefix,
                                                 ),
                                                 disable_notification=True,
@@ -584,7 +643,9 @@ def make_openf1_hook(
                                         if mg_res.ok:
                                             _record_ids(state, mg_res)
                                             report.posts_sent.append(
-                                                f"deleted_laps_media_group [SILENT] (reply_to={recap_msg_id}, ids={list(mg_res.message_ids)})"
+                                                "deleted_laps_media_group [SILENT] "
+                                                f"(reply_to={recap_msg_id}, "
+                                                f"ids={list(mg_res.message_ids)})"
                                             )
                                     for ddoc in sess_del_docs:
                                         state.posted_fia_docs.append(ddoc.pdf_url)
@@ -609,19 +670,24 @@ def make_openf1_hook(
                         strategy_summary=strat_summary,
                     )
                     if strat_post:
-                        ok_s, strat_msg_id = _emit_post(strat_post, state, report, now_utc, dry_run, message_prefix)
+                        ok_s, strat_msg_id = _emit_post(
+                            strat_post, state, report, now_utc, dry_run, message_prefix
+                        )
                         if ok_s:
                             state.posted_strategies.append(strat_key)
                             changed = True
                             chart_key = f"{year}-R{ev_round}-{sess_key}-strat-chart"
                             if chart_key not in state.posted_charts:
+                                sprint_tag = "Sprint " if sess_key == "sprint" else ""
                                 cap = _apply_prefix(
-                                    f"🛞 {gp_name} — {'Sprint ' if sess_key == 'sprint' else ''}Tyre Strategy Chart",
+                                    f"🛞 {gp_name} — {sprint_tag}Tyre Strategy Chart",
                                     message_prefix,
                                 )
                                 if dry_run:
                                     if bundle.get("stints"):
-                                        report.posts_sent.append(f"[DRY-RUN] tyre_strategy_chart [SILENT]")
+                                        report.posts_sent.append(
+                                            "[DRY-RUN] tyre_strategy_chart [SILENT]"
+                                        )
                                         report.planned_posts.append(
                                             TelegramPost(
                                                 post_type="tyre_strategy_chart",
@@ -649,7 +715,9 @@ def make_openf1_hook(
                                             if p_res.ok:
                                                 _record_ids(state, p_res)
                                                 report.posts_sent.append(
-                                                    f"tyre_strategy_chart [SILENT] (message_id={p_res.message_id}, reply_to={strat_msg_id})"
+                                                    "tyre_strategy_chart [SILENT] "
+                                                    f"(message_id={p_res.message_id}, "
+                                                    f"reply_to={strat_msg_id})"
                                                 )
                                             state.posted_charts.append(chart_key)
                                             changed = True

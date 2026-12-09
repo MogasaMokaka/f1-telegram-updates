@@ -2,14 +2,71 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import time
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, TypedDict
 
 import requests
 
+
+class DriverInfo(TypedDict, total=False):
+    """Ergast/Jolpica driver object."""
+
+    driverId: str
+    permanentNumber: str
+    code: str
+    givenName: str
+    familyName: str
+
+
+class ConstructorInfo(TypedDict, total=False):
+    """Ergast/Jolpica constructor object."""
+
+    constructorId: str
+    name: str
+    nationality: str
+
+
+class RaceResultRow(TypedDict, total=False):
+    """Single driver row from an Ergast/Jolpica race or sprint Results list."""
+
+    position: str
+    positionText: str
+    points: str
+    grid: str
+    laps: str
+    status: str
+    Driver: DriverInfo
+    Constructor: ConstructorInfo
+    Time: dict[str, Any]
+    FastestLap: dict[str, Any]
+
+
+class DriverStandingRow(TypedDict, total=False):
+    """Single row from Ergast/Jolpica DriverStandings."""
+
+    position: str
+    positionText: str
+    points: str
+    wins: str
+    Driver: DriverInfo
+    Constructors: list[ConstructorInfo]
+
+
+class ConstructorStandingRow(TypedDict, total=False):
+    """Single row from Ergast/Jolpica ConstructorStandings."""
+
+    position: str
+    positionText: str
+    points: str
+    wins: str
+    Constructor: ConstructorInfo
+
+
 BASE_URL = "https://api.jolpi.ca/ergast/f1"
-SPORTSTIMES_CALENDAR_URL = "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/{season}.json"
+SPORTSTIMES_CALENDAR_URL = (
+    "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/{season}.json"
+)
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 DEFAULT_TIMEOUT = 10
@@ -19,7 +76,9 @@ RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 MIN_COMPLETE_SEASON_ROUNDS = 15
 
 _JOLPICA_SESSION = requests.Session()
-_JOLPICA_SESSION.headers.update({"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"})
+_JOLPICA_SESSION.headers.update(
+    {"Accept": "application/json", "User-Agent": "f1-telegram-updates/1.0"}
+)
 
 
 class F1DataError(RuntimeError):
@@ -77,7 +136,9 @@ def _fetch_json_url(
                 if not isinstance(data, dict):
                     raise F1DataError(f"Unexpected JSON payload from {url}: expected object.")
                 if require_mrdata and "MRData" not in data:
-                    raise F1DataError(f"Unexpected Jolpica payload structure from {url}: missing 'MRData'.")
+                    raise F1DataError(
+                        f"Unexpected Jolpica payload structure from {url}: missing 'MRData'."
+                    )
                 return data
 
         if attempt < total_attempts:
@@ -224,7 +285,7 @@ def normalize_sportstimes_calendar(data: dict[str, Any], season: int | str) -> d
         parsed_dates: list[str] = []
         for iso_val in sessions.values():
             try:
-                dt = datetime.fromisoformat(iso_val.replace("Z", "+00:00")).astimezone(timezone.utc)
+                dt = datetime.fromisoformat(iso_val.replace("Z", "+00:00")).astimezone(UTC)
                 parsed_dates.append(dt.strftime("%Y-%m-%d"))
             except ValueError:
                 if len(iso_val) >= 10:
@@ -280,7 +341,9 @@ def fetch_season_calendar(
         jolpica_cal = None
 
     try:
-        st_raw = fetch_sportstimes_calendar(season, timeout=timeout, retries=retries, session=session)
+        st_raw = fetch_sportstimes_calendar(
+            season, timeout=timeout, retries=retries, session=session
+        )
         return normalize_sportstimes_calendar(st_raw, season)
     except F1DataError:
         if jolpica_cal is not None:
@@ -455,14 +518,19 @@ def fetch_open_meteo_weather(
 ) -> dict[str, Any]:
     """Fetch daily Fri-Sun weather from Open-Meteo forecast or historical archive (no API key)."""
     url = OPEN_METEO_ARCHIVE_URL if historical else OPEN_METEO_URL
+    daily_fields = (
+        "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"
+        if historical
+        else (
+            "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"
+        )
+    )
     return _fetch_json_url(
         url,
         params={
             "latitude": lat,
             "longitude": lon,
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"
-            if not historical
-            else "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max",
+            "daily": daily_fields,
             "timezone": "UTC",
             "start_date": start_date,
             "end_date": end_date,

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import html
 import io
 import re
+from dataclasses import dataclass
+from datetime import UTC
 from urllib.parse import urljoin, urlparse
 
-from bs4 import BeautifulSoup
-from pypdf import PdfReader
 import requests
+from bs4 import BeautifulSoup, Tag
+from pypdf import PdfReader
 
 FIA_BASE_URL = "https://www.fia.com"
 FIA_CHAMPIONSHIP_DOCS_URL = "https://www.fia.com/documents/championship"
@@ -102,7 +103,7 @@ def _summons_thread_keys(grand_prix: str, cars: list[str]) -> list[str]:
 
 
 def find_summons_thread_id(doc: FIADocument, summons_threads: dict[str, int]) -> int | None:
-    """Return an earlier summons message_id if this decision/infringement matches the same car(s)."""
+    """Return an earlier summons message_id if this decision matches the same car(s)."""
     t = doc.title.lower()
     if "summons" in t or "deleted lap" in t:
         return None
@@ -117,8 +118,10 @@ def find_summons_thread_id(doc: FIADocument, summons_threads: dict[str, int]) ->
     return None
 
 
-def record_summons_thread(doc: FIADocument, message_id: int, summons_threads: dict[str, int]) -> None:
-    """Store a summons post's message_id keyed by GP + car number(s) for later decision threading."""
+def record_summons_thread(
+    doc: FIADocument, message_id: int, summons_threads: dict[str, int]
+) -> None:
+    """Store a summons post's message_id keyed by GP + car number(s) for threading."""
     if "summons" not in doc.title.lower():
         return
     cars = extract_cars_from_text(doc.title)
@@ -199,7 +202,7 @@ def _doc_incident_meta(doc: FIADocument) -> tuple[str, str, set[str]]:
 
 def group_incident_fia_docs(docs: list[FIADocument]) -> list[list[FIADocument]]:
     """Group FIA docs in the same GP/kind within 15 min when they share ANY car number."""
-    from datetime import datetime as _dt, timezone as _tz
+    from datetime import datetime as _dt
 
     def _pub_dt(d: FIADocument) -> _dt | None:
         m = re.search(r"(\d{2})\.(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})", d.published or "")
@@ -211,7 +214,7 @@ def group_incident_fia_docs(docs: list[FIADocument]) -> list[list[FIADocument]]:
             int(m.group(1)),
             int(m.group(4)),
             int(m.group(5)),
-            tzinfo=_tz.utc,
+            tzinfo=UTC,
         )
 
     groups: list[list[FIADocument]] = []
@@ -228,7 +231,10 @@ def group_incident_fia_docs(docs: list[FIADocument]) -> list[list[FIADocument]]:
                     within_window = (
                         dt is None
                         or not g_dts
-                        or any(abs((dt - existing_dt).total_seconds()) <= 15 * 60 for existing_dt in g_dts)
+                        or any(
+                            abs((dt - existing_dt).total_seconds()) <= 15 * 60
+                            for existing_dt in g_dts
+                        )
                     )
                     if within_window:
                         groups[idx].append(doc)
@@ -248,7 +254,7 @@ def build_grouped_fia_reply(
     *,
     car_map: dict[str, str] | None = None,
 ) -> tuple[str, str]:
-    """Build ONE rich reply (and plain fallback) covering a grouped incident (1 row per driver/car)."""
+    """Build ONE rich reply (and plain fallback) for a grouped incident (1 row per car)."""
     if len(docs_and_pdfs) == 1:
         doc, pdf_b = docs_and_pdfs[0]
         return build_fia_reply(doc, pdf_b, car_map=car_map)
@@ -257,8 +263,7 @@ def build_grouped_fia_reply(
     kind = "Summons" if "summons" in first_doc.title.lower() else "Stewards' Decisions"
     all_cars = sorted({c for d, _ in docs_and_pdfs for c in extract_cars_from_text(d.title)})
     car_desc = ", ".join(
-        f"Car {c} ({car_map[c]})" if (car_map and c in car_map) else f"Car {c}"
-        for c in all_cars
+        f"Car {c} ({car_map[c]})" if (car_map and c in car_map) else f"Car {c}" for c in all_cars
     )
     header = f"📄 {kind} — {car_desc}" if car_desc else f"📄 {kind}"
 
@@ -284,8 +289,12 @@ def build_grouped_fia_reply(
             car_no = cars[0] if cars else "—"
         if not drv and car_map and car_no in car_map:
             drv = car_map[car_no]
-        summary_col = fields.get("decision") or fields.get("fact") or enrich_car_numbers(doc.title, car_map)
-        table_rows.append([f"#{car_no}", drv or "—", fields.get("session") or "—", summary_col[:120]])
+        summary_col = (
+            fields.get("decision") or fields.get("fact") or enrich_car_numbers(doc.title, car_map)
+        )
+        table_rows.append(
+            [f"#{car_no}", drv or "—", fields.get("session") or "—", summary_col[:120]]
+        )
         plain_lines.append(f"• #{_esc(car_no)} {_esc(drv or '—')}: {_esc(summary_col[:120])}")
 
     rich_html = "\n".join(
@@ -323,7 +332,10 @@ def is_loud_fia_document(doc: FIADocument, pdf_text: str | None = None) -> bool:
     LOUD: decisions/infringements with a time/grid/drive-through/stop-go/DSQ/fine penalty.
     """
     t = doc.title.lower()
-    if any(kw in t for kw in ("deleted lap", "race director", "summons", "reprimand", "no further action")):
+    if any(
+        kw in t
+        for kw in ("deleted lap", "race director", "summons", "reprimand", "no further action")
+    ):
         return False
 
     if not any(kw in t for kw in ("decision", "infringement", "penalty", "penalties")):
@@ -335,12 +347,20 @@ def is_loud_fia_document(doc: FIADocument, pdf_text: str | None = None) -> bool:
         if decision:
             if "no further action" in decision or "reprimand" in decision:
                 return False
-            if any(
+            return any(
                 kw in decision
-                for kw in ("penalty", "disqualif", "fine", "fined", "drive-through", "drive through", "stop", "drop of", "grid")
-            ):
-                return True
-            return False
+                for kw in (
+                    "penalty",
+                    "disqualif",
+                    "fine",
+                    "fined",
+                    "drive-through",
+                    "drive through",
+                    "stop",
+                    "drop of",
+                    "grid",
+                )
+            )
 
     return True
 
@@ -362,7 +382,9 @@ def what_it_means_from_decision(decision_text: str) -> str | None:
         return f"{secs} seconds added to their race time."
 
     # Grid penalty
-    m_grid = re.search(r"drop\s+of\s+(\d+)\s+grid\s+position|(\d+)\s*[- ]?place\s+grid\s+penalty", low)
+    m_grid = re.search(
+        r"drop\s+of\s+(\d+)\s+grid\s+position|(\d+)\s*[- ]?place\s+grid\s+penalty", low
+    )
     if m_grid:
         places = m_grid.group(1) or m_grid.group(2)
         session = "the Sprint" if "sprint" in low else "the next Race"
@@ -474,7 +496,7 @@ def parse_fia_documents_html(page_html: str, *, limit: int | None = None) -> lis
     return documents
 
 
-def _parse_document_row(row: BeautifulSoup, grand_prix: str) -> FIADocument | None:
+def _parse_document_row(row: Tag, grand_prix: str) -> FIADocument | None:
     link = row.find("a", href=True)
     if not link:
         return None
@@ -640,7 +662,9 @@ def _extract_stewards_fields(text: str) -> dict[str, str]:
 
     # Extract penalty points if mentioned in Decision or Reason
     combined_dr = f"{extracted.get('decision', '')} {extracted.get('reason', '')}"
-    m_pp = re.search(r"(\d+)\s+penalty\s+point(?:s)?(?:\s*\(total[^)]*\))?", combined_dr, flags=re.IGNORECASE)
+    m_pp = re.search(
+        r"(\d+)\s+penalty\s+point(?:s)?(?:\s*\(total[^)]*\))?", combined_dr, flags=re.IGNORECASE
+    )
     if m_pp:
         extracted["penalty_points"] = m_pp.group(0).strip()
 
@@ -735,7 +759,7 @@ def _build_deleted_laps_reply(
     rows: list[list[str]] = []
     for raw_line in text.splitlines():
         line = " ".join(raw_line.split())
-        # Common FIA deleted lap format: "<lap> <car_no> <DRIVER> <time_of_day> <turn/offence> <lap_time>"
+        # Common FIA deleted lap format: "<lap> <car_no> <DRIVER> <tod> <turn> <lap_time>"
         m = re.search(
             r"\b(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\- ]{2,28}?)\s+.*?\b(\d:\d{2}\.\d{3})\b",
             line,

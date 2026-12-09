@@ -1,0 +1,35 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bot"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "bot.state",
+    "bot.formatter",
+    "bot.formatter_base",
+    "bot.formatter_weekend",
+    "bot.formatter_openf1",
+    "bot.telegram",
+    "bot.f1_data",
+]
+strict = true
+
+[[tool.mypy.overrides]]
+module = [
+    "bs4.*",
+    "matplotlib.*",
+    "pypdf.*",
+]
+ignore_missing_imports = true

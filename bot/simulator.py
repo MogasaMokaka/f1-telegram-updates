@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import copy
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,8 @@ FIXTURES_DIR = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 
 
 def _load_fixture(name: str) -> dict[str, Any]:
-    return json.loads((FIXTURES_DIR / name).read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads((FIXTURES_DIR / name).read_text(encoding="utf-8"))
+    return data
 
 
 def _build_synthetic_qualifying_from_results(
@@ -123,8 +124,8 @@ def run_simulation(iso_datetime: str) -> RunReport:
     """Run --run at a simulated ISO timestamp using saved fixtures, with dry_run forced True."""
     sim_now = datetime.fromisoformat(iso_datetime.strip().replace("Z", "+00:00"))
     if sim_now.tzinfo is None:
-        sim_now = sim_now.replace(tzinfo=timezone.utc)
-    sim_now_utc = sim_now.astimezone(timezone.utc)
+        sim_now = sim_now.replace(tzinfo=UTC)
+    sim_now_utc = sim_now.astimezone(UTC)
 
     schedule = _load_fixture("current_schedule.json")
     cal_2027 = normalize_sportstimes_calendar(_load_fixture("sportstimes_2027.json"), 2027)
@@ -157,7 +158,9 @@ def run_simulation(iso_datetime: str) -> RunReport:
     # Determine which sessions of target_race have already finished by sim_now_utc
     def _session_finished(key: str, duration_hours: float = 1.5) -> bool:
         if key == "gp":
-            dt, _ = _parse_iso_utc(f"{target_race.get('date')}T{target_race.get('time', '12:00:00Z')}")
+            dt, _ = _parse_iso_utc(
+                f"{target_race.get('date')}T{target_race.get('time', '12:00:00Z')}"
+            )
         else:
             sess = target_race.get(key)
             if not isinstance(sess, dict):
@@ -179,9 +182,15 @@ def run_simulation(iso_datetime: str) -> RunReport:
     sim_state = BotState(
         posted_fia_docs=[],
         last_race=make_round_ref(target_season, prev_round),
-        last_qualifying=make_round_ref(target_season, target_round if (race_finished or not quali_finished) else prev_round),
-        last_sprint_qualifying=make_round_ref(target_season, target_round if (sprint_finished or not sq_finished) else prev_round),
-        last_sprint=make_round_ref(target_season, target_round if (race_finished or not sprint_finished) else prev_round),
+        last_qualifying=make_round_ref(
+            target_season, target_round if (race_finished or not quali_finished) else prev_round
+        ),
+        last_sprint_qualifying=make_round_ref(
+            target_season, target_round if (sprint_finished or not sq_finished) else prev_round
+        ),
+        last_sprint=make_round_ref(
+            target_season, target_round if (race_finished or not sprint_finished) else prev_round
+        ),
         calendar_hash=cal_hash,
         calendar_structure_hash=cal_struct_hash,
         pinned_standings_message_id=36,
@@ -194,12 +203,18 @@ def run_simulation(iso_datetime: str) -> RunReport:
         else _build_simulated_race_results(races[max(0, prev_round - 1)], base_race_results)
     )
     sim_quali_payload = (
-        _build_synthetic_qualifying_from_results(target_race, base_results_list, is_sprint_quali=False)
+        _build_synthetic_qualifying_from_results(
+            target_race, base_results_list, is_sprint_quali=False
+        )
         if quali_finished
-        else _build_synthetic_qualifying_from_results(races[max(0, prev_round - 1)], base_results_list, is_sprint_quali=False)
+        else _build_synthetic_qualifying_from_results(
+            races[max(0, prev_round - 1)], base_results_list, is_sprint_quali=False
+        )
     )
     sim_sq_payload = (
-        _build_synthetic_qualifying_from_results(target_race, base_results_list, is_sprint_quali=True)
+        _build_synthetic_qualifying_from_results(
+            target_race, base_results_list, is_sprint_quali=True
+        )
         if sq_finished
         else None
     )
@@ -213,7 +228,11 @@ def run_simulation(iso_datetime: str) -> RunReport:
     def _mock_weather(lat: float, lon: float, start_date: str, end_date: str) -> dict[str, Any]:
         return {
             "daily": {
-                "time": [start_date, target_race.get("Qualifying", {}).get("date", start_date), end_date],
+                "time": [
+                    start_date,
+                    target_race.get("Qualifying", {}).get("date", start_date),
+                    end_date,
+                ],
                 "temperature_2m_max": [19.4, 21.2, 22.8],
                 "temperature_2m_min": [10.1, 11.5, 12.3],
                 "precipitation_probability_max": [20, 45, 15],
@@ -266,7 +285,9 @@ def _run_2027_rollover_simulation(
         ev["tbc"] = False  # Confirmed 2027 schedule for simulation
 
     # Ensure 2027 Pre-Season Testing event is present (24–26 Feb 2027)
-    has_testing = any("testing" in str(ev.get("name", "")).lower() for ev in cal_2027.get("events", []))
+    has_testing = any(
+        "testing" in str(ev.get("name", "")).lower() for ev in cal_2027.get("events", [])
+    )
     if not has_testing:
         cal_2027["events"].insert(
             0,
@@ -322,14 +343,47 @@ def _run_2027_rollover_simulation(
         },
     ]
     mock_drivers = [
-        {"driver_number": 12, "name_acronym": "ANT", "full_name": "Kimi ANTONELLI", "team_name": "Mercedes", "team_colour": "27F4D2"},
-        {"driver_number": 1, "name_acronym": "VER", "full_name": "Max VERSTAPPEN", "team_name": "Red Bull Racing", "team_colour": "3671C6"},
-        {"driver_number": 81, "name_acronym": "PIA", "full_name": "Oscar PIASTRI", "team_name": "McLaren", "team_colour": "FF8000"},
+        {
+            "driver_number": 12,
+            "name_acronym": "ANT",
+            "full_name": "Kimi ANTONELLI",
+            "team_name": "Mercedes",
+            "team_colour": "27F4D2",
+        },
+        {
+            "driver_number": 1,
+            "name_acronym": "VER",
+            "full_name": "Max VERSTAPPEN",
+            "team_name": "Red Bull Racing",
+            "team_colour": "3671C6",
+        },
+        {
+            "driver_number": 81,
+            "name_acronym": "PIA",
+            "full_name": "Oscar PIASTRI",
+            "team_name": "McLaren",
+            "team_colour": "FF8000",
+        },
     ]
     mock_laps = [
-        {"driver_number": 12, "lap_number": 1, "lap_duration": 90.412, "date_start": "2027-02-24T10:00:00+00:00"},
-        {"driver_number": 1, "lap_number": 1, "lap_duration": 90.588, "date_start": "2027-02-24T10:05:00+00:00"},
-        {"driver_number": 81, "lap_number": 1, "lap_duration": 90.731, "date_start": "2027-02-24T10:10:00+00:00"},
+        {
+            "driver_number": 12,
+            "lap_number": 1,
+            "lap_duration": 90.412,
+            "date_start": "2027-02-24T10:00:00+00:00",
+        },
+        {
+            "driver_number": 1,
+            "lap_number": 1,
+            "lap_duration": 90.588,
+            "date_start": "2027-02-24T10:05:00+00:00",
+        },
+        {
+            "driver_number": 81,
+            "lap_number": 1,
+            "lap_duration": 90.731,
+            "date_start": "2027-02-24T10:10:00+00:00",
+        },
     ]
     mock_bundles = {
         202701: {"drivers": mock_drivers, "laps": mock_laps, "race_control": []},
@@ -367,7 +421,7 @@ def _run_2027_rollover_simulation(
     c_stand_2027["MRData"]["StandingsTable"]["StandingsLists"][0]["season"] = "2027"
     c_stand_2027["MRData"]["StandingsTable"]["StandingsLists"][0]["round"] = "1"
 
-    # 2027 car map: Car 12 known in 2027, Car 99 unknown -> must display "Car 99" (never a 2026 driver!)
+    # 2027 car map: Car 12 known, Car 99 unknown -> must display "Car 99" (never 2026!)
     car_map_2027 = {"12": "Kimi Antonelli", "1": "Max Verstappen"}
     mock_fia_docs = (
         [

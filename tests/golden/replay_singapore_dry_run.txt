@@ -1,0 +1,113 @@
+=== REPLAY SUMMARY (DRY-RUN) — 112 entries ===
+ 1. [Mon 05 Oct 09:00 EAT] standings (initial R22, SEND+PIN) [SILENT] | 🔁 REPLAY · 🏆 2026 F1 Championship Standings — Round 16 | DRY-RUN
+ 2. [Mon 05 Oct 03:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 4d · Leader: ANT 320 pts | DRY-RUN
+ 3. [Mon 05 Oct 09:00 EAT] track_map [SILENT] | 🔁 REPLAY · 🗺 Singapore Grand Prix — Circuit Map | DRY-RUN
+ 4. [Mon 05 Oct 09:00 EAT] race_week_preview [SILENT] | 🔁 REPLAY · 🏁 Race Week Preview: 2026 Singapore Grand Prix | DRY-RUN
+ 5. [Mon 05 Oct 09:00 EAT] weekly_health [SILENT] | 🔁 REPLAY · 🩺 Weekly Bot Health (Last 7 Days) | DRY-RUN
+ 6. [Tue 06 Oct 00:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 3d · Leader: ANT 320 pts | DRY-RUN
+ 7. [Wed 07 Oct 00:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 2d · Leader: ANT 320 pts | DRY-RUN
+ 8. [Thu 08 Oct 00:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 1d · Leader: ANT 320 pts | DRY-RUN
+ 9. [Thu 08 Oct 09:00 EAT] weather [SILENT] | 🔁 REPLAY · 🌦 Recorded weather — Singapore Grand Prix | DRY-RUN
+10. [Fri 09 Oct 00:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 0d · Leader: ANT 320 pts | DRY-RUN
+11. [Fri 09 Oct 10:25 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix FP1 starts in 65 min (11:30 EAT) | DRY-RUN
+12. [Fri 09 Oct 10:40 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix FP1 starts in 50 min (11:30 EAT) | DRY-RUN
+13. [Fri 09 Oct 10:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix FP1 starts in 35 min (11:30 EAT) | DRY-RUN
+14. [Fri 09 Oct 11:10 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix FP1 starts in 20 min (11:30 EAT) | DRY-RUN
+15. [Fri 09 Oct 11:25 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix FP1 starts in 5 min (11:30 EAT) | DRY-RUN
+16. [Fri 09 Oct 11:30 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 FP1 LIVE · 0 min in · ~60 min left | DRY-RUN
+17. [Fri 09 Oct 11:30 EAT] channel_description [SILENT] | 🏎 F1 Updates · 🟢 LIVE: Singapore GP FP1 · Leader: ANT 320 pts | DRY-RUN
+18. [Fri 09 Oct 11:45 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 FP1 LIVE · 15 min in · ~45 min left | DRY-RUN
+19. [Fri 09 Oct 12:00 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 FP1 LIVE · 30 min in · ~30 min left | DRY-RUN
+20. [Fri 09 Oct 12:15 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 FP1 LIVE · 45 min in · ~15 min left | DRY-RUN
+21. [Fri 09 Oct 12:30 EAT] session_finished [SILENT] | 🔁 REPLAY · 🏁 FP1 finished | DRY-RUN
+22. [Fri 09 Oct 12:30 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 0d · Leader: ANT 320 pts | DRY-RUN
+23. [Fri 09 Oct 12:35 EAT] practice_result [SILENT] | 🔁 REPLAY · 🏎 Singapore Grand Prix — FP1 Results | DRY-RUN
+24. [Fri 09 Oct 12:35 EAT] session_recap [SILENT] | 🔁 REPLAY · 🚩 Singapore Grand Prix — FP1 Recap | DRY-RUN
+25. [Fri 09 Oct 14:25 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint Qualifying starts in 65 min (15:30 EAT) | DRY-RUN
+26. [Fri 09 Oct 14:40 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint Qualifying starts in 50 min (15:30 EAT) | DRY-RUN
+27. [Fri 09 Oct 14:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint Qualifying starts in 35 min (15:30 EAT) | DRY-RUN
+28. [Fri 09 Oct 15:10 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint Qualifying starts in 20 min (15:30 EAT) | DRY-RUN
+29. [Fri 09 Oct 15:25 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint Qualifying starts in 5 min (15:30 EAT) | DRY-RUN
+30. [Fri 09 Oct 15:30 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Sprint Qualifying LIVE · 0 min in · ~45 min left | DRY-RUN
+31. [Fri 09 Oct 15:30 EAT] channel_description [SILENT] | 🏎 F1 Updates · 🟢 LIVE: Singapore GP Sprint Qualifying · Leader: ANT 320 pts | DRY-RUN
+32. [Fri 09 Oct 15:45 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Sprint Qualifying LIVE · 15 min in · ~30 min left | DRY-RUN
+33. [Fri 09 Oct 16:00 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Sprint Qualifying LIVE · 30 min in · ~15 min left | DRY-RUN
+34. [Fri 09 Oct 16:15 EAT] session_finished [SILENT] | 🔁 REPLAY · 🏁 Sprint Qualifying finished | DRY-RUN
+35. [Fri 09 Oct 16:15 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 0d · Leader: ANT 320 pts | DRY-RUN
+36. [Fri 09 Oct 16:20 EAT] sprint_qualifying_sq1 [SILENT] | 🔁 REPLAY · ⏱ 2026 Singapore Grand Prix — SQ1 — knocked out (Round 17) | DRY-RUN
+37. [Fri 09 Oct 16:20 EAT] sprint_qualifying_sq2 [SILENT] | 🔁 REPLAY · ⏱ 2026 Singapore Grand Prix — SQ2 — knocked out (Round 17) | DRY-RUN
+38. [Fri 09 Oct 16:20 EAT] sticker_pole [SILENT] | 🏁 [sticker_pole] | DRY-RUN
+39. [Fri 09 Oct 16:20 EAT] sprint_qualifying_sq3 [LOUD] | 🔁 REPLAY · ⏱ 2026 Singapore Grand Prix — SQ3 — top 10 (Round 17) | DRY-RUN
+40. [Fri 09 Oct 16:20 EAT] session_recap [SILENT] | 🔁 REPLAY · 🚩 Singapore Grand Prix — Sprint Qualifying Recap | DRY-RUN
+41. [Sat 10 Oct 10:00 EAT] starting_grid [LOUD] | 🔁 REPLAY · 🚦 Singapore Grand Prix — Sprint Starting Grid | DRY-RUN
+42. [Sat 10 Oct 10:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint starts in 65 min (12:00 EAT) | DRY-RUN
+43. [Sat 10 Oct 11:10 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint starts in 50 min (12:00 EAT) | DRY-RUN
+44. [Sat 10 Oct 11:25 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint starts in 35 min (12:00 EAT) | DRY-RUN
+45. [Sat 10 Oct 11:40 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint starts in 20 min (12:00 EAT) | DRY-RUN
+46. [Sat 10 Oct 11:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Sprint starts in 5 min (12:00 EAT) | DRY-RUN
+47. [Sat 10 Oct 12:00 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Sprint LIVE · 0 min in · ~45 min left | DRY-RUN
+48. [Sat 10 Oct 12:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · 🟢 LIVE: Singapore GP Sprint · Leader: ANT 320 pts | DRY-RUN
+49. [Sat 10 Oct 12:15 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Sprint LIVE · 15 min in · ~30 min left | DRY-RUN
+50. [Sat 10 Oct 12:30 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Sprint LIVE · 30 min in · ~15 min left | DRY-RUN
+51. [Sat 10 Oct 12:45 EAT] session_finished [SILENT] | 🔁 REPLAY · 🏁 Sprint finished | DRY-RUN
+52. [Sat 10 Oct 12:45 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 0d · Leader: ANT 320 pts | DRY-RUN
+53. [Sat 10 Oct 12:50 EAT] sprint_result [LOUD] | 🔁 REPLAY · ⚡ 2026 Singapore Grand Prix — Sprint Results | DRY-RUN
+54. [Sat 10 Oct 12:50 EAT] sprint_position_chart [SILENT] | 🔁 REPLAY · 📊 Singapore Grand Prix Sprint — Lap-by-Lap Position Chart | DRY-RUN
+55. [Sat 10 Oct 12:50 EAT] standings [LOUD] | 🔁 REPLAY · 🏆 2026 F1 Championship Standings — Round 17 | DRY-RUN
+56. [Sat 10 Oct 12:50 EAT] standings_update_reply [LOUD] | 🔁 REPLAY · 📊 Standings updated after the Singapore Grand Prix Sprint | DRY-RUN
+57. [Sat 10 Oct 12:50 EAT] session_recap [SILENT] | 🔁 REPLAY · 🚩 Singapore Grand Prix — Sprint Recap | DRY-RUN
+58. [Sat 10 Oct 12:50 EAT] tyre_strategy [SILENT] | 🔁 REPLAY · 🛞 Singapore Grand Prix — Sprint Tyre Strategy &amp; Pit Stops | DRY-RUN
+59. [Sat 10 Oct 12:50 EAT] tyre_strategy_chart [SILENT] | 🔁 REPLAY · 🛞 Singapore Grand Prix — Sprint Tyre Strategy Chart | DRY-RUN
+60. [Sat 10 Oct 12:50 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 0d · Leader: ANT 325 pts | DRY-RUN
+61. [Sat 10 Oct 14:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Qualifying starts in 65 min (16:00 EAT) | DRY-RUN
+62. [Sat 10 Oct 15:10 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Qualifying starts in 50 min (16:00 EAT) | DRY-RUN
+63. [Sat 10 Oct 15:25 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Qualifying starts in 35 min (16:00 EAT) | DRY-RUN
+64. [Sat 10 Oct 15:40 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Qualifying starts in 20 min (16:00 EAT) | DRY-RUN
+65. [Sat 10 Oct 15:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Qualifying starts in 5 min (16:00 EAT) | DRY-RUN
+66. [Sat 10 Oct 16:00 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Qualifying LIVE · 0 min in · ~60 min left | DRY-RUN
+67. [Sat 10 Oct 16:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · 🟢 LIVE: Singapore GP Qualifying · Leader: ANT 325 pts | DRY-RUN
+68. [Sat 10 Oct 16:15 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Qualifying LIVE · 15 min in · ~45 min left | DRY-RUN
+69. [Sat 10 Oct 16:30 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Qualifying LIVE · 30 min in · ~30 min left | DRY-RUN
+70. [Sat 10 Oct 16:45 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Qualifying LIVE · 45 min in · ~15 min left | DRY-RUN
+71. [Sat 10 Oct 17:00 EAT] session_finished [SILENT] | 🔁 REPLAY · 🏁 Qualifying finished | DRY-RUN
+72. [Sat 10 Oct 17:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 0d · Leader: ANT 325 pts | DRY-RUN
+73. [Sat 10 Oct 17:05 EAT] session_recap [SILENT] | 🔁 REPLAY · 🚩 Singapore Grand Prix — Qualifying Recap | DRY-RUN
+74. [Sat 10 Oct 17:15 EAT] qualifying_q1 [SILENT] | 🔁 REPLAY · ⏱ 2026 Singapore Grand Prix — Q1 — knocked out (Round 17) | DRY-RUN
+75. [Sat 10 Oct 17:15 EAT] qualifying_q2 [SILENT] | 🔁 REPLAY · ⏱ 2026 Singapore Grand Prix — Q2 — knocked out (Round 17) | DRY-RUN
+76. [Sat 10 Oct 17:15 EAT] sticker_pole [SILENT] | 🏁 [sticker_pole] | DRY-RUN
+77. [Sat 10 Oct 17:15 EAT] qualifying_q3 [LOUD] | 🔁 REPLAY · ⏱ 2026 Singapore Grand Prix — Q3 — top 10 (Round 17) | DRY-RUN
+78. [Sat 10 Oct 17:15 EAT] quali_speed_chart [SILENT] | 🔁 REPLAY · 📈 Singapore Grand Prix — Qualifying Speed Trace (P1 vs P2) | DRY-RUN
+79. [Sat 10 Oct 17:15 EAT] poll_winner [SILENT] | 🔁 REPLAY · 🏆 Who wins the Singapore Grand Prix? | DRY-RUN
+80. [Sun 11 Oct 13:00 EAT] starting_grid [LOUD] | 🔁 REPLAY · 🚦 Singapore Grand Prix — Race Starting Grid | DRY-RUN
+81. [Sun 11 Oct 13:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Race starts in 65 min (15:00 EAT) | DRY-RUN
+82. [Sun 11 Oct 14:10 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Race starts in 50 min (15:00 EAT) | DRY-RUN
+83. [Sun 11 Oct 14:25 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Race starts in 35 min (15:00 EAT) | DRY-RUN
+84. [Sun 11 Oct 14:40 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Race starts in 20 min (15:00 EAT) | DRY-RUN
+85. [Sun 11 Oct 14:55 EAT] session_reminder [SILENT] | 🔁 REPLAY · ⏰ Singapore Grand Prix Race starts in 5 min (15:00 EAT) | DRY-RUN
+86. [Sun 11 Oct 15:00 EAT] stop_poll_winner [SILENT] | 🔁 REPLAY · 🔒 Closed poll: 2026-R17-winner | DRY-RUN
+87. [Sun 11 Oct 15:00 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 1/62 (est.) · 0 min in | DRY-RUN
+88. [Sun 11 Oct 15:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · 🟢 LIVE: Singapore GP Race · Leader: ANT 325 pts | DRY-RUN
+89. [Sun 11 Oct 15:15 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 10/62 (est.) · 15 min in | DRY-RUN
+90. [Sun 11 Oct 15:30 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 19/62 (est.) · 30 min in | DRY-RUN
+91. [Sun 11 Oct 15:45 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 28/62 (est.) · 45 min in | DRY-RUN
+92. [Sun 11 Oct 16:00 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 38/62 (est.) · 60 min in | DRY-RUN
+93. [Sun 11 Oct 16:15 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 47/62 (est.) · 75 min in | DRY-RUN
+94. [Sun 11 Oct 16:30 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 56/62 (est.) · 90 min in | DRY-RUN
+95. [Sun 11 Oct 16:45 EAT] session_live [SILENT] | 🔁 REPLAY · 🟢 Race LIVE · ~Lap 62/62 (est.) · 105 min in | DRY-RUN
+96. [Sun 11 Oct 17:00 EAT] session_finished [SILENT] | 🔁 REPLAY · 🏁 Race finished | DRY-RUN
+97. [Sun 11 Oct 17:00 EAT] sticker_race_result [SILENT] | 🏁 [sticker_race_result] | DRY-RUN
+98. [Sun 11 Oct 17:00 EAT] race_result [LOUD] | 🔁 REPLAY · 🏁 2026 Singapore Grand Prix — Race Results | DRY-RUN
+99. [Sun 11 Oct 17:00 EAT] race_position_chart [SILENT] | 🔁 REPLAY · 📊 Singapore Grand Prix — Lap-by-Lap Position Chart | DRY-RUN
+100. [Sun 11 Oct 17:00 EAT] standings [LOUD] | 🔁 REPLAY · 🏆 2026 F1 Championship Standings — Round 17 | DRY-RUN
+101. [Sun 11 Oct 17:00 EAT] standings_update_reply [LOUD] | 🔁 REPLAY · 📊 Standings updated after the Singapore Grand Prix | DRY-RUN
+102. [Sun 11 Oct 17:00 EAT] championship_progression_chart [SILENT] | 🔁 REPLAY · 📈 2026 Drivers' Championship Progression (Rounds 1–17) | DRY-RUN
+103. [Sun 11 Oct 17:00 EAT] poll_dotd [SILENT] | 🔁 REPLAY · ⭐ Driver of the Day — Singapore Grand Prix? | DRY-RUN
+104. [Sun 11 Oct 17:00 EAT] teammate_battles [SILENT] | 🔁 REPLAY · ⚔️ 2026 Teammate Battles — After Round 17 | DRY-RUN
+105. [Sun 11 Oct 17:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: Singapore GP (Sprint) in 0d · Leader: ANT 340 pts | DRY-RUN
+106. [Sun 11 Oct 17:05 EAT] session_recap [SILENT] | 🔁 REPLAY · 🚩 Singapore Grand Prix — Race Recap | DRY-RUN
+107. [Sun 11 Oct 17:05 EAT] tyre_strategy [SILENT] | 🔁 REPLAY · 🛞 Singapore Grand Prix — Race Tyre Strategy &amp; Pit Stops | DRY-RUN
+108. [Sun 11 Oct 17:05 EAT] tyre_strategy_chart [SILENT] | 🔁 REPLAY · 🛞 Singapore Grand Prix — Tyre Strategy Chart | DRY-RUN
+109. [Mon 12 Oct 00:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: United States GP in 11d · Leader: ANT 340 pts | DRY-RUN
+110. [Mon 12 Oct 09:00 EAT] stop_poll_dotd [SILENT] | 🔁 REPLAY · 🔒 Closed poll: 2026-R17-dotd | DRY-RUN
+111. [Mon 12 Oct 09:00 EAT] monday_recap_countdown [SILENT] | 🔁 REPLAY · 📝 Weekend Recap — Singapore Grand Prix | DRY-RUN
+112. [Tue 13 Oct 00:00 EAT] channel_description [SILENT] | 🏎 F1 Updates · Next: United States GP in 10d · Leader: ANT 340 pts | DRY-RUN

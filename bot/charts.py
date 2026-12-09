@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import io
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -197,7 +197,9 @@ def render_position_chart(
         )
         # Mark DNF if retired early
         if xs[-1] < max_lap - 2:
-            ax.scatter([xs[-1]], [ys[-1]], color=info["color"], marker="x", s=65, linewidths=2.2, zorder=5)
+            ax.scatter(
+                [xs[-1]], [ys[-1]], color=info["color"], marker="x", s=65, linewidths=2.2, zorder=5
+            )
         ax.text(
             xs[-1] + 0.5,
             ys[-1],
@@ -209,7 +211,13 @@ def render_position_chart(
         )
 
     sess = "Sprint" if is_sprint else "Race"
-    ax.set_title(f"{gp_name} — {sess} Position Chart", color=TEXT_COLOR, fontsize=16, fontweight="bold", pad=12)
+    ax.set_title(
+        f"{gp_name} — {sess} Position Chart",
+        color=TEXT_COLOR,
+        fontsize=16,
+        fontweight="bold",
+        pad=12,
+    )
     ax.set_xlabel("Lap", color=TEXT_COLOR, fontsize=12)
     ax.set_ylabel("Position", color=TEXT_COLOR, fontsize=12)
     ax.set_xlim(1, max_lap + 3.5)
@@ -291,7 +299,13 @@ def render_tyre_strategy_chart(
     ax.set_xlim(0, max(max_lap + 2, 10))
     ax.set_xlabel("Laps", color=TEXT_COLOR, fontsize=12)
     sess = "Sprint" if is_sprint else "Race"
-    ax.set_title(f"{gp_name} — {sess} Tyre Strategy", color=TEXT_COLOR, fontsize=16, fontweight="bold", pad=12)
+    ax.set_title(
+        f"{gp_name} — {sess} Tyre Strategy",
+        color=TEXT_COLOR,
+        fontsize=16,
+        fontweight="bold",
+        pad=12,
+    )
 
     # Compact legend
     from matplotlib.patches import Patch
@@ -345,7 +359,10 @@ def render_championship_progression_chart(
     rounds = [r for r, _ in per_round_standings]
     pts_series: dict[str, list[float]] = {did: [] for did in top10_ids}
     for _, entries in per_round_standings:
-        by_id = {str((e.get("Driver") or {}).get("driverId") or ""): float(e.get("points") or 0) for e in entries}
+        by_id = {
+            str((e.get("Driver") or {}).get("driverId") or ""): float(e.get("points") or 0)
+            for e in entries
+        }
         for did in top10_ids:
             pts_series[did].append(by_id.get(did, 0.0))
 
@@ -396,7 +413,10 @@ def render_quali_speed_trace_chart(
     p2_car_data: list[dict[str, Any]],
 ) -> bytes | None:
     """1d. Pole lap vs P2 speed trace (km/h vs normalized lap distance %)."""
-    def _extract_speed_distance(samples: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray] | None:
+
+    def _extract_speed_distance(
+        samples: list[dict[str, Any]],
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         pts: list[tuple[float, float]] = []
         for s in samples:
             sp = s.get("speed")
@@ -433,11 +453,23 @@ def render_quali_speed_trace_chart(
     ax.plot(s1[0], s1[1], color=c1, linewidth=2.3, label=p1_label)
     ax.plot(s2[0], s2[1], color=c2, linewidth=2.1, linestyle=ls2, label=p2_label)
 
-    ax.set_title(f"{gp_name} — Qualifying Speed Trace (P1 vs P2)", color=TEXT_COLOR, fontsize=16, fontweight="bold", pad=12)
+    ax.set_title(
+        f"{gp_name} — Qualifying Speed Trace (P1 vs P2)",
+        color=TEXT_COLOR,
+        fontsize=16,
+        fontweight="bold",
+        pad=12,
+    )
     ax.set_xlabel("Lap Distance (%)", color=TEXT_COLOR, fontsize=12)
     ax.set_ylabel("Speed (km/h)", color=TEXT_COLOR, fontsize=12)
     ax.set_xlim(0, 100)
-    ax.legend(loc="lower right", facecolor=BG_COLOR, edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR, fontsize=11)
+    ax.legend(
+        loc="lower right",
+        facecolor=BG_COLOR,
+        edgecolor=GRID_COLOR,
+        labelcolor=TEXT_COLOR,
+        fontsize=11,
+    )
     return _finish_png(fig)
 
 
@@ -448,8 +480,10 @@ def render_track_map(
     *,
     save_dir: Path = ASSETS_TRACKS_DIR,
 ) -> bytes | None:
-    """2. Draw circuit outline from OpenF1 /location, mark Start/Finish + direction, save & reuse."""
-    safe_id = "".join(c for c in (circuit_id or gp_name.lower().replace(" ", "_")) if c.isalnum() or c in "_-")
+    """2. Draw circuit outline from OpenF1 /location, mark S/F + direction, save & reuse."""
+    safe_id = "".join(
+        c for c in (circuit_id or gp_name.lower().replace(" ", "_")) if c.isalnum() or c in "_-"
+    )
     out_path = save_dir / f"{safe_id}.png"
     if out_path.exists():
         return out_path.read_bytes()
@@ -484,7 +518,9 @@ def render_track_map(
     ax.plot(xs, ys, color="#F0F6FC", linewidth=4.5, solid_capstyle="round")
 
     # Start/Finish marker
-    ax.scatter([xs[0]], [ys[0]], color="#39B54A", s=160, zorder=6, edgecolors="#FFFFFF", linewidths=2)
+    ax.scatter(
+        [xs[0]], [ys[0]], color="#39B54A", s=160, zorder=6, edgecolors="#FFFFFF", linewidths=2
+    )
     ax.annotate(
         "Start / Finish",
         xy=(xs[0], ys[0]),
@@ -505,7 +541,9 @@ def render_track_map(
         zorder=7,
     )
 
-    ax.set_title(f"{gp_name} — Circuit Map", color=TEXT_COLOR, fontsize=18, fontweight="bold", pad=14)
+    ax.set_title(
+        f"{gp_name} — Circuit Map", color=TEXT_COLOR, fontsize=18, fontweight="bold", pad=14
+    )
     png_bytes = _finish_png(fig)
 
     save_dir.mkdir(parents=True, exist_ok=True)

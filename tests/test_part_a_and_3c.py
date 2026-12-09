@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from bot.fia_documents import (
     FIADocument,
@@ -43,11 +43,26 @@ def test_fia_car_enrichment_what_it_means_and_rich_reply() -> None:
         "Infringement - Car 27 (Nico Hülkenberg) - Pit Lane Speeding"
     )
 
-    assert what_it_means_from_decision("5 second time penalty.") == "5 seconds added to their race time."
-    assert what_it_means_from_decision("Drop of 3 grid positions for the next Race.") == "Starts 3 places lower in the next Race."
-    assert what_it_means_from_decision("Reprimand (Driving).") == "Official warning, no sporting penalty."
-    assert what_it_means_from_decision("Drive-through penalty.") == "Must drive through the pit lane without stopping."
-    assert what_it_means_from_decision("10 second stop and go penalty.") == "Must serve a stop-and-go penalty in the pit lane."
+    assert (
+        what_it_means_from_decision("5 second time penalty.")
+        == "5 seconds added to their race time."
+    )
+    assert (
+        what_it_means_from_decision("Drop of 3 grid positions for the next Race.")
+        == "Starts 3 places lower in the next Race."
+    )
+    assert (
+        what_it_means_from_decision("Reprimand (Driving).")
+        == "Official warning, no sporting penalty."
+    )
+    assert (
+        what_it_means_from_decision("Drive-through penalty.")
+        == "Must drive through the pit lane without stopping."
+    )
+    assert (
+        what_it_means_from_decision("10 second stop and go penalty.")
+        == "Must serve a stop-and-go penalty in the pit lane."
+    )
     assert "Financial fine" in (what_it_means_from_decision("Fine of €5,000.") or "")
     assert what_it_means_from_decision("No further action.") == "No penalty issued."
     assert what_it_means_from_decision("Some unrecognized note.") is None
@@ -101,13 +116,19 @@ def test_fia_threading_and_loudness_rules() -> None:
     assert is_loud_fia_document(summons) is False
     assert is_loud_fia_document(deleted_laps) is False
     assert is_loud_fia_document(decision, "No / Driver 10 - Gasly\nDecision Reprimand.") is False
-    assert is_loud_fia_document(decision, "No / Driver 10 - Gasly\nDecision No further action.") is False
-    assert is_loud_fia_document(decision, "No / Driver 10 - Gasly\nDecision 5 second time penalty.") is True
+    assert (
+        is_loud_fia_document(decision, "No / Driver 10 - Gasly\nDecision No further action.")
+        is False
+    )
+    assert (
+        is_loud_fia_document(decision, "No / Driver 10 - Gasly\nDecision 5 second time penalty.")
+        is True
+    )
 
 
 def test_quiet_hours_eat() -> None:
     # 21:00 UTC = 00:00 EAT (inside 23:00-07:00 EAT quiet hours)
-    night_utc = datetime(2026, 12, 5, 21, 0, tzinfo=timezone.utc)
+    night_utc = datetime(2026, 12, 5, 21, 0, tzinfo=UTC)
     assert is_quiet_hours_eat(night_utc) is True
 
     grid_post = TelegramPost(post_type="starting_grid", text="Grid", disable_notification=False)
@@ -144,7 +165,9 @@ def test_openf1_practice_recap_and_strategy_from_real_fixture() -> None:
     strat = summarize_stints_and_pits(sample["race_drivers"], sample["stints"], sample["pit"])
     assert len(strat["rows"]) >= 10
     assert strat["fastest_pit"] is not None
-    strat_post = format_strategy_and_pit_post("Abu Dhabi Grand Prix", is_sprint=False, strategy_summary=strat)
+    strat_post = format_strategy_and_pit_post(
+        "Abu Dhabi Grand Prix", is_sprint=False, strategy_summary=strat
+    )
     assert strat_post is not None
     assert strat_post.disable_notification is True
     assert "Fastest Pit Stop:" in strat_post.text
