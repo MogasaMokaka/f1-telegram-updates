@@ -78,7 +78,7 @@
   "calendar_hash": "bfa4c70824802dd5f5f5b1c45f440dc7d11a4360749162fd236868c1b174eb7f",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-09T17:08:42Z",
+  "last_run": "2026-12-09T17:10:50Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -110,13 +110,26 @@
     "qSvYa-Stsa8",
     "z7fVLYCN3fc",
     "gYVEQWkpIMA",
-    "UWM8WvtjiYU"
+    "UWM8WvtjiYU",
+    "9IZhWJIVIOo"
   ],
   "youtube_shorts_cache": {},
   "sent_message_ids": [],
   "error_alert_timestamps": {},
-  "source_status": {},
-  "health_stats": {},
+  "source_status": {
+    "jolpica": {
+      "ok": true
+    },
+    "fia": {
+      "ok": true
+    },
+    "youtube": {
+      "ok": true
+    }
+  },
+  "health_stats": {
+    "runs": 1
+  },
   "last_health_post_date": null,
   "active_polls": {},
   "posted_charts": [],
@@ -125,7 +138,12 @@
   "description_permission_missing": false,
   "penalty_points": {},
   "last_penalty_summary_month": null,
-  "source_last_checked": {},
+  "source_last_checked": {
+    "calendar": "2026-12-09T17:10:50Z",
+    "jolpica": "2026-12-09T17:10:50Z",
+    "fia": "2026-12-09T17:10:50Z",
+    "youtube": "2026-12-09T17:10:50Z"
+  },
   "cached_active_calendar": {
     "season": "2027",
     "source": "sportstimes",
@@ -741,6 +759,7 @@
     "qSvYa-Stsa8": "2026-12-09T17:08:42Z",
     "z7fVLYCN3fc": "2026-12-09T17:08:42Z",
     "gYVEQWkpIMA": "2026-12-09T17:08:42Z",
-    "UWM8WvtjiYU": "2026-12-09T17:08:42Z"
+    "UWM8WvtjiYU": "2026-12-09T17:08:42Z",
+    "9IZhWJIVIOo": "2026-12-09T17:10:50Z"
   }
 }
