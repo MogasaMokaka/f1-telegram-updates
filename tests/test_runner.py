@@ -380,6 +380,8 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
     )
     save_state(base, state_file)
 
+    mock_send = MagicMock(return_value=SendResult(ok=True, message_id=1))
+
     # Wednesday (quiet run) -> should NOT write state.json
     wed = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
     assert should_run_weekly_keepalive(base, wed) is False
@@ -396,6 +398,8 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: [],
+        send_plain_fn=mock_send,
+        send_rich_fn=mock_send,
     )
     assert rep_wed.state_written is False
     assert rep_wed.keepalive_updated is False
@@ -416,12 +420,14 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: [],
+        send_plain_fn=mock_send,
+        send_rich_fn=mock_send,
     )
     assert rep_mon1.state_written is True
     assert rep_mon1.keepalive_updated is True
 
-    # Later on the SAME Monday -> should NOT write again
-    mon_2 = datetime(2026, 12, 14, 6, 0, tzinfo=timezone.utc)
+    # Later on the SAME Monday (before 09:00 EAT digest) -> should NOT write again
+    mon_2 = datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc)
     rep_mon2 = run_poll(
         state_path=state_file,
         now=mon_2,
@@ -435,6 +441,8 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
         fetch_sprint_qualifying_fn=lambda: None,
         fetch_sprint_fn=lambda: _sample_sprint_payload(),
         fetch_fia_docs_fn=lambda **_: [],
+        send_plain_fn=mock_send,
+        send_rich_fn=mock_send,
     )
     assert rep_mon2.state_written is False
     assert rep_mon2.keepalive_updated is False

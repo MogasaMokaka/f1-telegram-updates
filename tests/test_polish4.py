@@ -68,12 +68,15 @@ def test_source_gating_and_openf1_window(tmp_path: Path) -> None:
     yt_mock = MagicMock(return_value=[])
     race_mock = MagicMock(return_value={"MRData": {"RaceTable": {"Races": []}}})
 
+    mock_send = MagicMock(return_value=SendResult(ok=True, message_id=1))
     report = run_poll(
         state_path=sp,
         now=now,
         fetch_fia_docs_fn=fia_mock,
         fetch_youtube_fn=yt_mock,
         fetch_race_fn=race_mock,
+        send_plain_fn=mock_send,
+        send_rich_fn=mock_send,
     )
     assert fia_mock.call_count == 0
     assert yt_mock.call_count == 0
