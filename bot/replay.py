@@ -47,7 +47,7 @@ from bot.openf1 import (
     fetch_stints as openf1_fetch_stints,
     match_openf1_session,
 )
-from bot.openf1_hook import make_openf1_hook
+from bot.openf1_hook import SESSION_DURATION_MIN, make_openf1_hook
 from bot.runner import _prefix_post, _record_msg_id, run_poll
 from bot.state import (
     BotState,
@@ -588,6 +588,22 @@ def _advance_dry_run_state(
                 k = f"{season}-R{target_round}-{sess_key}-live"
                 if k not in state.posted_live:
                     state.posted_live.append(k)
+
+            dur_min = SESSION_DURATION_MIN.get(sess_key, 65)
+            ready_after = start_utc + timedelta(minutes=dur_min)
+            if sim_now >= ready_after:
+                if "practice_result" in types and sess_key in ("fp1", "fp2", "fp3"):
+                    pk = f"{season}-R{target_round}-{sess_key}"
+                    if pk not in state.posted_practices:
+                        state.posted_practices.append(pk)
+                if "session_recap" in types:
+                    rk = f"{season}-R{target_round}-{sess_key}-rc"
+                    if rk not in state.posted_session_recaps:
+                        state.posted_session_recaps.append(rk)
+                if "tyre_strategy" in types and sess_key in ("gp", "sprint"):
+                    sk = f"{season}-R{target_round}-{sess_key}-strat"
+                    if sk not in state.posted_strategies:
+                        state.posted_strategies.append(sk)
 
     # Mirror FIA summons threads & seen docs in dry-run
     seen = set(state.posted_fia_docs)
