@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from bot.archive import (
     backfill_archive,
+    backfill_standings_and_stats,
     build_round_archive_payload,
     export_latest_race_openf1_charts,
     rebuild_season_index,
@@ -593,7 +594,22 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="With --backfill-archive, skip OpenF1 chart generation.",
     )
+    parser.add_argument(
+        "--backfill-stats",
+        type=int,
+        default=None,
+        metavar="START_SEASON",
+        help="Export archived standings & recompute per-season stats from START_SEASON to current.",
+    )
     args = parser.parse_args(argv)
+
+    if args.backfill_stats is not None:
+        bf_res = backfill_standings_and_stats(start_season=args.backfill_stats)
+        print(
+            f"Stats & standings backfill complete: "
+            f"standings={bf_res['exported_standings']}, stats={bf_res['exported_stats']}"
+        )
+        return 0
 
     if args.backfill_archive is not None:
         stats = backfill_archive(

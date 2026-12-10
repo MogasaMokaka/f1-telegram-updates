@@ -432,6 +432,12 @@ test("/api/share validates initData and calls savePreparedInlineMessage", async 
   assert.deepEqual(body, { ok: true, id: "prep_123" });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].user_id, 555);
+  const imc = calls[0].result.input_message_content;
+  assert.equal(typeof imc.rich_message, "object");
+  assert.equal(typeof imc.rich_message.html, "string");
+  assert.match(imc.rich_message.html, /<table bordered striped>/);
+  assert.doesNotMatch(imc.rich_message.html, /<pre>/);
+  assert.equal(imc.message_text, undefined);
 });
 
 test("/api/alerts stores and reads user preference in KV after initData validation", async () => {

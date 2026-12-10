@@ -1,14 +1,14 @@
 [DRY-RUN] Posts (5):
-  - [DRY-RUN] race_result [LOUD] (1122 chars)
+  - [DRY-RUN] race_result [LOUD] (1121 chars)
   - [DRY-RUN] standings [SEND+PIN + UNPIN prev #36] (1341 chars)
   - [DRY-RUN] standings_update_reply [LOUD] (303 chars)
   - [DRY-RUN] poll_dotd [SILENT] (12 options)
   - [DRY-RUN] channel_description [SILENT] (🏎 F1 Updates · Next: Bahrain GP (Sprint) in 0d · Leader: ANT 442 pts)
 [DRY-RUN] FIA documents (1):
   - [DRY-RUN] [LOUD] Infringement - Car 12 & Car 99 - Track Limits (2027 Bahrain Grand Prix)
-Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s | total=0.00s
+Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s | total=0.01s
 ========================================================================
-SIM/DRY POST #1 [race_result] [LOUD] — 1122 chars | rich=2161 chars
+SIM/DRY POST #1 [race_result] [LOUD] — 1121 chars | rich=2160 chars
 ========================================================================
 🏁 <b>2027 Bahrain Grand Prix — Race Results</b>
 Round 1 • 2027-03-14
@@ -46,7 +46,7 @@ Bahrain International Circuit (Sakhir, Bahrain)
 
 <b>Movers</b>
 📈 Top gainers: BEA (+4), ALO (+3), CAM (+3)
-📉 Top losers: LIN (-13), HAD (-7), BOR (-4)
+📉 Top losers: HAD (-7), LAW (-3), ANT (-1)
 
 ========================================================================
 SIM/DRY POST #2 [standings] [LOUD] — 1341 chars | rich=3044 chars
@@ -97,7 +97,7 @@ SIM/DRY POST #2 [standings] [LOUD] — 1341 chars | rich=3044 chars
 10  Aston Martin    7   0
 11  Cadillac        0   0</pre>
 
-<i>Data as of 2026-12-09</i>
+<i>Data as of 2026-12-10</i>
 
 ========================================================================
 SIM/DRY POST #3 [standings_update_reply] [LOUD] — 303 chars

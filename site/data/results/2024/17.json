@@ -24,7 +24,9 @@
       "status": "Finished",
       "time": "1:32:58.007",
       "points": 25.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 2,
@@ -38,7 +40,9 @@
       "status": "Finished",
       "time": "+10.910",
       "points": 18.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 3,
@@ -52,7 +56,9 @@
       "status": "Finished",
       "time": "+31.328",
       "points": 15.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 4,
@@ -66,7 +72,9 @@
       "status": "Finished",
       "time": "+36.143",
       "points": 13.0,
-      "fastest_lap": true
+      "fastest_lap": true,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 5,
@@ -80,7 +88,9 @@
       "status": "Finished",
       "time": "+1:17.098",
       "points": 10.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 6,
@@ -94,7 +104,9 @@
       "status": "Finished",
       "time": "+1:25.468",
       "points": 8.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 7,
@@ -108,7 +120,9 @@
       "status": "Finished",
       "time": "+1:27.396",
       "points": 6.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 8,
@@ -122,7 +136,9 @@
       "status": "Finished",
       "time": "+1:29.541",
       "points": 4.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 9,
@@ -136,7 +152,9 @@
       "status": "Finished",
       "time": "+1:32.401",
       "points": 2.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 10,
@@ -150,7 +168,9 @@
       "status": "Finished",
       "time": "+1:33.127",
       "points": 1.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 11,
@@ -164,7 +184,9 @@
       "status": "Finished",
       "time": "+1:33.465",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 12,
@@ -178,7 +200,9 @@
       "status": "Finished",
       "time": "+1:57.189",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 13,
@@ -192,7 +216,9 @@
       "status": "Finished",
       "time": "+2:26.907",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 14,
@@ -206,7 +232,9 @@
       "status": "Finished",
       "time": "+2:28.841",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 15,
@@ -220,7 +248,9 @@
       "status": "Lapped",
       "time": "+21.344",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 16,
@@ -234,7 +264,9 @@
       "status": "Lapped",
       "time": "+25.395",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": false,
+      "classified_retirement": false
     },
     {
       "position": 17,
@@ -248,7 +280,9 @@
       "status": "Retired",
       "time": "",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": true,
+      "classified_retirement": true
     },
     {
       "position": 18,
@@ -262,7 +296,9 @@
       "status": "Retired",
       "time": "",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": true,
+      "classified_retirement": true
     },
     {
       "position": 19,
@@ -276,7 +312,9 @@
       "status": "Retired",
       "time": "",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": true,
+      "classified_retirement": true
     },
     {
       "position": 20,
@@ -290,7 +328,9 @@
       "status": "Retired",
       "time": "",
       "points": 0.0,
-      "fastest_lap": false
+      "fastest_lap": false,
+      "is_dnf": true,
+      "classified_retirement": false
     }
   ],
   "fastest_lap": {
@@ -317,16 +357,8 @@
     ],
     "losers": [
       {
-        "code": "SAI",
-        "delta": -15
-      },
-      {
-        "code": "PER",
-        "delta": -13
-      },
-      {
-        "code": "TSU",
-        "delta": -9
+        "code": "LEC",
+        "delta": -1
       }
     ]
   },

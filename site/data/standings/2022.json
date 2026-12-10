@@ -1,0 +1,277 @@
+{
+  "season": "2022",
+  "round": 22,
+  "drivers": [
+    {
+      "position": 1,
+      "driver_id": "max_verstappen",
+      "code": "VER",
+      "name": "Max Verstappen",
+      "team": "Red Bull Racing",
+      "points": 454.0,
+      "wins": 15
+    },
+    {
+      "position": 2,
+      "driver_id": "leclerc",
+      "code": "LEC",
+      "name": "Charles Leclerc",
+      "team": "Ferrari",
+      "points": 308.0,
+      "wins": 3
+    },
+    {
+      "position": 3,
+      "driver_id": "perez",
+      "code": "PER",
+      "name": "Sergio Pérez",
+      "team": "Red Bull Racing",
+      "points": 305.0,
+      "wins": 2
+    },
+    {
+      "position": 4,
+      "driver_id": "russell",
+      "code": "RUS",
+      "name": "George Russell",
+      "team": "Mercedes",
+      "points": 275.0,
+      "wins": 1
+    },
+    {
+      "position": 5,
+      "driver_id": "sainz",
+      "code": "SAI",
+      "name": "Carlos Sainz",
+      "team": "Ferrari",
+      "points": 246.0,
+      "wins": 1
+    },
+    {
+      "position": 6,
+      "driver_id": "hamilton",
+      "code": "HAM",
+      "name": "Lewis Hamilton",
+      "team": "Mercedes",
+      "points": 240.0,
+      "wins": 0
+    },
+    {
+      "position": 7,
+      "driver_id": "norris",
+      "code": "NOR",
+      "name": "Lando Norris",
+      "team": "McLaren",
+      "points": 122.0,
+      "wins": 0
+    },
+    {
+      "position": 8,
+      "driver_id": "ocon",
+      "code": "OCO",
+      "name": "Esteban Ocon",
+      "team": "Alpine",
+      "points": 92.0,
+      "wins": 0
+    },
+    {
+      "position": 9,
+      "driver_id": "alonso",
+      "code": "ALO",
+      "name": "Fernando Alonso",
+      "team": "Alpine",
+      "points": 81.0,
+      "wins": 0
+    },
+    {
+      "position": 10,
+      "driver_id": "bottas",
+      "code": "BOT",
+      "name": "Valtteri Bottas",
+      "team": "Alfa Romeo",
+      "points": 49.0,
+      "wins": 0
+    },
+    {
+      "position": 11,
+      "driver_id": "ricciardo",
+      "code": "RIC",
+      "name": "Daniel Ricciardo",
+      "team": "McLaren",
+      "points": 37.0,
+      "wins": 0
+    },
+    {
+      "position": 12,
+      "driver_id": "vettel",
+      "code": "VET",
+      "name": "Sebastian Vettel",
+      "team": "Aston Martin",
+      "points": 37.0,
+      "wins": 0
+    },
+    {
+      "position": 13,
+      "driver_id": "kevin_magnussen",
+      "code": "MAG",
+      "name": "Kevin Magnussen",
+      "team": "Haas",
+      "points": 25.0,
+      "wins": 0
+    },
+    {
+      "position": 14,
+      "driver_id": "gasly",
+      "code": "GAS",
+      "name": "Pierre Gasly",
+      "team": "AlphaTauri",
+      "points": 23.0,
+      "wins": 0
+    },
+    {
+      "position": 15,
+      "driver_id": "stroll",
+      "code": "STR",
+      "name": "Lance Stroll",
+      "team": "Aston Martin",
+      "points": 18.0,
+      "wins": 0
+    },
+    {
+      "position": 16,
+      "driver_id": "mick_schumacher",
+      "code": "MSC",
+      "name": "Mick Schumacher",
+      "team": "Haas",
+      "points": 12.0,
+      "wins": 0
+    },
+    {
+      "position": 17,
+      "driver_id": "tsunoda",
+      "code": "TSU",
+      "name": "Yuki Tsunoda",
+      "team": "AlphaTauri",
+      "points": 12.0,
+      "wins": 0
+    },
+    {
+      "position": 18,
+      "driver_id": "zhou",
+      "code": "ZHO",
+      "name": "Guanyu Zhou",
+      "team": "Alfa Romeo",
+      "points": 6.0,
+      "wins": 0
+    },
+    {
+      "position": 19,
+      "driver_id": "albon",
+      "code": "ALB",
+      "name": "Alexander Albon",
+      "team": "Williams",
+      "points": 4.0,
+      "wins": 0
+    },
+    {
+      "position": 20,
+      "driver_id": "latifi",
+      "code": "LAT",
+      "name": "Nicholas Latifi",
+      "team": "Williams",
+      "points": 2.0,
+      "wins": 0
+    },
+    {
+      "position": 21,
+      "driver_id": "de_vries",
+      "code": "DEV",
+      "name": "Nyck de Vries",
+      "team": "Williams",
+      "points": 2.0,
+      "wins": 0
+    },
+    {
+      "position": 22,
+      "driver_id": "hulkenberg",
+      "code": "HUL",
+      "name": "Nico Hülkenberg",
+      "team": "Aston Martin",
+      "points": 0.0,
+      "wins": 0
+    }
+  ],
+  "constructors": [
+    {
+      "position": 1,
+      "constructor_id": "red_bull",
+      "name": "Red Bull Racing",
+      "points": 759.0,
+      "wins": 17
+    },
+    {
+      "position": 2,
+      "constructor_id": "ferrari",
+      "name": "Ferrari",
+      "points": 554.0,
+      "wins": 4
+    },
+    {
+      "position": 3,
+      "constructor_id": "mercedes",
+      "name": "Mercedes",
+      "points": 515.0,
+      "wins": 1
+    },
+    {
+      "position": 4,
+      "constructor_id": "alpine",
+      "name": "Alpine",
+      "points": 173.0,
+      "wins": 0
+    },
+    {
+      "position": 5,
+      "constructor_id": "mclaren",
+      "name": "McLaren",
+      "points": 159.0,
+      "wins": 0
+    },
+    {
+      "position": 6,
+      "constructor_id": "alfa",
+      "name": "Alfa Romeo",
+      "points": 55.0,
+      "wins": 0
+    },
+    {
+      "position": 7,
+      "constructor_id": "aston_martin",
+      "name": "Aston Martin",
+      "points": 55.0,
+      "wins": 0
+    },
+    {
+      "position": 8,
+      "constructor_id": "haas",
+      "name": "Haas",
+      "points": 37.0,
+      "wins": 0
+    },
+    {
+      "position": 9,
+      "constructor_id": "alphatauri",
+      "name": "AlphaTauri",
+      "points": 35.0,
+      "wins": 0
+    },
+    {
+      "position": 10,
+      "constructor_id": "williams",
+      "name": "Williams",
+      "points": 8.0,
+      "wins": 0
+    }
+  ],
+  "updated_at": "2026-12-10T03:21:01Z"
+}

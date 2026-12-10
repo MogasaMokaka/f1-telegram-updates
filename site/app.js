@@ -1,4 +1,10 @@
 import { cloudGet, cloudSet, deviceGet, deviceSet } from "./storage.js";
+import {
+  buildAvailableSeasons,
+  classifyDnfRow,
+  computeDriverH2H,
+  resolveRolloverState,
+} from "./h2h.js";
 
 const tg = window.Telegram?.WebApp;
 const WORKER_API_BASE = "https://f1-telegram-bot-worker.f1-telegram-bot-worker.workers.dev";
@@ -65,15 +71,28 @@ const VALID_TABS = new Set([
 const state = {
   tab: "standings",
   standingsView: "drivers",
+  standingsSeason: "",
+  standingsCache: {},
   resultsSeason: "",
   selectedRace: null, // { season, round } or null (list view)
   selectedRaceData: null,
   raceSubTab: "race",
   archiveCache: {}, // season -> index.json, "season-round" -> round.json
+  statsMode: "season", // "season" | "h2h"
+  statsSeason: "",
+  statsCache: {},
   statsView: "drivers",
-  statsSort: { col: "wins", dir: "desc" },
+  statsSort: { col: "points", dir: "desc" },
+  h2hSeason: "",
+  h2hDriverA: "",
+  h2hDriverB: "",
+  h2hRoundsCache: {},
+  h2hLoading: false,
+  fiaSeason: "",
   fiaFilter: "all",
   expandedFia: new Set(),
+  chartsSeason: "",
+  chartsSeasonCache: {},
   selectedChartIdx: 0,
   data: {},
   isFullscreen: false,
@@ -303,7 +322,7 @@ function formatAgeLabel() {
 }
 
 // --- Share, Story, Download ---
-async function shareCurrentTab(kind) {
+async function shareCurrentTab(kind, extraPayload = {}) {
   if (!tg?.initData) {
     showToast("Open inside Telegram to share.");
     return;
@@ -317,7 +336,7 @@ async function shareCurrentTab(kind) {
         "Content-Type": "application/json",
         "X-Telegram-Init-Data": tg.initData,
       },
-      body: JSON.stringify({ kind }),
+      body: JSON.stringify({ kind, ...extraPayload }),
     });
     const json = await res.json();
     if (!res.ok || !json.ok || !json.id) {
@@ -336,6 +355,51 @@ async function shareCurrentTab(kind) {
   } finally {
     btn?.hideProgress?.();
   }
+}
+
+function buildRichShareH2H() {
+  const h2h = getCurrentH2HResult();
+  if (!h2h || !h2h.sharedRounds) return null;
+  const label = state.h2hSeason === "all" ? "All 2021+" : state.h2hSeason;
+  const rows = [
+    ["Shared Rounds", `${h2h.sharedRounds}`, `${h2h.sharedRounds}`],
+    ["Qualifying H2H", `${h2h.quali.a}`, `${h2h.quali.b}`],
+    ["Race H2H (finished)", `${h2h.race.a}`, `${h2h.race.b}`],
+    ...(h2h.sprint.total > 0 ? [["Sprint H2H", `${h2h.sprint.a}`, `${h2h.sprint.b}`]] : []),
+    ["Points", fmtPts(h2h.a.points), fmtPts(h2h.b.points)],
+    ["Wins", String(h2h.a.wins), String(h2h.b.wins)],
+    ["Poles", String(h2h.a.poles), String(h2h.b.poles)],
+    ["Podiums", String(h2h.a.podiums), String(h2h.b.podiums)],
+    ["DNFs", String(h2h.a.dnfs), String(h2h.b.dnfs)],
+  ];
+  const trs = rows
+    .map(([m, va, vb]) => `<tr><td>${esc(m)}</td><td>${esc(va)}</td><td>${esc(vb)}</td></tr>`)
+    .join("");
+  const richHtml = `<h3>⚔️ ${esc(h2h.a.name)} vs ${esc(h2h.b.name)} (${esc(label)})</h3><table bordered striped><tr><th>Metric</th><th>${esc(h2h.a.code)}</th><th>${esc(h2h.b.code)}</th></tr>${trs}</table>`;
+  return {
+    title: `${h2h.a.code} vs ${h2h.b.code} (${label})`,
+    richHtml,
+    startapp: `h2h-${h2h.a.code}-${h2h.b.code}-${state.h2hSeason}`,
+  };
+}
+
+function buildRichShareRaceDetail(rd) {
+  if (!rd) return null;
+  const top10 = (rd.results || []).slice(0, 10);
+  const trs = top10
+    .map(
+      (r) =>
+        `<tr><td>${esc(r.position_text || r.position)}</td><td>${esc(r.name)}</td><td>${esc(r.team)}</td><td>${esc(r.time || r.status)}</td></tr>`
+    )
+    .join("");
+  const fl = rd.fastest_lap
+    ? `<p>⚡ <b>Fastest Lap:</b> ${esc(rd.fastest_lap.driver)} — ${esc(rd.fastest_lap.time)}</p>`
+    : "";
+  return {
+    title: `${rd.season} ${rd.race_name}`,
+    richHtml: `<h3>🏁 ${esc(rd.season)} ${esc(rd.race_name)} (R${esc(rd.round)})</h3><table bordered striped><tr><th>#</th><th>Driver</th><th>Team</th><th>Time/Status</th></tr>${trs}</table>${fl}`,
+    startapp: `race-${rd.season}-${rd.round}`,
+  };
 }
 
 function downloadResource(url, fileName) {
@@ -397,13 +461,25 @@ function updateBottomButtons() {
     tg.MainButton.show();
     hasBottom = true;
   } else if (state.tab === "results") {
-    mainBtnHandler = () => shareCurrentTab("results");
+    mainBtnHandler = () => {
+      const custom = state.selectedRaceData ? buildRichShareRaceDetail(state.selectedRaceData) : {};
+      shareCurrentTab("results", custom || {});
+    };
     tg.MainButton.setText("📤 Share Race Results");
     tg.MainButton.onClick(mainBtnHandler);
     tg.MainButton.show();
     hasBottom = true;
+  } else if (state.tab === "stats" && state.statsMode === "h2h") {
+    const h2hPayload = buildRichShareH2H();
+    if (h2hPayload) {
+      mainBtnHandler = () => shareCurrentTab("stats", h2hPayload);
+      tg.MainButton.setText("📤 Share H2H");
+      tg.MainButton.onClick(mainBtnHandler);
+      tg.MainButton.show();
+      hasBottom = true;
+    }
   } else if (state.tab === "charts") {
-    const charts = state.data.charts?.charts || [];
+    const charts = getActiveChartsList();
     const current = charts[state.selectedChartIdx] || charts[0];
     if (current) {
       mainBtnHandler = () => downloadResource(`./${current.file}`, `${current.id}.png`);
@@ -446,9 +522,72 @@ function isFavRow(codeOrName, teamName) {
   return false;
 }
 
+function renderRolloverBanner(rollover, note = "") {
+  const startTxt = rollover.seasonStartDate
+    ? `${rollover.firstEventName ? `${rollover.firstEventName} • ` : ""}${rollover.seasonStartDate}`
+    : "schedule TBC";
+  return `
+    <div class="rollover-banner">
+      <strong>🏁 ${esc(rollover.currentSeason)} season starts ${esc(startTxt)}</strong>
+      <span class="driver-sub">${esc(note || `Showing ${rollover.previousSeason} final data below until Round 1 finishes.`)}</span>
+    </div>`;
+}
+
+async function loadArchivedStandings(season) {
+  if (state.standingsCache[season]) return state.standingsCache[season];
+  const d = await fetchJsonOptional(`standings/${season}.json`);
+  if (d) state.standingsCache[season] = d;
+  return d;
+}
+
 // --- Standings ---
 function renderStandings() {
-  const d = state.data.standings;
+  const rollover = resolveRolloverState(state.data);
+  const seasons = buildAvailableSeasons(
+    rollover.currentSeason,
+    state.data.standingsSeasons?.seasons || state.data.seasons?.seasons || []
+  );
+  if (!state.standingsSeason || !seasons.includes(state.standingsSeason)) {
+    state.standingsSeason = rollover.currentSeason;
+  }
+
+  const seasonPills = seasons
+    .map(
+      (s) =>
+        `<button class="pill-btn ${s === state.standingsSeason ? "active" : ""}" data-standings-season="${esc(s)}">${esc(s)}</button>`
+    )
+    .join("");
+
+  let d = null;
+  let bannerHtml = "";
+  let titleLabel = `🏆 ${esc(state.standingsSeason)} Championship Standings`;
+  let metaLabel = "";
+
+  if (state.standingsSeason === rollover.currentSeason) {
+    if (rollover.isPreRound1) {
+      bannerHtml = renderRolloverBanner(
+        rollover,
+        `Showing ${rollover.previousSeason} final standings below until Round 1 finishes.`
+      );
+      d = state.data.standings;
+      titleLabel = `🏆 ${esc(d?.season || rollover.previousSeason)} Final Standings`;
+      metaLabel = d ? `Final • After Round ${esc(d.round ?? "—")}` : "";
+    } else {
+      d = state.data.standings;
+      metaLabel = d ? `After Round ${esc(d.round ?? "—")}` : "";
+    }
+  } else {
+    d = state.standingsCache[state.standingsSeason];
+    if (!d) {
+      loadArchivedStandings(state.standingsSeason).then((loaded) => {
+        if (loaded && state.tab === "standings") render();
+      });
+      return `<section class="card"><div class="card-title">${titleLabel}</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.standingsSeason)} final standings…</p></div></section>`;
+    }
+    titleLabel = `🏆 ${esc(d.season)} Final Standings`;
+    metaLabel = `Final • After Round ${esc(d.round ?? "—")}`;
+  }
+
   if (!d) return `<div class="card">Standings data unavailable.</div>`;
   const isDrivers = state.standingsView === "drivers";
   const rowsHtml = isDrivers
@@ -481,9 +620,11 @@ function renderStandings() {
         .join("");
 
   return `
+    ${bannerHtml}
     <section class="card">
-      <div class="card-title">🏆 ${esc(d.season)} Championship Standings</div>
-      <div class="card-meta">After Round ${esc(d.round ?? "—")}</div>
+      <div class="card-title">${titleLabel}</div>
+      <div class="card-meta">${metaLabel}</div>
+      <div class="pill-row">${seasonPills}</div>
       <div class="sub-tabs">
         <button class="sub-tab-btn ${isDrivers ? "active" : ""}" data-standings-view="drivers">Drivers</button>
         <button class="sub-tab-btn ${!isDrivers ? "active" : ""}" data-standings-view="constructors">Constructors</button>
@@ -591,8 +732,14 @@ function renderRaceDetail() {
         ? `<div class="card-meta" style="margin-top:10px;">${gainers ? `📈 ${gainers}` : ""}${gainers && losers ? " • " : ""}${losers ? `📉 ${losers}` : ""}</div>`
         : "";
     const rows = (rd.results || [])
-      .map(
-        (r) => `
+      .map((r) => {
+        const { isDnf, classifiedRetirement } = classifyDnfRow(r);
+        const statusCell = classifiedRetirement
+          ? `${esc(r.status || "Retired")} <span class="badge badge-clret">DNF (cl.)</span>`
+          : isDnf
+            ? `DNF${r.status && r.status !== "Retired" ? ` (${esc(r.status)})` : ""}`
+            : esc(r.time || r.status);
+        return `
       <tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}">
         <td class="num">${esc(r.position_text || r.position)}</td>
         <td>
@@ -601,10 +748,10 @@ function renderRaceDetail() {
             <span class="driver-sub">${r.number ? `#${esc(r.number)} · ` : ""}${esc(r.team)}</span>
           </div>
         </td>
-        <td class="num">${esc(r.time || r.status)}</td>
+        <td class="num">${statusCell}</td>
         <td class="num">${fmtPts(r.points)}</td>
-      </tr>`
-      )
+      </tr>`;
+      })
       .join("");
     bodyHtml = `<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>Driver / Team</th><th class="num">Time/Status</th><th class="num">Pts</th></tr></thead><tbody>${rows}</tbody></table></div>${flBanner}${moversHtml}`;
   } else if (sub === "quali") {
@@ -705,17 +852,12 @@ function renderRaceDetail() {
 function renderResults() {
   if (state.selectedRace) return renderRaceDetail();
 
-  const manifest = state.data.seasons;
-  const seasons = manifest?.seasons || [];
-  if (!seasons.length) {
-    // Fallback to last_race.json if archive not built yet
-    const lr = state.data.last_race;
-    if (!lr) return `<div class="card">Race results unavailable.</div>`;
-    return `<div class="card"><div class="card-title">🏁 ${esc(lr.season)} ${esc(lr.race_name)}</div><div class="card-meta">Archive loading…</div></div>`;
-  }
+  const rollover = resolveRolloverState(state.data);
+  const archivedSeasons = state.data.seasons?.seasons || [];
+  const seasons = buildAvailableSeasons(rollover.currentSeason, archivedSeasons);
 
   if (!state.resultsSeason || !seasons.includes(state.resultsSeason)) {
-    state.resultsSeason = manifest.latest || seasons[0];
+    state.resultsSeason = rollover.currentSeason;
   }
 
   const seasonPills = seasons
@@ -724,6 +866,33 @@ function renderResults() {
         `<button class="pill-btn ${s === state.resultsSeason ? "active" : ""}" data-archive-season="${esc(s)}">${esc(s)}</button>`
     )
     .join("");
+
+  // Pre-Round-1 of current season: show upcoming calendar + archive switcher
+  const hasArchivedForSeason = archivedSeasons.includes(state.resultsSeason);
+  if (!hasArchivedForSeason && state.resultsSeason === rollover.currentSeason) {
+    const calEvents =
+      state.data.calendar?.season === rollover.currentSeason ? state.data.calendar.events || [] : [];
+    const upcomingRows = calEvents
+      .map(
+        (ev) => `
+      <div class="cal-item">
+        <div>
+          <div><strong>${ev.round != null ? `R${esc(ev.round)} · ` : ""}${esc(ev.name)}</strong> ${ev.is_sprint ? `<span class="badge badge-sprint">Sprint</span>` : ""}</div>
+          <div class="driver-sub">${esc(formatDateRange(ev.start_date, ev.end_date))}${ev.venue ? ` • ${esc(ev.venue)}` : ""}</div>
+        </div>
+        <span class="badge">${ev.tbc ? "TBC" : "Upcoming"}</span>
+      </div>`
+      )
+      .join("");
+    return `
+      ${renderRolloverBanner(rollover, `No ${rollover.currentSeason} rounds completed yet. Select ${rollover.previousSeason}–2021 above for the full archive.`)}
+      <section class="card">
+        <div class="card-title">🏁 ${esc(rollover.currentSeason)} Results &amp; Archive</div>
+        <div class="pill-row">${seasonPills}</div>
+        <div>${upcomingRows || `<div class="card-meta">No rounds scheduled yet.</div>`}</div>
+      </section>
+    `;
+  }
 
   const idx = state.archiveCache[state.resultsSeason];
   if (!idx) {
@@ -783,35 +952,280 @@ function renderCalendar() {
   return `<section class="card"><div class="card-title">📅 ${esc(d.season)} Formula 1 Calendar</div><div class="card-meta">${d.events.length} rounds</div><div>${items}</div></section>`;
 }
 
-// --- Stats ---
+// --- Stats & Driver vs Driver H2H ---
+async function loadArchivedStats(season) {
+  if (state.statsCache[season]) return state.statsCache[season];
+  const d = await fetchJsonOptional(`stats/${season}.json`);
+  if (d) state.statsCache[season] = d;
+  return d;
+}
+
+async function ensureH2HRoundsLoaded(seasonScope) {
+  const archivedSeasons = state.data.seasons?.seasons || [];
+  const targetSeasons = seasonScope === "all" ? archivedSeasons : [seasonScope];
+  const missing = targetSeasons.filter((s) => s && !state.h2hRoundsCache[s]);
+  if (!missing.length) return;
+  if (state.h2hLoading) return;
+  state.h2hLoading = true;
+  try {
+    for (const s of missing) {
+      const idx = await loadSeasonIndex(s);
+      const roundsMeta = idx?.rounds || [];
+      const loaded = await Promise.all(
+        roundsMeta.map(async (rm) => {
+          const key = `${s}-${rm.round}`;
+          if (state.archiveCache[key]) return state.archiveCache[key];
+          const rd = await fetchJsonOptional(`results/${s}/${rm.round}.json`);
+          if (rd) state.archiveCache[key] = rd;
+          return rd;
+        })
+      );
+      state.h2hRoundsCache[s] = loaded.filter(Boolean);
+    }
+  } finally {
+    state.h2hLoading = false;
+    if (state.tab === "stats" && state.statsMode === "h2h") render();
+  }
+}
+
+function getH2HPool(seasonScope) {
+  const archivedSeasons = state.data.seasons?.seasons || [];
+  const targetSeasons = seasonScope === "all" ? archivedSeasons : [seasonScope];
+  const rounds = [];
+  for (const s of targetSeasons) {
+    if (state.h2hRoundsCache[s]) rounds.push(...state.h2hRoundsCache[s]);
+  }
+  const driversMap = new Map();
+  for (const rd of rounds) {
+    for (const r of rd.results || []) {
+      if (r.code) driversMap.set(r.code, { code: r.code, name: r.name || r.code, team: r.team || "" });
+    }
+  }
+  const drivers = Array.from(driversMap.values()).sort((x, y) => x.name.localeCompare(y.name));
+  return { rounds, drivers, ready: targetSeasons.every((s) => Boolean(state.h2hRoundsCache[s])) };
+}
+
+function getCurrentH2HResult() {
+  const scope = state.h2hSeason || state.data.seasons?.latest || "2026";
+  const { rounds, ready } = getH2HPool(scope);
+  if (!ready || !state.h2hDriverA || !state.h2hDriverB) return null;
+  return computeDriverH2H(rounds, state.h2hDriverA, state.h2hDriverB);
+}
+
+function renderH2HBar(label, valA, valB, colorA, colorB, lowerIsBetter = false, fmtA = null, fmtB = null) {
+  const numA = valA == null ? 0 : Number(valA);
+  const numB = valB == null ? 0 : Number(valB);
+  let pctA = 50;
+  let pctB = 50;
+  if (valA != null && valB != null && numA + numB > 0) {
+    if (lowerIsBetter) {
+      // Smaller avg/best is better -> invert share visually
+      pctA = Math.round((numB / (numA + numB)) * 100);
+      pctB = 100 - pctA;
+    } else {
+      pctA = Math.round((numA / (numA + numB)) * 100);
+      pctB = 100 - pctA;
+    }
+  }
+  const txtA = fmtA != null ? fmtA : valA == null ? "—" : String(valA);
+  const txtB = fmtB != null ? fmtB : valB == null ? "—" : String(valB);
+  return `
+    <div class="h2h-row">
+      <div class="h2h-row-top">
+        <span class="h2h-val-a">${esc(txtA)}</span>
+        <span class="h2h-metric">${esc(label)}</span>
+        <span class="h2h-val-b">${esc(txtB)}</span>
+      </div>
+      <div class="h2h-bar-track">
+        <div class="h2h-bar-a" style="width:${pctA}%;background:${colorA};"></div>
+        <div class="h2h-bar-b" style="width:${pctB}%;background:${colorB};"></div>
+      </div>
+    </div>`;
+}
+
+function renderDriverH2HSection(archivedSeasons) {
+  const scopeOptions = ["all", ...archivedSeasons];
+  if (!state.h2hSeason || !scopeOptions.includes(state.h2hSeason)) {
+    state.h2hSeason = archivedSeasons[0] || "2026";
+  }
+
+  const scopePills = scopeOptions
+    .map(
+      (s) =>
+        `<button class="pill-btn ${s === state.h2hSeason ? "active" : ""}" data-h2h-season="${esc(s)}">${s === "all" ? "All 2021+" : esc(s)}</button>`
+    )
+    .join("");
+
+  const { rounds, drivers, ready } = getH2HPool(state.h2hSeason);
+  if (!ready) {
+    ensureH2HRoundsLoaded(state.h2hSeason);
+    return `<div class="pill-row">${scopePills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${state.h2hSeason === "all" ? "2021+ archive" : state.h2hSeason} rounds for H2H…</p></div>`;
+  }
+
+  const codes = drivers.map((d) => d.code);
+  if (!state.h2hDriverA || !codes.includes(state.h2hDriverA)) {
+    state.h2hDriverA = codes.includes("VER") ? "VER" : codes[0] || "";
+  }
+  if (!state.h2hDriverB || !codes.includes(state.h2hDriverB) || state.h2hDriverB === state.h2hDriverA) {
+    state.h2hDriverB =
+      codes.includes("NOR") && state.h2hDriverA !== "NOR"
+        ? "NOR"
+        : codes.find((c) => c !== state.h2hDriverA) || codes[0] || "";
+  }
+
+  const optsA = drivers
+    .map(
+      (d) =>
+        `<option value="${esc(d.code)}" ${d.code === state.h2hDriverA ? "selected" : ""}>${esc(d.name)} (${esc(d.code)})</option>`
+    )
+    .join("");
+  const optsB = drivers
+    .map(
+      (d) =>
+        `<option value="${esc(d.code)}" ${d.code === state.h2hDriverB ? "selected" : ""}>${esc(d.name)} (${esc(d.code)})</option>`
+    )
+    .join("");
+
+  const h2h = computeDriverH2H(rounds, state.h2hDriverA, state.h2hDriverB);
+  const colA = teamColor(h2h.a.team);
+  const colB = teamColor(h2h.b.team);
+  const colBAdj = colA === colB ? "#9CA3AF" : colB;
+
+  const body =
+    h2h.sharedRounds === 0
+      ? `<div class="card-meta" style="text-align:center;padding:16px 0;">These two drivers did not share any rounds in ${state.h2hSeason === "all" ? "2021+" : esc(state.h2hSeason)}.</div>`
+      : `
+        <div class="h2h-header">
+          <div class="h2h-drv-box" style="border-top:3px solid ${colA};">
+            <strong>${esc(h2h.a.name)}</strong>
+            <span class="driver-sub">${esc(h2h.a.team)}</span>
+          </div>
+          <div class="h2h-vs">VS<br /><span style="font-weight:500;">${h2h.sharedRounds} rds</span></div>
+          <div class="h2h-drv-box" style="border-top:3px solid ${colBAdj};">
+            <strong>${esc(h2h.b.name)}</strong>
+            <span class="driver-sub">${esc(h2h.b.team)}</span>
+          </div>
+        </div>
+        ${renderH2HBar("Qualifying H2H", h2h.quali.a, h2h.quali.b, colA, colBAdj)}
+        ${renderH2HBar("Race H2H (both finished)", h2h.race.a, h2h.race.b, colA, colBAdj)}
+        ${h2h.sprint.total > 0 ? renderH2HBar("Sprint H2H", h2h.sprint.a, h2h.sprint.b, colA, colBAdj) : ""}
+        ${renderH2HBar("Points (shared rounds)", h2h.a.points, h2h.b.points, colA, colBAdj, false, fmtPts(h2h.a.points), fmtPts(h2h.b.points))}
+        ${renderH2HBar("Wins", h2h.a.wins, h2h.b.wins, colA, colBAdj)}
+        ${renderH2HBar("Poles", h2h.a.poles, h2h.b.poles, colA, colBAdj)}
+        ${renderH2HBar("Podiums", h2h.a.podiums, h2h.b.podiums, colA, colBAdj)}
+        ${renderH2HBar(
+          "DNFs (lower better)",
+          h2h.a.dnfs,
+          h2h.b.dnfs,
+          colA,
+          colBAdj,
+          true,
+          h2h.a.classifiedRetirements ? `${h2h.a.dnfs} (${h2h.a.classifiedRetirements} cl)` : String(h2h.a.dnfs),
+          h2h.b.classifiedRetirements ? `${h2h.b.dnfs} (${h2h.b.classifiedRetirements} cl)` : String(h2h.b.dnfs)
+        )}
+        ${renderH2HBar("Avg Grid", h2h.a.avgGrid, h2h.b.avgGrid, colA, colBAdj, true)}
+        ${renderH2HBar("Avg Finish", h2h.a.avgFinish, h2h.b.avgFinish, colA, colBAdj, true)}
+        ${renderH2HBar("Best Finish", h2h.a.bestFinish, h2h.b.bestFinish, colA, colBAdj, true, h2h.a.bestFinish ? `P${h2h.a.bestFinish}` : "—", h2h.b.bestFinish ? `P${h2h.b.bestFinish}` : "—")}
+      `;
+
+  return `
+    <div class="pill-row">${scopePills}</div>
+    <div class="h2h-controls">
+      <select id="h2h-driver-a" aria-label="Driver A">${optsA}</select>
+      <select id="h2h-driver-b" aria-label="Driver B">${optsB}</select>
+    </div>
+    ${body}
+  `;
+}
+
 function renderStats() {
-  const d = state.data.season_stats;
+  const rollover = resolveRolloverState(state.data);
+  const archivedSeasons = state.data.statsSeasons?.seasons || state.data.seasons?.seasons || [];
+  const seasons = buildAvailableSeasons(rollover.currentSeason, archivedSeasons);
+  if (!state.statsSeason || !seasons.includes(state.statsSeason)) {
+    state.statsSeason = rollover.currentSeason;
+  }
+
+  const modeTabs = `
+    <div class="sub-tabs">
+      <button class="sub-tab-btn ${state.statsMode === "season" ? "active" : ""}" data-stats-mode="season">📊 Season Stats</button>
+      <button class="sub-tab-btn ${state.statsMode === "h2h" ? "active" : ""}" data-stats-mode="h2h">⚔️ Driver H2H</button>
+    </div>`;
+
+  if (state.statsMode === "h2h") {
+    return `
+      <section class="card">
+        <div class="card-title">⚔️ Driver vs Driver H2H</div>
+        <div class="card-meta">Counts only rounds where both drivers took part</div>
+        ${modeTabs}
+        ${renderDriverH2HSection(archivedSeasons)}
+      </section>`;
+  }
+
+  const seasonPills = seasons
+    .map(
+      (s) =>
+        `<button class="pill-btn ${s === state.statsSeason ? "active" : ""}" data-stats-season="${esc(s)}">${esc(s)}</button>`
+    )
+    .join("");
+
+  let d = null;
+  let bannerHtml = "";
+  if (state.statsSeason === rollover.currentSeason && rollover.isPreRound1) {
+    bannerHtml = renderRolloverBanner(
+      rollover,
+      `Showing ${rollover.previousSeason} final stats below until Round 1 finishes.`
+    );
+    d = state.data.season_stats;
+  } else if (state.data.season_stats?.season === state.statsSeason) {
+    d = state.data.season_stats;
+  } else {
+    d = state.statsCache[state.statsSeason];
+    if (!d) {
+      loadArchivedStats(state.statsSeason).then((loaded) => {
+        if (loaded && state.tab === "stats") render();
+      });
+      return `<section class="card"><div class="card-title">📊 ${esc(state.statsSeason)} Season Stats</div>${modeTabs}<div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.statsSeason)} stats…</p></div></section>`;
+    }
+  }
+
   if (!d) return `<div class="card">Season stats unavailable.</div>`;
   const isDrivers = state.statsView === "drivers";
   const { col, dir } = state.statsSort;
   const mult = dir === "asc" ? 1 : -1;
   const list = [...(isDrivers ? d.drivers || [] : d.teams || [])].sort(
-    (a, b) => (Number(a[col] ?? 0) - Number(b[col] ?? 0)) * mult
+    (a, b) => (Number(a[col] ?? 999) - Number(b[col] ?? 999)) * mult
   );
+  const fmtDnfCell = (r) =>
+    r.classified_retirements
+      ? `${esc(r.dnfs)} <span class="badge badge-clret">${esc(r.classified_retirements)} cl</span>`
+      : esc(r.dnfs);
   const rows = list
     .map((r) =>
       isDrivers
-        ? `<tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}"><td><div class="driver-cell"><span class="driver-name"><span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}</span><span class="driver-sub">${esc(r.team)}</span></div></td><td class="num">${esc(r.wins)}</td><td class="num">${esc(r.poles)}</td><td class="num">${esc(r.podiums)}</td><td class="num">${esc(r.dnfs)}</td></tr>`
-        : `<tr class="${isFavRow("", r.name) ? "fav-row" : ""}"><td><span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong></td><td class="num">${esc(r.wins)}</td><td class="num">${esc(r.podiums)}</td><td class="num">${esc(r.poles)}</td><td class="num">${esc(r.dnfs)}</td></tr>`
+        ? `<tr class="${isFavRow(r.code, r.team) ? "fav-row" : ""}"><td><div class="driver-cell"><span class="driver-name"><span class="team-dot" style="background:${teamColor(r.team)}"></span>${esc(r.name)}</span><span class="driver-sub">${esc(r.team)}</span></div></td><td class="num"><strong>${fmtPts(r.points)}</strong></td><td class="num">${esc(r.wins)}</td><td class="num">${esc(r.poles)}</td><td class="num">${esc(r.podiums)}</td><td class="num">${fmtDnfCell(r)}</td><td class="num">${r.avg_grid ?? "—"}</td><td class="num">${r.avg_finish ?? "—"}</td><td class="num">${r.best_finish ? `P${r.best_finish}` : "—"}</td></tr>`
+        : `<tr class="${isFavRow("", r.name) ? "fav-row" : ""}"><td><span class="team-dot" style="background:${teamColor(r.name)}"></span><strong>${esc(r.name)}</strong></td><td class="num"><strong>${fmtPts(r.points)}</strong></td><td class="num">${esc(r.wins)}</td><td class="num">${esc(r.podiums)}</td><td class="num">${esc(r.poles)}</td><td class="num">${fmtDnfCell(r)}</td><td class="num">${r.avg_finish ?? "—"}</td></tr>`
     )
     .join("");
 
+  const theadHtml = isDrivers
+    ? `<tr><th>Driver</th><th class="num sortable" data-sort="points">Pts</th><th class="num sortable" data-sort="wins">W</th><th class="num sortable" data-sort="poles">Pol</th><th class="num sortable" data-sort="podiums">Pod</th><th class="num sortable" data-sort="dnfs">DNF</th><th class="num sortable" data-sort="avg_grid">Avg G</th><th class="num sortable" data-sort="avg_finish">Avg F</th><th class="num sortable" data-sort="best_finish">Best</th></tr>`
+    : `<tr><th>Constructor</th><th class="num sortable" data-sort="points">Pts</th><th class="num sortable" data-sort="wins">W</th><th class="num sortable" data-sort="podiums">Pod</th><th class="num sortable" data-sort="poles">Pol</th><th class="num sortable" data-sort="dnfs">DNF</th><th class="num sortable" data-sort="avg_finish">Avg F</th></tr>`;
+
   return `
+    ${bannerHtml}
     <section class="card">
       <div class="card-title">📊 ${esc(d.season)} Season Stats</div>
-      <div class="card-meta">${esc(d.rounds_completed)} rounds • Tap column headers to sort</div>
+      <div class="card-meta">${esc(d.rounds_completed)} rounds • DNF includes classified retirements (cl) • Tap headers to sort</div>
+      ${modeTabs}
+      <div class="pill-row">${seasonPills}</div>
       <div class="sub-tabs">
         <button class="sub-tab-btn ${isDrivers ? "active" : ""}" data-stats-view="drivers">Drivers</button>
         <button class="sub-tab-btn ${!isDrivers ? "active" : ""}" data-stats-view="teams">Teams</button>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>${isDrivers ? "Driver" : "Constructor"}</th><th class="num sortable" data-sort="wins">Wins</th><th class="num sortable" data-sort="${isDrivers ? "poles" : "podiums"}">${isDrivers ? "Poles" : "Podiums"}</th><th class="num sortable" data-sort="${isDrivers ? "podiums" : "poles"}">${isDrivers ? "Podiums" : "Poles"}</th><th class="num sortable" data-sort="dnfs">DNFs</th></tr></thead>
+          <thead>${theadHtml}</thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -819,12 +1233,31 @@ function renderStats() {
   `;
 }
 
-// --- FIA Tab with Collapsible Summary Cards, Session Grouping & Filters ---
+// --- FIA Tab with Collapsible Summary Cards, Session Grouping, Filters & Season Switcher ---
 function renderFia() {
+  const rollover = resolveRolloverState(state.data);
+  const fiaSeasons = buildAvailableSeasons(rollover.currentSeason, ["2026"], 2026);
+  if (!state.fiaSeason || !fiaSeasons.includes(state.fiaSeason)) {
+    state.fiaSeason = rollover.currentSeason;
+  }
+  const seasonPills = fiaSeasons
+    .map(
+      (s) =>
+        `<button class="pill-btn ${s === state.fiaSeason ? "active" : ""}" data-fia-season="${esc(s)}">${esc(s)}</button>`
+    )
+    .join("");
+  const bannerHtml =
+    state.fiaSeason === rollover.currentSeason && rollover.isPreRound1
+      ? renderRolloverBanner(
+          rollover,
+          `Showing latest ${rollover.previousSeason} FIA documents below until ${rollover.currentSeason} begins.`
+        )
+      : "";
+
   const d = state.data.fia;
   const allDocs = d?.documents || [];
   if (!allDocs.length) {
-    return `<section class="card"><div class="card-title">📄 FIA Documents</div><div class="card-meta">No recent FIA documents exported yet.</div></section>`;
+    return `${bannerHtml}<section class="card"><div class="card-title">📄 FIA Documents</div><div class="pill-row">${seasonPills}</div><div class="card-meta">No recent FIA documents exported yet.</div></section>`;
   }
 
   const filters = [
@@ -925,20 +1358,89 @@ function renderFia() {
     .join("");
 
   return `
+    ${bannerHtml}
     <section class="card">
       <div class="card-title">📄 FIA Documents — ${esc(d.grand_prix)}</div>
       <div class="card-meta">Tap any card to read the full stewards' summary</div>
+      <div class="pill-row">${seasonPills}</div>
       <div class="pill-row">${filterPills}</div>
       ${sectionsHtml || `<div class="card-meta">No documents match this filter.</div>`}
     </section>
   `;
 }
 
-// --- Charts ---
+// --- Charts with Season Switcher (2023+) ---
+async function loadChartsForSeason(season) {
+  if (state.chartsSeasonCache[season]) return state.chartsSeasonCache[season];
+  const idx = await loadSeasonIndex(season);
+  const out = [];
+  for (const r of idx?.rounds || []) {
+    if (!r.has_charts) continue;
+    const pad = String(r.round).padStart(2, "0");
+    out.push({
+      id: `${season}_r${pad}_race_positions`,
+      title: `${season} R${r.round} ${r.race_name} — Race Position Chart`,
+      file: `data/charts/${season}_r${pad}_race_positions.png`,
+    });
+    out.push({
+      id: `${season}_r${pad}_tyre_strategy`,
+      title: `${season} R${r.round} ${r.race_name} — Tyre Strategy`,
+      file: `data/charts/${season}_r${pad}_tyre_strategy.png`,
+    });
+  }
+  state.chartsSeasonCache[season] = out;
+  return out;
+}
+
+function getActiveChartsList() {
+  const rollover = resolveRolloverState(state.data);
+  const sel = state.chartsSeason || rollover.currentSeason;
+  if (sel === rollover.currentSeason || (rollover.isPreRound1 && sel === rollover.previousSeason)) {
+    const latest = state.data.charts?.charts || [];
+    const extra = state.chartsSeasonCache[rollover.previousSeason] || [];
+    const seen = new Set(latest.map((c) => c.id));
+    return [...latest, ...extra.filter((c) => !seen.has(c.id))].slice(0, 20);
+  }
+  return state.chartsSeasonCache[sel] || [];
+}
+
 function renderCharts() {
-  const charts = state.data.charts?.charts || [];
+  const rollover = resolveRolloverState(state.data);
+  const chartSeasons = buildAvailableSeasons(
+    rollover.currentSeason,
+    state.data.seasons?.seasons || [],
+    2023
+  );
+  if (!state.chartsSeason || !chartSeasons.includes(state.chartsSeason)) {
+    state.chartsSeason = rollover.currentSeason;
+  }
+  const seasonPills = chartSeasons
+    .map(
+      (s) =>
+        `<button class="pill-btn ${s === state.chartsSeason ? "active" : ""}" data-charts-season="${esc(s)}">${esc(s)}</button>`
+    )
+    .join("");
+  const bannerHtml =
+    state.chartsSeason === rollover.currentSeason && rollover.isPreRound1
+      ? renderRolloverBanner(
+          rollover,
+          `Showing ${rollover.previousSeason} charts below until Round 1 finishes.`
+        )
+      : "";
+
+  const targetCacheSeason =
+    state.chartsSeason === rollover.currentSeason && rollover.isPreRound1
+      ? rollover.previousSeason
+      : state.chartsSeason;
+  if (!state.chartsSeasonCache[targetCacheSeason]) {
+    loadChartsForSeason(targetCacheSeason).then(() => {
+      if (state.tab === "charts") render();
+    });
+  }
+
+  const charts = getActiveChartsList();
   if (!charts.length) {
-    return `<section class="card"><div class="card-title">📈 Charts</div><div class="card-meta">No charts exported yet.</div></section>`;
+    return `${bannerHtml}<section class="card"><div class="card-title">📈 Charts</div><div class="pill-row">${seasonPills}</div><div class="card-meta">Loading charts…</div></section>`;
   }
   const cards = charts
     .map(
@@ -956,7 +1458,7 @@ function renderCharts() {
     )
     .join("");
 
-  return `<section class="card"><div class="card-title">📈 Season &amp; Race Charts</div><div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div><div class="charts-grid">${cards}</div></section>`;
+  return `${bannerHtml}<section class="card"><div class="card-title">📈 Season &amp; Race Charts (${esc(state.chartsSeason)})</div><div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div><div class="pill-row">${seasonPills}</div><div class="charts-grid">${cards}</div></section>`;
 }
 
 // --- Live ---
@@ -1173,6 +1675,13 @@ function render() {
       render();
     })
   );
+  root.querySelectorAll("[data-standings-season]").forEach((b) =>
+    b.addEventListener("click", () => {
+      hapticSelect();
+      state.standingsSeason = b.dataset.standingsSeason;
+      render();
+    })
+  );
   root.querySelectorAll("[data-archive-season]").forEach((b) =>
     b.addEventListener("click", () => {
       hapticSelect();
@@ -1217,6 +1726,37 @@ function render() {
       if (c) downloadResource(`./${c.file}`, `${c.id}.png`);
     })
   );
+  root.querySelectorAll("[data-stats-mode]").forEach((b) =>
+    b.addEventListener("click", () => {
+      hapticSelect();
+      state.statsMode = b.dataset.statsMode;
+      render();
+    })
+  );
+  root.querySelectorAll("[data-stats-season]").forEach((b) =>
+    b.addEventListener("click", () => {
+      hapticSelect();
+      state.statsSeason = b.dataset.statsSeason;
+      render();
+    })
+  );
+  root.querySelectorAll("[data-h2h-season]").forEach((b) =>
+    b.addEventListener("click", () => {
+      hapticSelect();
+      state.h2hSeason = b.dataset.h2hSeason;
+      render();
+    })
+  );
+  document.getElementById("h2h-driver-a")?.addEventListener("change", (e) => {
+    hapticSelect();
+    state.h2hDriverA = e.target.value;
+    render();
+  });
+  document.getElementById("h2h-driver-b")?.addEventListener("change", (e) => {
+    hapticSelect();
+    state.h2hDriverB = e.target.value;
+    render();
+  });
   root.querySelectorAll("[data-stats-view]").forEach((b) =>
     b.addEventListener("click", () => {
       hapticSelect();
@@ -1232,6 +1772,13 @@ function render() {
         state.statsSort.col === c
           ? { col: c, dir: state.statsSort.dir === "desc" ? "asc" : "desc" }
           : { col: c, dir: "desc" };
+      render();
+    })
+  );
+  root.querySelectorAll("[data-fia-season]").forEach((b) =>
+    b.addEventListener("click", () => {
+      hapticSelect();
+      state.fiaSeason = b.dataset.fiaSeason;
       render();
     })
   );
@@ -1257,6 +1804,14 @@ function render() {
       downloadResource(b.dataset.dlFiaUrl, `FIA_Doc_${b.dataset.dlFiaDoc}.pdf`);
     })
   );
+  root.querySelectorAll("[data-charts-season]").forEach((b) =>
+    b.addEventListener("click", () => {
+      hapticSelect();
+      state.chartsSeason = b.dataset.chartsSeason;
+      state.selectedChartIdx = 0;
+      render();
+    })
+  );
   root.querySelectorAll("[data-select-chart]").forEach((el) =>
     el.addEventListener("click", () => {
       state.selectedChartIdx = Number(el.dataset.selectChart);
@@ -1266,7 +1821,7 @@ function render() {
   root.querySelectorAll("[data-open-lightbox]").forEach((img) =>
     img.addEventListener("click", (e) => {
       e.stopPropagation();
-      const c = state.data.charts?.charts?.[Number(img.dataset.openLightbox)];
+      const c = getActiveChartsList()[Number(img.dataset.openLightbox)];
       if (!c) return;
       document.getElementById("lightbox-img").src = `./${c.file}`;
       document.getElementById("lightbox-caption").textContent = c.title;
@@ -1276,14 +1831,14 @@ function render() {
   root.querySelectorAll("[data-dl-chart]").forEach((b) =>
     b.addEventListener("click", (e) => {
       e.stopPropagation();
-      const c = state.data.charts?.charts?.[Number(b.dataset.dlChart)];
+      const c = getActiveChartsList()[Number(b.dataset.dlChart)];
       if (c) downloadResource(`./${c.file}`, `${c.id}.png`);
     })
   );
   root.querySelectorAll("[data-story-chart]").forEach((b) =>
     b.addEventListener("click", (e) => {
       e.stopPropagation();
-      const c = state.data.charts?.charts?.[Number(b.dataset.storyChart)];
+      const c = getActiveChartsList()[Number(b.dataset.storyChart)];
       if (c) shareChartToStory(c);
     })
   );
@@ -1326,20 +1881,45 @@ async function fetchJsonOptional(path) {
 
 async function refreshAllData(isManual = false) {
   if (isManual) hapticImpact("light");
-  const [standings, next, last_race, calendar, season_stats, fia, charts, live, seasons] =
-    await Promise.all([
-      fetchJsonOptional("standings.json"),
-      fetchJsonOptional("next.json"),
-      fetchJsonOptional("last_race.json"),
-      fetchJsonOptional("calendar.json"),
-      fetchJsonOptional("season_stats.json"),
-      fetchJsonOptional("fia.json"),
-      fetchJsonOptional("charts/index.json"),
-      fetchJsonOptional("live.json"),
-      fetchJsonOptional("results/seasons.json"),
-    ]);
+  const [
+    standings,
+    next,
+    last_race,
+    calendar,
+    season_stats,
+    fia,
+    charts,
+    live,
+    seasons,
+    standingsSeasons,
+    statsSeasons,
+  ] = await Promise.all([
+    fetchJsonOptional("standings.json"),
+    fetchJsonOptional("next.json"),
+    fetchJsonOptional("last_race.json"),
+    fetchJsonOptional("calendar.json"),
+    fetchJsonOptional("season_stats.json"),
+    fetchJsonOptional("fia.json"),
+    fetchJsonOptional("charts/index.json"),
+    fetchJsonOptional("live.json"),
+    fetchJsonOptional("results/seasons.json"),
+    fetchJsonOptional("standings/seasons.json"),
+    fetchJsonOptional("stats/seasons.json"),
+  ]);
 
-  const fresh = { standings, next, last_race, calendar, season_stats, fia, charts, live, seasons };
+  const fresh = {
+    standings,
+    next,
+    last_race,
+    calendar,
+    season_stats,
+    fia,
+    charts,
+    live,
+    seasons,
+    standingsSeasons,
+    statsSeasons,
+  };
   if (standings || next || last_race) {
     state.data = {
       ...state.data,
@@ -1371,16 +1951,25 @@ async function loadInitialAlertsStatus() {
 function applyStartParam() {
   const sp =
     tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get("startapp") || "";
-  const m = sp.match(/^race-(\d{4})-(\d{1,2})$/i);
-  if (m) {
+  const mRace = sp.match(/^race-(\d{4})-(\d{1,2})$/i);
+  if (mRace) {
     state.tab = "results";
-    state.resultsSeason = m[1];
+    state.resultsSeason = mRace[1];
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === "results";
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     });
-    openRaceDetail(m[1], Number(m[2]));
+    openRaceDetail(mRace[1], Number(mRace[2]));
+    return;
+  }
+  const mH2h = sp.match(/^h2h-([A-Z0-9]{2,4})-([A-Z0-9]{2,4})-(\d{4}|all)$/i);
+  if (mH2h) {
+    state.statsMode = "h2h";
+    state.h2hDriverA = mH2h[1].toUpperCase();
+    state.h2hDriverB = mH2h[2].toUpperCase();
+    state.h2hSeason = mH2h[3].toLowerCase();
+    setTab("stats");
     return;
   }
   if (sp && VALID_TABS.has(sp.toLowerCase())) {

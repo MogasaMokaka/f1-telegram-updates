@@ -23,7 +23,6 @@ from bot.fia_documents import (
     what_it_means_from_decision,
 )
 from bot.formatter import (
-    DNF_POSITION_CODES,
     EAT_TZ,
     SESSION_FULL_LABELS,
     _as_normalized_calendar,
@@ -33,6 +32,7 @@ from bot.formatter import (
     _full_team_name,
     _parse_iso_utc,
 )
+from bot.formatter_base import classify_dnf, is_classified_finish, is_dnf_result
 
 DEFAULT_SITE_DATA_DIR = Path(__file__).resolve().parent.parent / "site" / "data"
 
@@ -56,15 +56,7 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _is_dnf_result(item: dict[str, Any]) -> bool:
-    pos_text = str(item.get("positionText") or "").strip().upper()
-    if pos_text in DNF_POSITION_CODES:
-        return True
-    if pos_text.isdigit():
-        return False
-    status = str(item.get("status") or "").strip().lower()
-    if status == "finished" or status.startswith("+") or "lap" in status:
-        return False
-    return bool(pos_text or status)
+    return is_dnf_result(item)
 
 
 def _format_sessions_utc_eat(sessions: dict[str, str]) -> dict[str, dict[str, str]]:
@@ -128,11 +120,15 @@ def compute_season_stats(
                 "code": _format_driver_code(drv),
                 "name": _format_driver_full_name(drv),
                 "team": _full_team_name(team_name),
+                "starts": 0,
                 "wins": 0,
                 "poles": 0,
                 "podiums": 0,
                 "dnfs": 0,
+                "classified_retirements": 0,
                 "points": pts_by_drv.get(did, 0.0),
+                "_grids": [],
+                "_finishes": [],
             }
         else:
             drv_stats[did]["team"] = _full_team_name(team_name)
@@ -145,11 +141,15 @@ def compute_season_stats(
             team_stats[cid] = {
                 "constructor_id": cid,
                 "name": cname,
+                "starts": 0,
                 "wins": 0,
                 "podiums": 0,
                 "poles": 0,
                 "dnfs": 0,
+                "classified_retirements": 0,
                 "points": pts_by_team.get(cid, 0.0),
+                "_grids": [],
+                "_finishes": [],
             }
         return team_stats[cid]
 
@@ -163,7 +163,26 @@ def compute_season_stats(
                 continue
             drec = _ensure_drv(drv, str(con.get("name") or "Unknown"))
             trec = _ensure_team(con) if cid else None
-            pos_s = str(item.get("position") or "")
+            status_low = str(item.get("status") or "").strip().lower()
+            pos_text = str(item.get("positionText") or "").strip().upper()
+            did_start = pos_text != "W" and status_low not in {
+                "did not start",
+                "withdrew",
+                "illness",
+            }
+            if did_start:
+                drec["starts"] += 1
+                if trec is not None:
+                    trec["starts"] += 1
+
+            grid_s = str(item.get("grid") or "").strip()
+            if grid_s.isdigit() and int(grid_s) > 0:
+                g_i = int(grid_s)
+                drec["_grids"].append(g_i)
+                if trec is not None:
+                    trec["_grids"].append(g_i)
+
+            pos_s = str(item.get("position") or "").strip()
             if pos_s == "1":
                 drec["wins"] += 1
                 if trec is not None:
@@ -172,10 +191,22 @@ def compute_season_stats(
                 drec["podiums"] += 1
                 if trec is not None:
                     trec["podiums"] += 1
-            if _is_dnf_result(item):
+
+            if is_classified_finish(item) and pos_s.isdigit() and int(pos_s) > 0:
+                p_i = int(pos_s)
+                drec["_finishes"].append(p_i)
+                if trec is not None:
+                    trec["_finishes"].append(p_i)
+
+            is_dnf, is_class_ret = classify_dnf(item)
+            if is_dnf:
                 drec["dnfs"] += 1
                 if trec is not None:
                     trec["dnfs"] += 1
+                if is_class_ret:
+                    drec["classified_retirements"] += 1
+                    if trec is not None:
+                        trec["classified_retirements"] += 1
 
     for quali in season_qualis:
         for item in quali.get("QualifyingResults", []):
@@ -192,12 +223,20 @@ def compute_season_stats(
                 trec = _ensure_team(con)
                 trec["poles"] += 1
 
+    def _finalize(rec: dict[str, Any]) -> dict[str, Any]:
+        grids = rec.pop("_grids", [])
+        finishes = rec.pop("_finishes", [])
+        rec["avg_grid"] = round(sum(grids) / len(grids), 2) if grids else None
+        rec["avg_finish"] = round(sum(finishes) / len(finishes), 2) if finishes else None
+        rec["best_finish"] = min(finishes) if finishes else None
+        return rec
+
     drivers_list = sorted(
-        drv_stats.values(),
+        [_finalize(d) for d in drv_stats.values()],
         key=lambda d: (-d["wins"], -d["podiums"], -d["poles"], -d["points"], d["code"]),
     )
     teams_list = sorted(
-        team_stats.values(),
+        [_finalize(t) for t in team_stats.values()],
         key=lambda t: (-t["wins"], -t["podiums"], -t["poles"], -t["points"], t["name"]),
     )
     return {"drivers": drivers_list, "teams": teams_list}
@@ -747,6 +786,12 @@ def export_site_data(
     if standings_payload is not None:
         _write_json_atomic(output_dir / "standings.json", standings_payload)
         written.append("standings.json")
+        st_season = str(standings_payload.get("season") or "")
+        if st_season.isdigit():
+            from .archive import rebuild_dir_manifest
+
+            _write_json_atomic(output_dir / "standings" / f"{st_season}.json", standings_payload)
+            rebuild_dir_manifest("standings", output_dir)
 
     last_race_payload = build_last_race_export(
         last_race_data, last_quali_data, last_sprint_data, updated_at
@@ -829,6 +874,11 @@ def export_site_data(
         }
         _write_json_atomic(output_dir / "season_stats.json", stats_payload)
         written.append("season_stats.json")
+        if s_str.isdigit():
+            from .archive import rebuild_dir_manifest
+
+            _write_json_atomic(output_dir / "stats" / f"{s_str}.json", stats_payload)
+            rebuild_dir_manifest("stats", output_dir)
 
     fia_payload = build_fia_export(
         fia_docs,

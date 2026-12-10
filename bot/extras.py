@@ -24,6 +24,7 @@ from bot.formatter import (
     _render_rich_table,
     _short_team_name,
 )
+from bot.formatter_base import is_classified_finish
 from bot.telegram import MAX_POLL_OPTIONS
 
 
@@ -123,8 +124,7 @@ def format_dotd_poll_result(options_with_votes: Sequence[dict[str, Any]]) -> str
 # 4. TEAMMATE BATTLES (after each race, SILENT)
 # ---------------------------------------------------------------------------
 def _is_classified_finish(result: dict[str, Any]) -> bool:
-    pos_text = str(result.get("positionText") or "").strip().upper()
-    return pos_text.isdigit()
+    return is_classified_finish(result)
 
 
 def compute_teammate_battles(

@@ -99,19 +99,29 @@ async function handleApiShare(request, env, { fetchImpl = fetch, nowMs = Date.no
   }
 
   const kind = String(body?.kind || "standings").toLowerCase();
-  const cmdMap = { standings: "standings", constructors: "constructors", results: "results" };
+  const cmdMap = {
+    standings: "standings",
+    constructors: "constructors",
+    results: "results",
+    quali: "quali",
+    next: "next",
+    calendar: "calendar",
+  };
   const cmd = cmdMap[kind] || "standings";
 
-  let messageText = typeof body?.html === "string" && body.html.trim() ? body.html.trim() : "";
+  let richHtml =
+    typeof body?.richHtml === "string" && body.richHtml.trim() ? body.richHtml.trim() : "";
   let title = typeof body?.title === "string" && body.title.trim() ? body.title.trim() : "";
 
-  if (!messageText) {
+  if (!richHtml) {
     const rendered = await handleCommand(cmd, "", env, { fetchImpl, nowMs, chatType: "group" });
-    messageText = rendered?.text || "🏎 F1 Updates";
+    richHtml = rendered?.richHtml || "<p>🏎 F1 Updates</p>";
     title = title || `F1 ${cmd[0].toUpperCase()}${cmd.slice(1)}`;
   }
 
-  const directLink = `${(env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard").replace(/\?.*$/, "")}?startapp=${encodeURIComponent(kind)}&mode=fullscreen`;
+  const startapp =
+    typeof body?.startapp === "string" && body.startapp.trim() ? body.startapp.trim() : kind;
+  const directLink = `${(env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard").replace(/\?.*$/, "")}?startapp=${encodeURIComponent(startapp)}&mode=fullscreen`;
   const preparedPayload = {
     user_id: auth.user.id,
     result: {
@@ -119,9 +129,9 @@ async function handleApiShare(request, env, { fetchImpl = fetch, nowMs = Date.no
       id: `f1-${cmd}-${nowMs}`,
       title: title || "F1 Updates",
       input_message_content: {
-        message_text: messageText.slice(0, 4090),
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
+        rich_message: {
+          html: richHtml,
+        },
       },
       reply_markup: {
         inline_keyboard: [[{ text: "📊 Open F1 Dashboard", url: directLink }]],

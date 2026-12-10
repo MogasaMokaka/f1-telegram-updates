@@ -14,6 +14,7 @@ from bot.data_export import (
     DEFAULT_SITE_DATA_DIR,
     _write_bytes_atomic,
     _write_json_atomic,
+    build_standings_export,
     export_chart_png,
 )
 from bot.f1_data import F1DataError, _fetch_json, fetch_season_schedule, normalize_jolpica_schedule
@@ -24,6 +25,7 @@ from bot.formatter import (
     _full_team_name,
     _parse_iso_utc,
 )
+from bot.formatter_base import classify_dnf, is_classified_finish
 from bot.openf1 import (
     OpenF1Error,
     fetch_drivers,
@@ -36,6 +38,28 @@ from bot.openf1 import (
 from bot.openf1_hook import build_quali_speed_trace_png
 
 ARCHIVE_MAX_CHARTS_BYTES = 100 * 1024 * 1024  # 100 MB cap
+DEFAULT_JOLPICA_PACE_S = 1.0
+
+
+def _jolpica_get_paced(
+    path: str,
+    *,
+    pace_seconds: float = DEFAULT_JOLPICA_PACE_S,
+) -> dict[str, Any] | None:
+    """Single paced Jolpica GET with 429 exponential backoff."""
+    time.sleep(pace_seconds)
+    for attempt in range(5):
+        try:
+            return _fetch_json(path)
+        except F1DataError as exc:
+            if "429" in str(exc) and attempt < 4:
+                wait_s = 3 * (2**attempt)
+                print(f"  [429] backing off {wait_s}s on {path}")
+                time.sleep(wait_s)
+                continue
+            print(f"  [WARN] Jolpica failed for {path}: {exc}")
+            return None
+    return None
 
 
 def _fetch_paginated_season(
@@ -128,6 +152,7 @@ def build_round_archive_payload(
                 "time": fl_time,
                 "lap": int(fl_lap) if fl_lap.isdigit() else None,
             }
+        is_dnf, is_class_ret = classify_dnf(item)
         results_out.append(
             {
                 "position": int(item["position"]) if str(item.get("position", "")).isdigit() else 0,
@@ -142,6 +167,8 @@ def build_round_archive_payload(
                 "time": str((item.get("Time") or {}).get("time") or ""),
                 "points": float(item.get("points") or 0),
                 "fastest_lap": is_fl,
+                "is_dnf": is_dnf,
+                "classified_retirement": is_class_ret,
             }
         )
 
@@ -503,6 +530,12 @@ def backfill_archive(
         rebuild_season_index(season, output_dir)
 
     rebuild_seasons_manifest(output_dir)
+    backfill_standings_and_stats(
+        start_season=start_season,
+        end_season=end_season,
+        output_dir=output_dir,
+        pace_seconds=pace_seconds,
+    )
     results_bytes = _dir_size_bytes(output_dir / "results")
     charts_bytes = _dir_size_bytes(output_dir / "charts")
     return {
@@ -512,3 +545,286 @@ def backfill_archive(
         "results_bytes": results_bytes,
         "charts_bytes": charts_bytes,
     }
+
+
+def rebuild_dir_manifest(subdir: str, output_dir: Path = DEFAULT_SITE_DATA_DIR) -> None:
+    """Rebuild site/data/<subdir>/seasons.json listing all <year>.json files."""
+    target = output_dir / subdir
+    if not target.exists():
+        return
+    seasons = sorted(
+        [p.stem for p in target.glob("*.json") if p.stem.isdigit()],
+        key=int,
+        reverse=True,
+    )
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _write_json_atomic(
+        target / "seasons.json",
+        {"seasons": seasons, "latest": seasons[0] if seasons else "", "updated_at": now_iso},
+    )
+
+
+def compute_season_stats_from_archive(
+    season: int | str,
+    output_dir: Path = DEFAULT_SITE_DATA_DIR,
+    standings_payload: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Compute full season stats (with fixed DNF + classified retirements) from archived rounds."""
+    season_str = str(season)
+    season_dir = output_dir / "results" / season_str
+    if not season_dir.exists():
+        return None
+
+    round_files = sorted(
+        [p for p in season_dir.glob("*.json") if p.stem.isdigit()],
+        key=lambda p: int(p.stem),
+    )
+    if not round_files:
+        return None
+
+    if standings_payload is None:
+        st_path = output_dir / "standings" / f"{season_str}.json"
+        if st_path.exists():
+            with contextlib.suppress(Exception):
+                standings_payload = json.loads(st_path.read_text(encoding="utf-8"))
+
+    pts_by_code: dict[str, float] = {}
+    pts_by_team: dict[str, float] = {}
+    if standings_payload:
+        for d in standings_payload.get("drivers") or []:
+            if d.get("code"):
+                pts_by_code[str(d["code"])] = float(d.get("points") or 0)
+        for t in standings_payload.get("constructors") or []:
+            if t.get("name"):
+                pts_by_team[str(t["name"])] = float(t.get("points") or 0)
+
+    drv_map: dict[str, dict[str, Any]] = {}
+    team_map: dict[str, dict[str, Any]] = {}
+
+    def _get_drv(code: str, name: str, team: str) -> dict[str, Any]:
+        if code not in drv_map:
+            drv_map[code] = {
+                "code": code,
+                "name": name,
+                "team": team,
+                "starts": 0,
+                "wins": 0,
+                "poles": 0,
+                "podiums": 0,
+                "dnfs": 0,
+                "classified_retirements": 0,
+                "points": pts_by_code.get(code, 0.0),
+                "_pts_sum": 0.0,
+                "_grids": [],
+                "_finishes": [],
+            }
+        else:
+            drv_map[code]["team"] = team
+        return drv_map[code]
+
+    def _get_team(tname: str) -> dict[str, Any]:
+        if tname not in team_map:
+            team_map[tname] = {
+                "name": tname,
+                "starts": 0,
+                "wins": 0,
+                "podiums": 0,
+                "poles": 0,
+                "dnfs": 0,
+                "classified_retirements": 0,
+                "points": pts_by_team.get(tname, 0.0),
+                "_pts_sum": 0.0,
+                "_grids": [],
+                "_finishes": [],
+            }
+        return team_map[tname]
+
+    for rf in round_files:
+        rd = json.loads(rf.read_text(encoding="utf-8"))
+        changed = False
+        res_rows = rd.get("results") or []
+        for r in res_rows:
+            code = str(r.get("code") or "")
+            name = str(r.get("name") or code)
+            team = str(r.get("team") or "Unknown")
+            if not code:
+                continue
+            drec = _get_drv(code, name, team)
+            trec = _get_team(team)
+
+            is_dnf, is_class_ret = classify_dnf(r)
+            if r.get("is_dnf") != is_dnf or r.get("classified_retirement") != is_class_ret:
+                r["is_dnf"] = is_dnf
+                r["classified_retirement"] = is_class_ret
+                changed = True
+
+            status_low = str(r.get("status") or "").strip().lower()
+            pos_text = str(r.get("position_text") or "").strip().upper()
+            did_start = pos_text != "W" and status_low not in {
+                "did not start",
+                "withdrew",
+                "illness",
+            }
+            if did_start:
+                drec["starts"] += 1
+                trec["starts"] += 1
+
+            grid_i = int(r.get("grid") or 0)
+            if grid_i > 0:
+                drec["_grids"].append(grid_i)
+                trec["_grids"].append(grid_i)
+
+            pos_i = int(r.get("position") or 0)
+            if pos_i == 1:
+                drec["wins"] += 1
+                trec["wins"] += 1
+            if pos_i in (1, 2, 3):
+                drec["podiums"] += 1
+                trec["podiums"] += 1
+
+            if is_classified_finish(r) and pos_i > 0:
+                drec["_finishes"].append(pos_i)
+                trec["_finishes"].append(pos_i)
+
+            if is_dnf:
+                drec["dnfs"] += 1
+                trec["dnfs"] += 1
+                if is_class_ret:
+                    drec["classified_retirements"] += 1
+                    trec["classified_retirements"] += 1
+
+            pts_v = float(r.get("points") or 0)
+            drec["_pts_sum"] += pts_v
+            trec["_pts_sum"] += pts_v
+
+        for s in rd.get("sprint") or []:
+            code = str(s.get("code") or "")
+            team = str(s.get("team") or "Unknown")
+            pts_v = float(s.get("points") or 0)
+            if code in drv_map:
+                drv_map[code]["_pts_sum"] += pts_v
+            if team in team_map:
+                team_map[team]["_pts_sum"] += pts_v
+
+        for q in rd.get("qualifying") or []:
+            if int(q.get("position") or 0) == 1:
+                code = str(q.get("code") or "")
+                name = str(q.get("name") or code)
+                team = str(q.get("team") or "Unknown")
+                if code:
+                    _get_drv(code, name, team)["poles"] += 1
+                if team:
+                    _get_team(team)["poles"] += 1
+
+        # Recompute movers using finishers-only rule if needed
+        deltas: list[tuple[str, int]] = []
+        for r in res_rows:
+            if not is_classified_finish(r):
+                continue
+            g_i = int(r.get("grid") or 0)
+            p_i = int(r.get("position") or 0)
+            if g_i > 0 and p_i > 0:
+                deltas.append((str(r.get("code") or ""), g_i - p_i))
+        new_movers = {
+            "gainers": [
+                {"code": c, "delta": d}
+                for c, d in sorted([x for x in deltas if x[1] > 0], key=lambda x: (-x[1], x[0]))[:3]
+            ],
+            "losers": [
+                {"code": c, "delta": d}
+                for c, d in sorted([x for x in deltas if x[1] < 0], key=lambda x: (x[1], x[0]))[:3]
+            ],
+        }
+        if rd.get("movers") != new_movers:
+            rd["movers"] = new_movers
+            changed = True
+
+        if changed:
+            _write_json_atomic(rf, rd)
+
+    def _finalize(rec: dict[str, Any], has_standings: bool) -> dict[str, Any]:
+        grids = rec.pop("_grids", [])
+        finishes = rec.pop("_finishes", [])
+        pts_sum = rec.pop("_pts_sum", 0.0)
+        if not has_standings and rec["points"] == 0.0:
+            rec["points"] = round(pts_sum, 1)
+        rec["avg_grid"] = round(sum(grids) / len(grids), 2) if grids else None
+        rec["avg_finish"] = round(sum(finishes) / len(finishes), 2) if finishes else None
+        rec["best_finish"] = min(finishes) if finishes else None
+        return rec
+
+    has_st = standings_payload is not None
+    drivers_list = sorted(
+        [_finalize(d, has_st) for d in drv_map.values()],
+        key=lambda d: (-d["points"], -d["wins"], -d["podiums"], d["code"]),
+    )
+    teams_list = sorted(
+        [_finalize(t, has_st) for t in team_map.values()],
+        key=lambda t: (-t["points"], -t["wins"], -t["podiums"], t["name"]),
+    )
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {
+        "season": season_str,
+        "rounds_completed": len(round_files),
+        "drivers": drivers_list,
+        "teams": teams_list,
+        "updated_at": now_iso,
+    }
+
+
+def backfill_standings_and_stats(
+    start_season: int = 2021,
+    end_season: int | None = None,
+    *,
+    output_dir: Path = DEFAULT_SITE_DATA_DIR,
+    pace_seconds: float = DEFAULT_JOLPICA_PACE_S,
+) -> dict[str, int]:
+    """Export final standings (2021+) and recompute per-season stats (2021+) with fixed DNFs."""
+    end_s = end_season or datetime.now(UTC).year
+    standings_dir = output_dir / "standings"
+    stats_dir = output_dir / "stats"
+    standings_dir.mkdir(parents=True, exist_ok=True)
+    stats_dir.mkdir(parents=True, exist_ok=True)
+
+    exported_standings = 0
+    exported_stats = 0
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    for season in range(end_s, start_season - 1, -1):
+        st_path = standings_dir / f"{season}.json"
+        st_payload: dict[str, Any] | None = None
+        if st_path.exists() and season < end_s:
+            with contextlib.suppress(Exception):
+                st_payload = json.loads(st_path.read_text(encoding="utf-8"))
+        if st_payload is None:
+            d_raw = _jolpica_get_paced(f"{season}/driverStandings.json", pace_seconds=pace_seconds)
+            c_raw = _jolpica_get_paced(
+                f"{season}/constructorStandings.json", pace_seconds=pace_seconds
+            )
+            st_payload = build_standings_export(d_raw, c_raw, now_iso)
+            if st_payload is not None:
+                _write_json_atomic(st_path, st_payload)
+                exported_standings += 1
+                print(
+                    f"  Exported standings/{season}.json "
+                    f"({len(st_payload.get('drivers') or [])} drivers)"
+                )
+
+        stats_payload = compute_season_stats_from_archive(
+            season, output_dir=output_dir, standings_payload=st_payload
+        )
+        if stats_payload is not None:
+            _write_json_atomic(stats_dir / f"{season}.json", stats_payload)
+            exported_stats += 1
+            print(
+                f"  Exported stats/{season}.json "
+                f"({stats_payload['rounds_completed']} rounds, "
+                f"{len(stats_payload['drivers'])} drivers)"
+            )
+            # Keep top-level season_stats.json in sync with the latest archived season
+            if season == end_s:
+                _write_json_atomic(output_dir / "season_stats.json", stats_payload)
+
+    rebuild_dir_manifest("standings", output_dir)
+    rebuild_dir_manifest("stats", output_dir)
+    return {"exported_standings": exported_standings, "exported_stats": exported_stats}

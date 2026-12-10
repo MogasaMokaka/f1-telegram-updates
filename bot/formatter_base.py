@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -59,6 +60,63 @@ TEAM_SHORT_NAMES: dict[str, str] = {
 
 PODIUM_MEDALS = ("🥇", "🥈", "🥉")
 DNF_POSITION_CODES = {"R", "D", "E", "W", "F", "N"}
+_FINISHED_LAP_RE = re.compile(r"^\+\d+\s+laps?$", re.IGNORECASE)
+_NON_START_STATUSES = {"did not start", "withdrew", "illness"}
+
+
+def is_finished_status(status: str) -> bool:
+    """True when Jolpica status means the car finished (Finished, Lapped, +N Lap(s))."""
+    s = status.strip()
+    if not s:
+        return False
+    sl = s.lower()
+    if sl in ("finished", "lapped"):
+        return True
+    return bool(_FINISHED_LAP_RE.match(s))
+
+
+def classify_dnf(item: dict[str, Any]) -> tuple[bool, bool]:
+    """Return (is_dnf, is_classified_retirement) for a Jolpica or archive race result row.
+
+    Counts a DNF when status is NOT Finished / Lapped / +N Lap(s) (excluding DNS/WD/DSQ),
+    whether classified (numeric positionText) or not.
+    """
+    pos_text = str(item.get("positionText") or item.get("position_text") or "").strip().upper()
+    status = str(item.get("status") or "").strip()
+    sl = status.lower()
+
+    if pos_text in ("W", "D", "E", "F") or sl in _NON_START_STATUSES or sl == "disqualified":
+        return False, False
+
+    if status:
+        if is_finished_status(status):
+            return False, False
+        return True, pos_text.isdigit()
+
+    if pos_text in DNF_POSITION_CODES:
+        return True, False
+    return False, False
+
+
+def is_dnf_result(item: dict[str, Any]) -> bool:
+    """True if the result row is a retirement/DNF (whether classified or not)."""
+    return classify_dnf(item)[0]
+
+
+def is_classified_finish(item: dict[str, Any]) -> bool:
+    """True if the driver finished the race (not DNF, DNS, DSQ, or classified retirement)."""
+    pos_text = str(item.get("positionText") or item.get("position_text") or "").strip().upper()
+    status = str(item.get("status") or "").strip()
+    sl = status.lower()
+    if pos_text in DNF_POSITION_CODES or sl in _NON_START_STATUSES or sl == "disqualified":
+        return False
+    if status:
+        return is_finished_status(status)
+    if pos_text:
+        return pos_text.isdigit()
+    pos_raw = str(item.get("position") or "").strip()
+    return pos_raw.isdigit()
+
 
 # Public Telegram animated sticker set: AnimatedEmojies ("Animated Emoji")
 STICKER_SET_NAME = "AnimatedEmojies"
@@ -395,9 +453,11 @@ def _format_result_status(result: dict[str, Any], winner_laps: int | None) -> st
 def _compute_movers(
     results: list[dict[str, Any]],
 ) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
-    """Compute top 3 gainers and top 3 losers (grid vs finish position)."""
+    """Compute top 3 gainers and top 3 losers (grid vs finish position, finishers only)."""
     deltas: list[tuple[str, int]] = []
     for item in results:
+        if not is_classified_finish(item):
+            continue
         grid_raw = str(item.get("grid") or "").strip()
         pos_raw = str(item.get("position") or "").strip()
         if not grid_raw.isdigit() or not pos_raw.isdigit():
