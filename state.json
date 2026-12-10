@@ -65,7 +65,9 @@
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_notes_-_pirelli_preview.pdf",
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_visa.pdf",
     "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf",
-    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf"
+    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf",
+    "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62_.pdf",
+    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62_.pdf"
   ],
   "last_race": {
     "season": "2026",
@@ -80,7 +82,7 @@
   "calendar_hash": "8e13b2379b585ca6ca99f76c6837c8478f10b869cd1d622437a4eedd51c0f432",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-10T18:10:51Z",
+  "last_run": "2026-12-10T22:30:42Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -92,7 +94,7 @@
   "pinned_standings_message_id": 351,
   "previous_season_pinned_standings_id": null,
   "fia_summons_threads": {
-    "abu dhabi|car:1": 355
+    "abu dhabi|car:1": 371
   },
   "session_status_messages": {},
   "posted_practices": [],
@@ -133,7 +135,11 @@
     363,
     364,
     367,
-    368
+    368,
+    371,
+    372,
+    373,
+    374
   ],
   "error_alert_timestamps": {},
   "source_status": {
@@ -151,23 +157,23 @@
     }
   },
   "health_stats": {
-    "runs": 6,
-    "posts_silent": 5,
+    "runs": 7,
+    "posts_silent": 9,
     "posts_loud": 1
   },
   "last_health_post_date": null,
   "active_polls": {},
   "posted_charts": [],
   "posted_teammate_battles": [],
-  "last_channel_description": "\ud83c\udfce F1 Updates \u00b7 Next: Bahrain GP (Sprint) in 92d \u00b7 Leader: ANT 442 pts",
+  "last_channel_description": "\ud83c\udfce F1 Updates \u00b7 Next: Bahrain GP (Sprint) in 91d \u00b7 Leader: ANT 442 pts",
   "description_permission_missing": false,
   "penalty_points": {},
   "last_penalty_summary_month": null,
   "source_last_checked": {
-    "calendar": "2026-12-10T18:10:51Z",
+    "calendar": "2026-12-10T22:30:42Z",
     "jolpica": "2026-12-10T17:10:38Z",
-    "fia": "2026-12-10T18:10:51Z",
-    "youtube": "2026-12-10T18:10:51Z"
+    "fia": "2026-12-10T22:30:42Z",
+    "youtube": "2026-12-10T22:30:42Z"
   },
   "cached_active_calendar": {
     "season": "2027",
@@ -769,7 +775,9 @@
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_notes_-_pirelli_preview.pdf": "2026-12-09T17:08:42Z",
     "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_visa.pdf": "2026-12-09T17:08:42Z",
     "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf": "2026-12-09T19:00:20Z",
-    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf": "2026-12-09T19:00:20Z"
+    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf": "2026-12-09T19:00:20Z",
+    "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62_.pdf": "2026-12-10T22:30:42Z",
+    "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62_.pdf": "2026-12-10T22:30:42Z"
   },
   "youtube_video_timestamps": {
     "gpgHGEl2lOA": "2026-12-09T17:08:42Z",

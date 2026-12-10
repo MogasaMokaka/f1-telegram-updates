@@ -1,4 +1,5 @@
 {
+  "season": "2026",
   "grand_prix": "Abu Dhabi Grand Prix",
   "documents": [
     {
@@ -6,7 +7,7 @@
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "66",
       "published": "09.12.26 11:45 CET",
-      "pdf_url": "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf",
+      "pdf_url": "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62_.pdf",
       "category": "summons",
       "session": "Weekend",
       "one_line_decision": "Stewards' summons",
@@ -19,7 +20,7 @@
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "65",
       "published": "09.12.26 11:30 CET",
-      "pdf_url": "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf",
+      "pdf_url": "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62_.pdf",
       "category": "summons",
       "session": "Weekend",
       "one_line_decision": "Stewards' summons",
@@ -544,7 +545,6 @@
       ]
     }
   ],
-  "updated_at": "2026-12-10T05:57:57Z",
-  "version": "b07e94da978ec38f",
-  "season": "2026"
+  "updated_at": "2026-12-10T22:30:42Z",
+  "version": "ae0524ead4b0d87b"
 }
