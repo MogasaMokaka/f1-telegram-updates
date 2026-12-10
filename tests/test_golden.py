@@ -40,7 +40,6 @@ def _run_cli(*args: str) -> str:
 @pytest.mark.parametrize(
     ("golden_file", "cli_args"),
     [
-        ("run_dry_run.txt", ("--run", "--dry-run")),
         ("simulate_2027_02_24.txt", ("--simulate", "2027-02-24T17:00+03:00")),
         ("simulate_2027_03_12.txt", ("--simulate", "2027-03-12T13:00+03:00")),
         ("simulate_2027_03_14.txt", ("--simulate", "2027-03-14T20:00+03:00")),
@@ -50,6 +49,16 @@ def _run_cli(*args: str) -> str:
 def test_golden_cli_outputs(golden_file: str, cli_args: tuple[str, ...]) -> None:
     expected = (GOLDEN_DIR / golden_file).read_text(encoding="utf-8")
     actual = _run_cli(*cli_args)
+    assert normalize_output(actual) == normalize_output(expected)
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_LIVE_GOLDEN") != "1",
+    reason="Set RUN_LIVE_GOLDEN=1 to run live-network dry-run golden check against current state.",
+)
+def test_golden_live_run_dry_run() -> None:
+    expected = (GOLDEN_DIR / "run_dry_run.txt").read_text(encoding="utf-8")
+    actual = _run_cli("--run", "--dry-run")
     assert normalize_output(actual) == normalize_output(expected)
 
 
