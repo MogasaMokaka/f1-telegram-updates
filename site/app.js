@@ -4,6 +4,7 @@ import {
   classifyDnfRow,
   computeDriverH2H,
   diffManifestVersions,
+  mixSolidHex,
   resolveRolloverState,
   selectSeasonData,
 } from "./h2h.js";
@@ -193,22 +194,40 @@ function hexToRgba(hex, alpha) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
+function resolveSolidThemeBg() {
+  if (tg?.themeParams?.bg_color && /^#[0-9a-f]{3,6}$/i.test(tg.themeParams.bg_color)) {
+    return tg.themeParams.bg_color;
+  }
+  try {
+    const computed = getComputedStyle(document.body).backgroundColor;
+    if (computed && computed !== "transparent" && !computed.startsWith("rgba(0, 0, 0, 0)")) {
+      return computed;
+    }
+  } catch {
+    // ignore
+  }
+  const isLight =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: light)").matches;
+  return isLight ? "#f4f6f8" : "#0d1117";
+}
+
 function applyThemeHeaderAndBottomBar() {
   const favTeamHex = TEAM_COLORS[state.settings.favTeam] || "";
+  const baseBg = resolveSolidThemeBg();
   const root = document.documentElement.style;
   if (favTeamHex) {
+    const solidHeaderHex = mixSolidHex(favTeamHex, baseBg, 0.15);
     root.setProperty("--team-accent", favTeamHex);
     root.setProperty("--accent", favTeamHex);
     root.setProperty("--fav-bg", hexToRgba(favTeamHex, 0.16) || "rgba(225, 6, 0, 0.14)");
-    root.setProperty(
-      "--header-bg",
-      `linear-gradient(180deg, ${hexToRgba(favTeamHex, 0.22)} 0%, var(--bg) 100%)`
-    );
+    root.setProperty("--header-bg", solidHeaderHex);
   } else {
+    const solidBaseHex = mixSolidHex(baseBg, baseBg, 0);
     root.removeProperty("--team-accent");
     root.removeProperty("--accent");
     root.removeProperty("--fav-bg");
-    root.removeProperty("--header-bg");
+    root.setProperty("--header-bg", solidBaseHex);
   }
 
   if (!tg) return;
@@ -235,13 +254,29 @@ async function initTelegramSdk() {
   }
   window.addEventListener("resize", syncChromeHeight);
 
+  if (typeof window.matchMedia === "function") {
+    window
+      .matchMedia("(prefers-color-scheme: light)")
+      .addEventListener?.("change", applyThemeHeaderAndBottomBar);
+  }
+
   if (!tg) {
+    applyThemeHeaderAndBottomBar();
     updateFullscreenButton();
     syncChromeHeight();
     return;
   }
   tg.ready();
   tg.expand();
+  tg.onEvent?.("themeChanged", applyThemeHeaderAndBottomBar);
+  tg.onEvent?.("shareMessageSent", () => {
+    settlePendingShare({ ok: true, cancelled: false, error: null });
+  });
+  tg.onEvent?.("shareMessageFailed", (ev) => {
+    const errCode = String(ev?.error || "UNKNOWN_ERROR");
+    const cancelled = /DECLINED|CANCEL/i.test(errCode);
+    settlePendingShare({ ok: false, cancelled, error: errCode });
+  });
 
   if (tg.isVersionAtLeast?.("7.7") && typeof tg.disableVerticalSwipes === "function") {
     tg.disableVerticalSwipes();
@@ -357,9 +392,94 @@ function formatAgeLabel() {
 }
 
 // --- Share, Story, Download ---
+let pendingShareResolver = null;
+let pendingShareTimer = null;
+
+function settlePendingShare(outcome) {
+  if (pendingShareTimer) {
+    clearTimeout(pendingShareTimer);
+    pendingShareTimer = null;
+  }
+  const resolve = pendingShareResolver;
+  pendingShareResolver = null;
+  if (resolve) resolve(outcome);
+}
+
+async function requestFreshPreparedId(kind, extraPayload = {}) {
+  const reqInit = {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Telegram-Init-Data": tg.initData,
+    },
+    body: JSON.stringify({
+      kind,
+      ...extraPayload,
+      nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    }),
+  };
+
+  let res;
+  try {
+    res = await fetch(`${WORKER_API_BASE}/api/share`, reqInit);
+  } catch {
+    await new Promise((r) => setTimeout(r, 250));
+    res = await fetch(`${WORKER_API_BASE}/api/share`, reqInit);
+  }
+
+  let json = {};
+  try {
+    json = await res.json();
+  } catch {
+    json = {};
+  }
+  if (!res.ok || !json.ok || !json.id) {
+    return { ok: false, id: null, error: json.error || `HTTP ${res.status}` };
+  }
+  return { ok: true, id: String(json.id), error: null };
+}
+
+function openTelegramShareSheet(preparedId, timeoutMs = 15_000) {
+  return new Promise((resolve) => {
+    settlePendingShare({ ok: false, cancelled: true, error: "SUPERSEDED" });
+    pendingShareResolver = resolve;
+    pendingShareTimer = setTimeout(() => {
+      settlePendingShare({ ok: false, cancelled: false, error: "SHARE_TIMEOUT" });
+    }, timeoutMs);
+
+    try {
+      tg.shareMessage(preparedId, (sent) => {
+        if (pendingShareResolver === resolve) {
+          if (sent) {
+            settlePendingShare({ ok: true, cancelled: false, error: null });
+          } else {
+            // Wait briefly for shareMessageFailed event to deliver the specific error code
+            setTimeout(() => {
+              if (pendingShareResolver === resolve) {
+                settlePendingShare({ ok: false, cancelled: false, error: "SHARE_FAILED" });
+              }
+            }, 120);
+          }
+        }
+      });
+    } catch (err) {
+      settlePendingShare({
+        ok: false,
+        cancelled: false,
+        error: err instanceof Error ? err.message : String(err || "SHARE_THROW"),
+      });
+    }
+  });
+}
+
 async function shareCurrentTab(kind, extraPayload = {}) {
   if (!tg?.initData) {
     showToast("Open inside Telegram to share.");
+    return;
+  }
+  if (!tg.isVersionAtLeast?.("8.0") || typeof tg.shareMessage !== "function") {
+    showToast("Update Telegram to share prepared cards.");
     return;
   }
   if (state.shareInFlight) return;
@@ -367,49 +487,36 @@ async function shareCurrentTab(kind, extraPayload = {}) {
   const btn = tg.MainButton;
   btn?.showProgress?.();
   try {
-    const reqInit = {
-      method: "POST",
-      cache: "no-store",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Telegram-Init-Data": tg.initData,
-      },
-      body: JSON.stringify({ kind, ...extraPayload }),
-    };
-
-    // Retry once on transient mobile WebView keep-alive socket drops after native share sheets
-    let res;
-    try {
-      res = await fetch(`${WORKER_API_BASE}/api/share`, reqInit);
-    } catch {
-      await new Promise((r) => setTimeout(r, 250));
-      res = await fetch(`${WORKER_API_BASE}/api/share`, reqInit);
-    }
-
-    let json = {};
-    try {
-      json = await res.json();
-    } catch {
-      json = {};
-    }
-    if (!res.ok || !json.ok || !json.id) {
-      showToast(json.error || `Could not prepare share (HTTP ${res.status}).`);
-      return;
-    }
-    if (tg.isVersionAtLeast?.("8.0") && typeof tg.shareMessage === "function") {
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let prep;
       try {
-        tg.shareMessage(json.id, (sent) => {
-          if (sent) hapticSuccess();
-        });
+        prep = await requestFreshPreparedId(kind, extraPayload);
       } catch {
-        showToast("Could not open Telegram share sheet.");
+        showToast("Network error preparing share.");
+        return;
       }
-    } else {
-      showToast("Update Telegram to share prepared cards.");
+      if (!prep.ok || !prep.id) {
+        showToast(prep.error || "Could not prepare share.");
+        return;
+      }
+
+      const outcome = await openTelegramShareSheet(prep.id);
+      if (outcome.ok) {
+        hapticSuccess();
+        return;
+      }
+      if (outcome.cancelled) {
+        return;
+      }
+      lastError = outcome.error || "UNKNOWN_ERROR";
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
     }
-  } catch {
-    showToast("Network error preparing share.");
+    showToast(`Share failed: ${lastError}`);
   } finally {
+    settlePendingShare({ ok: false, cancelled: true, error: "CLEANUP" });
     state.shareInFlight = false;
     btn?.hideProgress?.();
   }
@@ -506,14 +613,22 @@ function downloadResource(url, fileName) {
 
 function shareChartToStory(chart) {
   if (!chart) return;
+  if (state.shareInFlight) return;
   const absUrl = new URL(`./${chart.file}`, window.location.href).href;
   if (tg?.isVersionAtLeast?.("7.8") && typeof tg.shareToStory === "function") {
-    const params = { text: `🏎 ${chart.title}` };
-    if (tg.initDataUnsafe?.user?.is_premium) {
-      params.widget_link = { url: MINI_APP_LINK, name: "F1 Dashboard" };
+    state.shareInFlight = true;
+    try {
+      const params = { text: `🏎 ${chart.title}` };
+      if (tg.initDataUnsafe?.user?.is_premium) {
+        params.widget_link = { url: MINI_APP_LINK, name: "F1 Dashboard" };
+      }
+      tg.shareToStory(absUrl, params);
+      hapticSuccess();
+    } catch (err) {
+      showToast(`Story share failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      state.shareInFlight = false;
     }
-    tg.shareToStory(absUrl, params);
-    hapticSuccess();
   } else {
     showToast("Story sharing requires Telegram 7.8+.");
   }

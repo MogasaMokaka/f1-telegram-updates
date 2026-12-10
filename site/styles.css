@@ -6,6 +6,7 @@
   --accent: var(--tg-theme-button-color, #e10600);
   --accent-text: var(--tg-theme-button-text-color, #ffffff);
   --border: rgba(139, 148, 158, 0.22);
+  --border-solid: #2b313a;
   --radius: 12px;
   --safe-top: 0px;
   --safe-bottom: 0px;
@@ -27,6 +28,7 @@
     --accent: var(--tg-theme-button-color, #e10600);
     --accent-text: var(--tg-theme-button-text-color, #ffffff);
     --border: rgba(17, 24, 39, 0.1);
+    --border-solid: #d1d5db;
   }
 }
 
@@ -58,12 +60,13 @@ body {
   left: 0;
   right: 0;
   z-index: 40;
-  background: var(--header-bg);
+  background-color: var(--header-bg);
+  opacity: 1;
   padding-top: var(--safe-top);
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
   border-top: 3px solid var(--team-accent);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-solid);
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
@@ -125,9 +128,11 @@ body {
   justify-content: center;
 }
 
-/* Tab bar with right-edge scroll fade indicator */
+/* Tab bar with right-edge scroll fade indicator (100% opaque background) */
 .tab-bar-wrap {
   position: relative;
+  background-color: var(--header-bg);
+  opacity: 1;
 }
 
 .tab-bar-wrap::after {
@@ -138,7 +143,7 @@ body {
   bottom: 0;
   width: 34px;
   pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--bg) 85%);
+  background: linear-gradient(to right, transparent, var(--header-bg) 85%);
 }
 
 .tab-bar {
@@ -146,6 +151,8 @@ body {
   gap: 6px;
   overflow-x: auto;
   padding: 6px 32px 8px 12px;
+  background-color: var(--header-bg);
+  opacity: 1;
   scrollbar-width: none;
 }
 
@@ -327,7 +334,8 @@ td {
 thead th {
   position: sticky;
   top: 0;
-  background: var(--bg-sec);
+  background-color: var(--bg-sec);
+  opacity: 1;
   z-index: 5;
   font-size: 11px;
   text-transform: uppercase;

@@ -10,6 +10,7 @@ import {
   computeDriverH2H,
   diffManifestVersions,
   isFinishedRow,
+  mixSolidHex,
   resolveRolloverState,
   selectSeasonData,
 } from "../../site/h2h.js";
@@ -182,4 +183,14 @@ test("diffManifestVersions only re-downloads files whose version changed or are 
     loaded
   );
   assert.deepEqual(toFetch, ["next.json", "calendar.json"]);
+});
+
+test("mixSolidHex produces a 100% opaque 6-digit hex color", () => {
+  const darkFerrari = mixSolidHex("#E8002D", "#0d1117", 0.15);
+  assert.match(darkFerrari, /^#[0-9a-f]{6}$/i);
+  assert.notEqual(darkFerrari.toLowerCase(), "#0d1117");
+
+  const lightFerrari = mixSolidHex("#E8002D", "#f4f6f8", 0.15);
+  assert.match(lightFerrari, /^#[0-9a-f]{6}$/i);
+  assert.notEqual(lightFerrari.toLowerCase(), "#f4f6f8");
 });

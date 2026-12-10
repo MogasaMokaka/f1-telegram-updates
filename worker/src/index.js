@@ -161,7 +161,11 @@ async function handleApiShare(request, env, { fetchImpl = fetch, nowMs = Date.no
         cors
       );
     }
-    return jsonResponse({ ok: true, id: tgJson.result.id }, 200, cors);
+    return jsonResponse(
+      { ok: true, id: tgJson.result.id },
+      200,
+      { ...cors, "Cache-Control": "no-store" }
+    );
   } catch (err) {
     console.error("handleApiShare error:", err);
     return jsonResponse(

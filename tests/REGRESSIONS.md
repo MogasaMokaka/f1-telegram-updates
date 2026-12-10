@@ -1,0 +1,19 @@
+# Mini App & Bot Regression Ledger
+
+Every UI or sync bug fixed is logged here with the exact automated test that guards against it.
+CI runs `tests/test_regressions_ledger.py`, which parses this table and fails if any listed test is removed or renamed.
+
+| # | Bug Fixed | Guarding Test |
+| :---: | :--- | :--- |
+| 1 | Fullscreen safe-area top-bar content bleed | `tests/test_ui_miniapp.py::test_miniapp_full_qa_portrait_and_landscape` |
+| 2 | Last row hidden behind bottom MainButton | `tests/test_ui_miniapp.py::test_miniapp_full_qa_portrait_and_landscape` |
+| 3 | Channel vs Mini App TBC mismatch (Pages deploy skipped + manifest sync) | `tests/test_phase6g.py::test_snapshot_produces_identical_data_for_channel_and_site` |
+| 4 | Manifest content-hash version bump on calendar/data change | `tests/test_phase6g.py::test_manifest_versions_change_when_content_changes` |
+| 5 | 2027 Stats & Standings season leak (falling back to 2026) | `worker/test/h2h.test.js::selectSeasonData NEVER falls back to another season's data` |
+| 6 | 2027 Charts & FIA season leaks (showing 2026 charts/docs) | `tests/test_phase6h.py::test_per_season_charts_fia_season_and_antonelli_dnf` |
+| 7 | 2027 Bahrain race polluting 2026 archived files | `tests/test_phase6h.py::test_2027_bahrain_simulation_lands_in_2027_only_and_keeps_2026_untouched` |
+| 8 | Favourite team header accent not applying in fullscreen | `tests/test_ui_miniapp.py::test_miniapp_full_qa_portrait_and_landscape` |
+| 9 | Share transient network error / missing CORS on Worker error | `tests/test_ui_miniapp.py::test_share_recovers_from_transient_network_drop` |
+| 10 | Worker `/api/share` CORS on error & rich card table (no `<pre>`) | `worker/test/commands.test.js::/api/share returns CORS headers even when upstream throws and sends rich_message (not <pre>)` |
+| 11 | Header see-through while scrolling (rgba gradient transparency) | `tests/test_ui_miniapp.py::test_header_opacity_all_teams_light_and_dark_and_scroll_screenshot` |
+| 12 | Second share without closing app failing (`shareMessageSent`/`Failed` + fresh ID) | `tests/test_ui_miniapp.py::test_multi_share_without_closing_app` |

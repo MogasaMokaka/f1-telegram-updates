@@ -20,19 +20,26 @@ TELEGRAM_MOCK_JS = """
   const cloudStore = new Map();
   const deviceStore = new Map();
   const listeners = new Map();
+  const usedShareIds = new Set();
   let mainBtnClick = null;
   let backBtnClick = null;
+
+  function emitEvent(name, payload) {
+    (listeners.get(name) || []).forEach((fn) => fn(payload));
+  }
 
   window.__tgCalls = {
     headerColors: [],
     bottomBarColors: [],
     sharedIds: [],
+    failedEvents: [],
+    failNextShareError: null,
     mainBtnVisible: false,
     mainBtnText: "",
     backBtnVisible: false,
     triggerMainButton() { if (mainBtnClick) mainBtnClick(); },
     triggerBackButton() { if (backBtnClick) backBtnClick(); },
-    triggerEvent(name) { (listeners.get(name) || []).forEach((fn) => fn()); },
+    triggerEvent(name, payload) { emitEvent(name, payload); },
   };
 
   window.Telegram = {
@@ -65,8 +72,30 @@ TELEGRAM_MOCK_JS = """
       setHeaderColor(c) { window.__tgCalls.headerColors.push(c); },
       setBottomBarColor(c) { window.__tgCalls.bottomBarColors.push(c); },
       shareMessage(id, cb) {
-        window.__tgCalls.sharedIds.push(id);
-        if (cb) cb(true);
+        if (usedShareIds.has(id)) {
+          window.__tgCalls.failedEvents.push({ id, error: "MESSAGE_EXPIRED" });
+          setTimeout(() => {
+            if (cb) cb(false);
+            emitEvent("shareMessageFailed", { error: "MESSAGE_EXPIRED" });
+          }, 15);
+          return;
+        }
+        if (window.__tgCalls.failNextShareError) {
+          const err = window.__tgCalls.failNextShareError;
+          window.__tgCalls.failNextShareError = null;
+          window.__tgCalls.failedEvents.push({ id, error: err });
+          setTimeout(() => {
+            if (cb) cb(false);
+            emitEvent("shareMessageFailed", { error: err });
+          }, 15);
+          return;
+        }
+        usedShareIds.add(id);
+        setTimeout(() => {
+          window.__tgCalls.sharedIds.push(id);
+          if (cb) cb(true);
+          emitEvent("shareMessageSent");
+        }, 15);
       },
       HapticFeedback: {
         selectionChanged() {},
@@ -343,4 +372,163 @@ def test_share_recovers_from_transient_network_drop(site_url: str) -> None:
         page.evaluate("window.__tgCalls.triggerMainButton()")
         page.wait_for_function("window.__tgCalls.sharedIds.length === 1")
         assert len(share_reqs) == 1
+        browser.close()
+
+
+def test_header_opacity_all_teams_light_and_dark_and_scroll_screenshot(site_url: str) -> None:
+    """Header, tab bar, and sticky headers must be 100% opaque (alpha=1) with 0 scroll bleed."""
+    from io import BytesIO
+
+    from PIL import Image, ImageChops
+
+    baseline_path = Path(__file__).resolve().parent / "golden" / "header_ferrari_dark.png"
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for scheme, bg_hex in (("dark", "#0d1117"), ("light", "#f4f6f8")):
+            context = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                color_scheme=scheme,
+            )
+            page = context.new_page()
+            share_reqs: list[dict[str, Any]] = []
+            errors = _setup_page(page, share_requests=share_reqs)
+
+            page.goto(f"{site_url}/index.html", wait_until="networkidle")
+            page.wait_for_selector("text=No races yet in 2027")
+            page.evaluate(
+                f"""() => {{
+                  window.Telegram.WebApp.themeParams.bg_color = "{bg_hex}";
+                  window.__tgCalls.triggerEvent('themeChanged');
+                }}"""
+            )
+            page.click("[data-standings-season='2026']")
+            page.wait_for_selector("text=Andrea Kimi Antonelli")
+
+            # Collect all team options from Settings
+            page.click("#btn-settings")
+            page.wait_for_selector("#set-team")
+            team_values = page.eval_on_selector_all(
+                "#set-team option", "opts => opts.map(o => o.value)"
+            )
+            assert "" in team_values and "Ferrari" in team_values
+
+            for team in team_values:
+                page.select_option("#set-team", team)
+                page.click("[data-tab='standings']")
+                page.wait_for_selector("thead th")
+
+                opacity_check = page.evaluate(
+                    """() => {
+                      const parseAlpha = (c) => {
+                        const re = /^rgba\\([^,]+,[^,]+,[^,]+,\\s*([\\d.]+)\\)/i;
+                        const m = String(c || '').match(re);
+                        if (m) return parseFloat(m[1]);
+                        return String(c || '').startsWith('rgb(') ? 1.0 : 0.0;
+                      };
+                      const inspect = (sel) => {
+                        const el = document.querySelector(sel);
+                        const cs = getComputedStyle(el);
+                        return {
+                          bg: cs.backgroundColor,
+                          bgImg: cs.backgroundImage,
+                          alpha: parseAlpha(cs.backgroundColor),
+                          opacity: parseFloat(cs.opacity),
+                        };
+                      };
+                      return {
+                        header: inspect('#top-chrome'),
+                        tabBar: inspect('#tab-bar'),
+                        stickyTh: inspect('thead th'),
+                      };
+                    }"""
+                )
+                for part_name, info in opacity_check.items():
+                    assert info["alpha"] == 1.0, f"{scheme}/{team}/{part_name} alpha != 1: {info}"
+                    assert info["opacity"] == 1.0, f"{scheme}/{team}/{part_name} opacity != 1"
+                    assert info["bgImg"] == "none", f"{scheme}/{team}/{part_name} has bg image"
+
+                if scheme == "dark" and team == "Ferrari":
+                    # Wait for 200ms background-color CSS transition to settle before comparing
+                    page.wait_for_timeout(260)
+                    # Screenshot test: scroll Standings so rows sit directly behind #top-chrome
+                    page.evaluate("window.scrollTo(0, 0)")
+                    page.wait_for_timeout(50)
+                    shot_top = page.locator("#top-chrome").screenshot()
+
+                    page.evaluate("window.scrollTo(0, 260)")
+                    page.wait_for_timeout(50)
+                    shot_scrolled = page.locator("#top-chrome").screenshot()
+
+                    img_top = Image.open(BytesIO(shot_top)).convert("RGB")
+                    img_scrolled = Image.open(BytesIO(shot_scrolled)).convert("RGB")
+                    # Exclude 1px sub-pixel clip rounding below #top-chrome's bottom edge
+                    inner_box = (0, 0, img_top.width, img_top.height - 1)
+                    diff = ImageChops.difference(
+                        img_top.crop(inner_box), img_scrolled.crop(inner_box)
+                    )
+                    assert diff.getbbox() is None, (
+                        "Header pixels changed when scrolling — content bled through header!"
+                    )
+
+                    if baseline_path.exists():
+                        base_img = Image.open(baseline_path).convert("RGB")
+                        assert img_scrolled.size == base_img.size
+                        # Check solid opaque header color in top safe-area band (y=20)
+                        px = img_scrolled.getpixel((img_scrolled.width // 2, 20))
+                        base_px = base_img.getpixel((base_img.width // 2, 20))
+                        assert px == base_px, f"Header safe-area RGB {px} != baseline {base_px}"
+
+                page.click("#btn-settings")
+                page.wait_for_selector("#set-team")
+
+            assert errors == [], f"Unexpected errors in {scheme} mode: {errors}"
+            context.close()
+        browser.close()
+
+
+def test_multi_share_without_closing_app(site_url: str) -> None:
+    """3 shares in a row on Standings + 2 on Results without closing app, plus retry on failure."""
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        share_reqs: list[dict[str, Any]] = []
+        errors = _setup_page(page, share_requests=share_reqs)
+
+        page.goto(f"{site_url}/index.html", wait_until="networkidle")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-standings-season='2026']")
+        page.wait_for_selector("text=Andrea Kimi Antonelli")
+
+        # 3 shares in a row on Standings (2nd tap simulates shareMessageFailed -> auto-retry!)
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 1")
+
+        page.evaluate("window.__tgCalls.failNextShareError = 'MESSAGE_EXPIRED'")
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 2")
+
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 3")
+
+        # Switch to Results -> 2026 R7 Barcelona -> 2 shares in a row without reload
+        page.click("[data-tab='results']")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-archive-season='2026']")
+        page.wait_for_selector("[data-open-round='2026:7']")
+        page.click("[data-open-round='2026:7']")
+        page.wait_for_selector("text=DNF (cl.)")
+
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 4")
+
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 5")
+
+        shared_ids = page.evaluate("window.__tgCalls.sharedIds")
+        assert len(shared_ids) == 5
+        assert len(set(shared_ids)) == 5, f"Prepared IDs were reused: {shared_ids}"
+        # 5 succeeded + 1 retry after simulated MESSAGE_EXPIRED = 6 fresh /api/share calls
+        assert len(share_reqs) == 6
+        assert errors == [], f"Unexpected errors: {errors}"
         browser.close()

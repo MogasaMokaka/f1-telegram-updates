@@ -280,3 +280,42 @@ export function diffManifestVersions(
   }
   return toFetch;
 }
+
+/**
+ * Parse a CSS hex (#rrggbb / #rgb) or rgb(r, g, b) string into [r, g, b] ints.
+ */
+export function parseSolidColor(colorStr) {
+  const s = String(colorStr || "").trim();
+  const hex6 = s.match(/^#([0-9a-f]{6})$/i);
+  if (hex6) {
+    const n = parseInt(hex6[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const hex3 = s.match(/^#([0-9a-f]{3})$/i);
+  if (hex3) {
+    return [
+      parseInt(hex3[1][0] + hex3[1][0], 16),
+      parseInt(hex3[1][1] + hex3[1][1], 16),
+      parseInt(hex3[1][2] + hex3[1][2], 16),
+    ];
+  }
+  const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) {
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  }
+  return null;
+}
+
+/**
+ * Blend two solid colors into a 100% opaque #RRGGBB hex string (no alpha/transparency).
+ * Example: mixSolidHex("#E8002D", "#0d1117", 0.15) -> 15% team + 85% bg.
+ */
+export function mixSolidHex(fgColor, bgColor, fgRatio = 0.15) {
+  const fg = parseSolidColor(fgColor);
+  const bg = parseSolidColor(bgColor);
+  if (!fg || !bg) return bg ? `#${bg.map((v) => v.toString(16).padStart(2, "0")).join("")}` : "#0d1117";
+  const r = Math.min(1, Math.max(0, Number(fgRatio)));
+  const mix = (a, b) => Math.round(a * r + b * (1 - r));
+  const out = [mix(fg[0], bg[0]), mix(fg[1], bg[1]), mix(fg[2], bg[2])];
+  return `#${out.map((v) => Math.min(255, Math.max(0, v)).toString(16).padStart(2, "0")).join("")}`;
+}
