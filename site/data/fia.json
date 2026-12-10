@@ -15,7 +15,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 1 (Lando Norris) - Right of Review (Document 62)",
+      "title": "Summons - Car 1 - Right of Review (Document 62)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "65",
       "published": "09.12.26 11:30 CET",
@@ -54,7 +54,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 1 (Lando Norris) - Leaving the track and gaining an advantage",
+      "title": "Infringement - Car 1 - Leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "62",
       "published": "06.12.26 18:35 CET",
@@ -93,105 +93,105 @@
       "driver_rows": [
         [
           "#30",
-          "Liam Lawson",
+          "Liam",
           "—",
           "—",
           "1:31.134"
         ],
         [
           "#3",
-          "Max Verstappen",
+          "Max",
           "—",
           "—",
           "1:29.220"
         ],
         [
           "#23",
-          "Alexander Albon",
+          "Alexander",
           "—",
           "—",
           "1:51.165"
         ],
         [
           "#55",
-          "Carlos Sainz",
+          "Carlos",
           "—",
           "—",
           "1:49.903"
         ],
         [
           "#5",
-          "Gabriel Bortoleto",
+          "Gabriel",
           "—",
           "—",
           "1:49.382"
         ],
         [
           "#16",
-          "Charles Leclerc",
+          "Charles",
           "—",
           "—",
           "1:30.547"
         ],
         [
           "#1",
-          "Lando Norris",
+          "Lando",
           "—",
           "—",
           "1:30.191"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance",
           "—",
           "—",
           "1:32.032"
         ],
         [
           "#44",
-          "Lewis Hamilton",
+          "Lewis",
           "—",
           "—",
           "1:30.153"
         ],
         [
           "#16",
-          "Charles Leclerc",
+          "Charles",
           "—",
           "—",
           "1:30.280"
         ],
         [
           "#44",
-          "Lewis Hamilton",
+          "Lewis",
           "—",
           "—",
           "1:29.428"
         ],
         [
           "#87",
-          "Oliver Bearman",
+          "Oliver",
           "—",
           "—",
           "1:31.526"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance",
           "—",
           "—",
           "1:32.144"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance",
           "—",
           "—",
           "1:32.157"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance",
           "—",
           "—",
           "1:33.429"
@@ -199,7 +199,7 @@
       ]
     },
     {
-      "title": "Decision - Car 51 (Rafael Camara) - Alleged failing to follow Race Directors Instructions - Practice Starts",
+      "title": "Decision - Car 51 - Alleged failing to follow Race Directors Instructions - Practice Starts",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "60",
       "published": "06.12.26 18:22 CET",
@@ -233,7 +233,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 63 (George Russell) - Leaving the track and gaining an advantage by Car 1 (Lando Norris)",
+      "title": "Summons - Car 63 - Leaving the track and gaining an advantage by Car 1",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "58",
       "published": "06.12.26 16:02 CET",
@@ -249,7 +249,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 1 (Lando Norris) - Leaving the track and gaining an advantage",
+      "title": "Summons - Car 1 - Leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "57",
       "published": "06.12.26 16:02 CET",
@@ -278,7 +278,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 51 (Rafael Camara) - Failing to follow Race Directors Instructions - Practice Start",
+      "title": "Summons - Car 51 - Failing to follow Race Directors Instructions - Practice Start",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "55",
       "published": "06.12.26 15:40 CET",
@@ -294,7 +294,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 23 (Alexander Albon) - Leaving the track multiple times",
+      "title": "Infringement - Car 23 - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "53",
       "published": "06.12.26 15:40 CET",
@@ -315,7 +315,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 30 (Liam Lawson) - Leaving the track multiple times",
+      "title": "Infringement - Car 30 - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "52",
       "published": "06.12.26 15:40 CET",
@@ -336,7 +336,7 @@
       "driver_rows": []
     },
     {
-      "title": "Decision - Car 6 (Isack Hadjar) - Alleged leaving the track and gaining an advantage",
+      "title": "Decision - Car 6 - Alleged leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "51",
       "published": "06.12.26 15:17 CET",
@@ -357,7 +357,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 18 (Lance Stroll) - Leaving the track multiple times",
+      "title": "Infringement - Car 18 - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "50",
       "published": "06.12.26 15:17 CET",
@@ -378,7 +378,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 10 (Pierre Gasly) - Causing a collision with Car 41 (Arvid Lindblad)",
+      "title": "Infringement - Car 10 - Causing a collision with Car 41",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "49",
       "published": "06.12.26 14:40 CET",
@@ -508,35 +508,35 @@
       "driver_rows": [
         [
           "#18",
-          "Lance Stroll",
+          "Lance",
           "—",
           "—",
           "1:29.441"
         ],
         [
           "#51",
-          "Rafael Camara",
+          "Rafael",
           "—",
           "—",
           "1:26.864"
         ],
         [
           "#12",
-          "Andrea Kimi Antonelli",
+          "Kimi",
           "—",
           "—",
           "1:24.940"
         ],
         [
           "#27",
-          "Nico Hülkenberg",
+          "Nico",
           "—",
           "—",
           "1:25.196"
         ],
         [
           "#6",
-          "Isack Hadjar",
+          "Isack",
           "—",
           "—",
           "1:24.101"
@@ -544,5 +544,5 @@
       ]
     }
   ],
-  "updated_at": "2026-12-09T22:01:59Z"
+  "updated_at": "2026-12-10T05:57:57Z"
 }
