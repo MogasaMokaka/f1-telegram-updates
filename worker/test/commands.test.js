@@ -486,3 +486,63 @@ test("/api/alerts stores and reads user preference in KV after initData validati
   assert.equal(getRes.status, 200);
   assert.deepEqual(await getRes.json(), { ok: true, enabled: true, favourite_driver: "ANT" });
 });
+
+test("/api/share returns CORS headers even when upstream throws and sends rich_message (not <pre>)", async () => {
+  const nowSec = 1_700_000_200;
+  const initData = signInitData(
+    { auth_date: String(nowSec - 5), user: JSON.stringify({ id: 888, first_name: "Charles" }) },
+    TEST_ENV.TELEGRAM_BOT_TOKEN
+  );
+
+  // 1. Upstream failure -> still returns 500 JSON WITH CORS headers (never breaks browser CORS)
+  const failingFetch = async () => {
+    throw new Error("upstream down");
+  };
+  const errRes = await handleWebhookRequest(
+    new Request("https://worker.test/api/share", {
+      method: "POST",
+      headers: {
+        Origin: "https://mogasamokaka.github.io",
+        "Content-Type": "application/json",
+        "X-Telegram-Init-Data": initData,
+      },
+      body: JSON.stringify({ kind: "standings" }),
+    }),
+    TEST_ENV,
+    { fetchImpl: failingFetch, nowMs: nowSec * 1000 }
+  );
+  assert.equal(errRes.status, 500);
+  assert.equal(errRes.headers.get("Access-Control-Allow-Origin"), "https://mogasamokaka.github.io");
+  const errJson = await errRes.json();
+  assert.equal(errJson.ok, false);
+
+  // 2. Results share sends rich_message HTML table (not <pre> code)
+  let capturedBody = null;
+  const okFetch = async (url, init) => {
+    const s = String(url);
+    if (s.includes("savePreparedInlineMessage")) {
+      capturedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ ok: true, result: { id: "prep-res-1" } }), {
+        status: 200,
+      });
+    }
+    const fname = s.split("/").pop();
+    return new Response(JSON.stringify(MOCK_FILES[fname] || {}), { status: 200 });
+  };
+  const okRes = await handleWebhookRequest(
+    new Request("https://worker.test/api/share", {
+      method: "POST",
+      headers: {
+        Origin: "https://mogasamokaka.github.io",
+        "Content-Type": "application/json",
+        "X-Telegram-Init-Data": initData,
+      },
+      body: JSON.stringify({ kind: "results" }),
+    }),
+    TEST_ENV,
+    { fetchImpl: okFetch, nowMs: nowSec * 1000 }
+  );
+  assert.equal(okRes.status, 200);
+  assert.ok(capturedBody.result.input_message_content.rich_message.html.includes("<table"));
+  assert.ok(!capturedBody.result.input_message_content.rich_message.html.includes("<pre>"));
+});

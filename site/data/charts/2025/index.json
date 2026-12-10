@@ -1,0 +1,343 @@
+{
+  "season": "2025",
+  "charts": [
+    {
+      "id": "2025_r24_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R24 Abu Dhabi Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r24_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r24_race_positions",
+      "season": "2025",
+      "title": "2025 R24 Abu Dhabi Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r24_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r23_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R23 Qatar Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r23_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r23_race_positions",
+      "season": "2025",
+      "title": "2025 R23 Qatar Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r23_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r22_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R22 Las Vegas Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r22_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r22_race_positions",
+      "season": "2025",
+      "title": "2025 R22 Las Vegas Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r22_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r21_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R21 São Paulo Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r21_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r21_race_positions",
+      "season": "2025",
+      "title": "2025 R21 São Paulo Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r21_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r20_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R20 Mexico City Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r20_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r20_race_positions",
+      "season": "2025",
+      "title": "2025 R20 Mexico City Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r20_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r19_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R19 United States Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r19_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r19_race_positions",
+      "season": "2025",
+      "title": "2025 R19 United States Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r19_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r18_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R18 Singapore Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r18_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r18_race_positions",
+      "season": "2025",
+      "title": "2025 R18 Singapore Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r18_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r17_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R17 Azerbaijan Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r17_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r17_race_positions",
+      "season": "2025",
+      "title": "2025 R17 Azerbaijan Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r17_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r16_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R16 Italian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r16_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r16_race_positions",
+      "season": "2025",
+      "title": "2025 R16 Italian Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r16_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r15_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R15 Dutch Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r15_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r15_race_positions",
+      "season": "2025",
+      "title": "2025 R15 Dutch Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r15_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r14_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R14 Hungarian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r14_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r14_race_positions",
+      "season": "2025",
+      "title": "2025 R14 Hungarian Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r14_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r13_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R13 Belgian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r13_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r13_race_positions",
+      "season": "2025",
+      "title": "2025 R13 Belgian Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r13_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r12_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R12 British Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r12_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r12_race_positions",
+      "season": "2025",
+      "title": "2025 R12 British Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r12_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r11_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R11 Austrian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r11_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r11_race_positions",
+      "season": "2025",
+      "title": "2025 R11 Austrian Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r11_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r10_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R10 Canadian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r10_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r10_race_positions",
+      "season": "2025",
+      "title": "2025 R10 Canadian Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r10_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r09_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R9 Spanish Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r09_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r09_race_positions",
+      "season": "2025",
+      "title": "2025 R9 Spanish Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r09_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r08_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R8 Monaco Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r08_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r08_race_positions",
+      "season": "2025",
+      "title": "2025 R8 Monaco Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r08_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r07_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R7 Emilia Romagna Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r07_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r07_race_positions",
+      "season": "2025",
+      "title": "2025 R7 Emilia Romagna Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r07_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r06_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R6 Miami Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r06_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r06_race_positions",
+      "season": "2025",
+      "title": "2025 R6 Miami Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r06_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r05_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R5 Saudi Arabian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r05_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r05_race_positions",
+      "season": "2025",
+      "title": "2025 R5 Saudi Arabian Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r05_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r04_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R4 Bahrain Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r04_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r04_race_positions",
+      "season": "2025",
+      "title": "2025 R4 Bahrain Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r04_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r03_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R3 Japanese Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r03_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r03_race_positions",
+      "season": "2025",
+      "title": "2025 R3 Japanese Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r03_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r02_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R2 Chinese Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r02_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r02_race_positions",
+      "season": "2025",
+      "title": "2025 R2 Chinese Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r02_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r01_tyre_strategy",
+      "season": "2025",
+      "title": "2025 R1 Australian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2025_r01_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2025_r01_race_positions",
+      "season": "2025",
+      "title": "2025 R1 Australian Grand Prix — Race Position Chart",
+      "file": "data/charts/2025_r01_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    }
+  ],
+  "updated_at": "2026-12-10T14:54:16Z",
+  "version": "381e72a774f4825e"
+}

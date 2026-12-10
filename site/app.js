@@ -101,6 +101,8 @@ const state = {
   manifestUpdatedAt: null,
   standingsMissing: new Set(),
   statsMissing: new Set(),
+  chartsMissing: new Set(),
+  shareInFlight: false,
   isFullscreen: false,
   alertsEnabled: false,
   settings: {
@@ -184,10 +186,33 @@ function updateFullscreenButton() {
   btn.title = state.isFullscreen ? "Exit fullscreen" : "Enter fullscreen";
 }
 
+function hexToRgba(hex, alpha) {
+  const m = String(hex || "").match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
 function applyThemeHeaderAndBottomBar() {
+  const favTeamHex = TEAM_COLORS[state.settings.favTeam] || "";
+  const root = document.documentElement.style;
+  if (favTeamHex) {
+    root.setProperty("--team-accent", favTeamHex);
+    root.setProperty("--accent", favTeamHex);
+    root.setProperty("--fav-bg", hexToRgba(favTeamHex, 0.16) || "rgba(225, 6, 0, 0.14)");
+    root.setProperty(
+      "--header-bg",
+      `linear-gradient(180deg, ${hexToRgba(favTeamHex, 0.22)} 0%, var(--bg) 100%)`
+    );
+  } else {
+    root.removeProperty("--team-accent");
+    root.removeProperty("--accent");
+    root.removeProperty("--fav-bg");
+    root.removeProperty("--header-bg");
+  }
+
   if (!tg) return;
-  if (tg.isVersionAtLeast?.("6.1")) {
-    const favTeamHex = TEAM_COLORS[state.settings.favTeam];
+  if (tg.isVersionAtLeast?.("6.1") && typeof tg.setHeaderColor === "function") {
     try {
       tg.setHeaderColor(favTeamHex || "bg_color");
     } catch {
@@ -235,6 +260,7 @@ async function initTelegramSdk() {
     tg.onEvent?.("fullscreenChanged", () => {
       updateFullscreenButton();
       applySafeAreas();
+      applyThemeHeaderAndBottomBar();
     });
     tg.onEvent?.("fullscreenFailed", () => {
       tg.expand();
@@ -336,34 +362,89 @@ async function shareCurrentTab(kind, extraPayload = {}) {
     showToast("Open inside Telegram to share.");
     return;
   }
+  if (state.shareInFlight) return;
+  state.shareInFlight = true;
   const btn = tg.MainButton;
   btn?.showProgress?.();
   try {
-    const res = await fetch(`${WORKER_API_BASE}/api/share`, {
+    const reqInit = {
       method: "POST",
+      cache: "no-store",
       headers: {
         "Content-Type": "application/json",
         "X-Telegram-Init-Data": tg.initData,
       },
       body: JSON.stringify({ kind, ...extraPayload }),
-    });
-    const json = await res.json();
+    };
+
+    // Retry once on transient mobile WebView keep-alive socket drops after native share sheets
+    let res;
+    try {
+      res = await fetch(`${WORKER_API_BASE}/api/share`, reqInit);
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+      res = await fetch(`${WORKER_API_BASE}/api/share`, reqInit);
+    }
+
+    let json = {};
+    try {
+      json = await res.json();
+    } catch {
+      json = {};
+    }
     if (!res.ok || !json.ok || !json.id) {
-      showToast(json.error || "Could not prepare share.");
+      showToast(json.error || `Could not prepare share (HTTP ${res.status}).`);
       return;
     }
     if (tg.isVersionAtLeast?.("8.0") && typeof tg.shareMessage === "function") {
-      tg.shareMessage(json.id, (sent) => {
-        if (sent) hapticSuccess();
-      });
+      try {
+        tg.shareMessage(json.id, (sent) => {
+          if (sent) hapticSuccess();
+        });
+      } catch {
+        showToast("Could not open Telegram share sheet.");
+      }
     } else {
       showToast("Update Telegram to share prepared cards.");
     }
   } catch {
     showToast("Network error preparing share.");
   } finally {
+    state.shareInFlight = false;
     btn?.hideProgress?.();
   }
+}
+
+function buildRichShareStandings(kind) {
+  const d = selectSeasonData(state.standingsSeason, state.data.standings, state.standingsCache);
+  if (!d) return null;
+  const isDrivers = kind === "standings";
+  const rows = isDrivers
+    ? (d.drivers || []).map((r) => [
+        String(r.position),
+        r.name,
+        r.team,
+        fmtPts(r.points),
+        String(r.wins ?? 0),
+      ])
+    : (d.constructors || []).map((r) => [
+        String(r.position),
+        r.name,
+        fmtPts(r.points),
+        String(r.wins ?? 0),
+      ]);
+  if (!rows.length) return null;
+  const headers = isDrivers
+    ? ["Pos", "Driver", "Team", "Pts", "Wins"]
+    : ["Pos", "Constructor", "Pts", "Wins"];
+  const title = isDrivers
+    ? `🏆 ${d.season} Drivers' Championship${d.round ? ` — Round ${d.round}` : ""}`
+    : `🏗 ${d.season} Constructors' Championship${d.round ? ` — Round ${d.round}` : ""}`;
+  const trs = rows
+    .map((cells) => `<tr>${cells.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`)
+    .join("");
+  const richHtml = `<h1>${esc(title)}</h1>\n<table bordered striped><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>${trs}</table>`;
+  return { title, richHtml, startapp: "standings" };
 }
 
 function buildRichShareH2H() {
@@ -464,7 +545,10 @@ function updateBottomButtons() {
   let hasBottom = false;
   if (state.tab === "standings") {
     const kind = state.standingsView === "drivers" ? "standings" : "constructors";
-    mainBtnHandler = () => shareCurrentTab(kind);
+    mainBtnHandler = () => {
+      const custom = buildRichShareStandings(kind);
+      shareCurrentTab(kind, custom || {});
+    };
     tg.MainButton.setText(kind === "standings" ? "📤 Share Standings" : "📤 Share Constructors");
     tg.MainButton.onClick(mainBtnHandler);
     tg.MainButton.show();
@@ -505,7 +589,7 @@ function updateBottomButtons() {
       }
     }
   }
-  setBottomPad(hasBottom ? 68 : 0);
+  setBottomPad(hasBottom ? 84 : 0);
 }
 
 // --- Home Screen prompt ---
@@ -554,8 +638,15 @@ async function loadArchivedStandings(season) {
   return null;
 }
 
+function hasCoreSeasonData() {
+  return Boolean(state.data.calendar || state.data.next || state.data.standings);
+}
+
 // --- Standings ---
 function renderStandings() {
+  if (!hasCoreSeasonData()) {
+    return `<section class="card loading-card"><div class="spinner"></div><p>Loading standings…</p></section>`;
+  }
   const rollover = resolveRolloverState(state.data);
   const archivedStandingsSeasons =
     state.data.standingsSeasons?.seasons || state.data.seasons?.seasons || [];
@@ -855,6 +946,9 @@ function renderRaceDetail() {
 
 function renderResults() {
   if (state.selectedRace) return renderRaceDetail();
+  if (!hasCoreSeasonData()) {
+    return `<section class="card loading-card"><div class="spinner"></div><p>Loading results…</p></section>`;
+  }
 
   const rollover = resolveRolloverState(state.data);
   const archivedSeasons = state.data.seasons?.seasons || [];
@@ -1141,6 +1235,9 @@ function renderDriverH2HSection(allSeasons, archivedSeasons) {
 }
 
 function renderStats() {
+  if (!hasCoreSeasonData()) {
+    return `<section class="card loading-card"><div class="spinner"></div><p>Loading stats…</p></section>`;
+  }
   const rollover = resolveRolloverState(state.data);
   const archivedSeasons = state.data.statsSeasons?.seasons || state.data.seasons?.seasons || [];
   const seasons = buildAvailableSeasons(rollover.currentSeason, archivedSeasons);
@@ -1242,9 +1339,28 @@ function renderStats() {
 }
 
 // --- FIA Tab with Collapsible Summary Cards, Session Grouping, Filters & Season Switcher ---
+function inferFiaSeason(fiaData) {
+  if (!fiaData) return "";
+  if (fiaData.season && /^\d{4}$/.test(String(fiaData.season))) return String(fiaData.season);
+  const m = String(fiaData.grand_prix || "").match(/\b(20\d{2})\b/);
+  if (m) return m[1];
+  const firstUrl = String(fiaData.documents?.[0]?.pdf_url || "");
+  const mUrl = firstUrl.match(/\/(20\d{2})_/);
+  return mUrl ? mUrl[1] : "";
+}
+
 function renderFia() {
+  if (!hasCoreSeasonData()) {
+    return `<section class="card loading-card"><div class="spinner"></div><p>Loading FIA documents…</p></section>`;
+  }
   const rollover = resolveRolloverState(state.data);
-  const fiaSeasons = buildAvailableSeasons(rollover.currentSeason, ["2026"], 2026);
+  const d = state.data.fia;
+  const fiaDataSeason = inferFiaSeason(d);
+  const fiaSeasons = buildAvailableSeasons(
+    rollover.currentSeason,
+    fiaDataSeason ? [fiaDataSeason, "2026"] : ["2026"],
+    2026
+  );
   if (!state.fiaSeason || !fiaSeasons.includes(state.fiaSeason)) {
     state.fiaSeason = rollover.currentSeason;
   }
@@ -1254,19 +1370,17 @@ function renderFia() {
         `<button class="pill-btn ${s === state.fiaSeason ? "active" : ""}" data-fia-season="${esc(s)}">${esc(s)}</button>`
     )
     .join("");
-  const bannerHtml =
-    state.fiaSeason === rollover.currentSeason && rollover.isPreRound1
-      ? renderRolloverBanner(
-          rollover,
-          `Showing latest ${rollover.previousSeason} FIA documents below until ${rollover.currentSeason} begins.`
-        )
-      : "";
 
-  const d = state.data.fia;
-  const allDocs = d?.documents || [];
-  if (!allDocs.length) {
-    return `${bannerHtml}<section class="card"><div class="card-title">📄 FIA Documents</div><div class="pill-row">${seasonPills}</div><div class="card-meta">No recent FIA documents exported yet.</div></section>`;
+  // Strict per-season isolation: never show another season's FIA documents
+  if (!d || fiaDataSeason !== state.fiaSeason || !(d.documents || []).length) {
+    return `
+      <section class="card">
+        <div class="card-title">📄 ${esc(state.fiaSeason)} FIA Documents</div>
+        <div class="pill-row">${seasonPills}</div>
+        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.fiaSeason)}.</div>
+      </section>`;
   }
+  const allDocs = d.documents;
 
   const filters = [
     ["all", "All"],
@@ -1366,7 +1480,6 @@ function renderFia() {
     .join("");
 
   return `
-    ${bannerHtml}
     <section class="card">
       <div class="card-title">📄 FIA Documents — ${esc(d.grand_prix)}</div>
       <div class="card-meta">Tap any card to read the full stewards' summary</div>
@@ -1377,48 +1490,33 @@ function renderFia() {
   `;
 }
 
-// --- Charts with Season Switcher (2023+) ---
+// --- Charts with Strict Per-Season Switcher (2023+) ---
 async function loadChartsForSeason(season) {
   if (state.chartsSeasonCache[season]) return state.chartsSeasonCache[season];
-  const idx = await loadSeasonIndex(season);
-  const out = [];
-  for (const r of idx?.rounds || []) {
-    if (!r.has_charts) continue;
-    const pad = String(r.round).padStart(2, "0");
-    out.push({
-      id: `${season}_r${pad}_race_positions`,
-      title: `${season} R${r.round} ${r.race_name} — Race Position Chart`,
-      file: `data/charts/${season}_r${pad}_race_positions.png`,
-    });
-    out.push({
-      id: `${season}_r${pad}_tyre_strategy`,
-      title: `${season} R${r.round} ${r.race_name} — Tyre Strategy`,
-      file: `data/charts/${season}_r${pad}_tyre_strategy.png`,
-    });
+  const d = await fetchJsonOptional(`charts/${season}/index.json`);
+  if (d && String(d.season) === String(season) && Array.isArray(d.charts)) {
+    state.chartsSeasonCache[season] = d.charts;
+    state.chartsMissing.delete(season);
+    return d.charts;
   }
-  state.chartsSeasonCache[season] = out;
-  return out;
+  state.chartsMissing.add(season);
+  return [];
 }
 
 function getActiveChartsList() {
   const rollover = resolveRolloverState(state.data);
   const sel = state.chartsSeason || rollover.currentSeason;
-  if (sel === rollover.currentSeason || (rollover.isPreRound1 && sel === rollover.previousSeason)) {
-    const latest = state.data.charts?.charts || [];
-    const extra = state.chartsSeasonCache[rollover.previousSeason] || [];
-    const seen = new Set(latest.map((c) => c.id));
-    return [...latest, ...extra.filter((c) => !seen.has(c.id))].slice(0, 20);
-  }
   return state.chartsSeasonCache[sel] || [];
 }
 
 function renderCharts() {
+  if (!hasCoreSeasonData()) {
+    return `<section class="card loading-card"><div class="spinner"></div><p>Loading charts…</p></section>`;
+  }
   const rollover = resolveRolloverState(state.data);
-  const chartSeasons = buildAvailableSeasons(
-    rollover.currentSeason,
-    state.data.seasons?.seasons || [],
-    2023
-  );
+  const archivedChartSeasons =
+    state.data.chartsSeasons?.seasons || state.data.seasons?.seasons || [];
+  const chartSeasons = buildAvailableSeasons(rollover.currentSeason, archivedChartSeasons, 2023);
   if (!state.chartsSeason || !chartSeasons.includes(state.chartsSeason)) {
     state.chartsSeason = rollover.currentSeason;
   }
@@ -1428,27 +1526,32 @@ function renderCharts() {
         `<button class="pill-btn ${s === state.chartsSeason ? "active" : ""}" data-charts-season="${esc(s)}">${esc(s)}</button>`
     )
     .join("");
-  const bannerHtml =
-    state.chartsSeason === rollover.currentSeason && rollover.isPreRound1
-      ? renderRolloverBanner(
-          rollover,
-          `Showing ${rollover.previousSeason} charts below until Round 1 finishes.`
-        )
-      : "";
 
-  const targetCacheSeason =
-    state.chartsSeason === rollover.currentSeason && rollover.isPreRound1
-      ? rollover.previousSeason
-      : state.chartsSeason;
-  if (!state.chartsSeasonCache[targetCacheSeason]) {
-    loadChartsForSeason(targetCacheSeason).then(() => {
+  const hasSeasonCharts = archivedChartSeasons.includes(state.chartsSeason);
+  if (!hasSeasonCharts) {
+    return `
+      <section class="card">
+        <div class="card-title">📈 ${esc(state.chartsSeason)} Season &amp; Race Charts</div>
+        <div class="pill-row">${seasonPills}</div>
+        <div class="card-meta" style="padding:14px 0;">No charts yet in ${esc(state.chartsSeason)}.</div>
+      </section>`;
+  }
+
+  if (!state.chartsSeasonCache[state.chartsSeason] && !state.chartsMissing.has(state.chartsSeason)) {
+    loadChartsForSeason(state.chartsSeason).then(() => {
       if (state.tab === "charts") render();
     });
+    return `<section class="card"><div class="card-title">📈 ${esc(state.chartsSeason)} Season &amp; Race Charts</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.chartsSeason)} charts…</p></div></section>`;
   }
 
   const charts = getActiveChartsList();
   if (!charts.length) {
-    return `${bannerHtml}<section class="card"><div class="card-title">📈 Charts</div><div class="pill-row">${seasonPills}</div><div class="card-meta">Loading charts…</div></section>`;
+    return `
+      <section class="card">
+        <div class="card-title">📈 ${esc(state.chartsSeason)} Season &amp; Race Charts</div>
+        <div class="pill-row">${seasonPills}</div>
+        <div class="card-meta" style="padding:14px 0;">No charts yet in ${esc(state.chartsSeason)}.</div>
+      </section>`;
   }
   const cards = charts
     .map(
@@ -1466,7 +1569,7 @@ function renderCharts() {
     )
     .join("");
 
-  return `${bannerHtml}<section class="card"><div class="card-title">📈 Season &amp; Race Charts (${esc(state.chartsSeason)})</div><div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div><div class="pill-row">${seasonPills}</div><div class="charts-grid">${cards}</div></section>`;
+  return `<section class="card"><div class="card-title">📈 Season &amp; Race Charts (${esc(state.chartsSeason)})</div><div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div><div class="pill-row">${seasonPills}</div><div class="charts-grid">${cards}</div></section>`;
 }
 
 // --- Live ---
@@ -1885,6 +1988,7 @@ const CORE_DATA_FILES = [
   ["season_stats", "season_stats.json"],
   ["fia", "fia.json"],
   ["charts", "charts/index.json"],
+  ["chartsSeasons", "charts/seasons.json"],
   ["live", "live.json"],
   ["seasons", "results/seasons.json"],
   ["standingsSeasons", "standings/seasons.json"],
@@ -1925,6 +2029,11 @@ function invalidateChangedArchiveCaches(prevVersions, manifestFiles) {
     if (mRd) {
       delete state.archiveCache[`${mRd[1]}-${mRd[2]}`];
       delete state.h2hRoundsCache[mRd[1]];
+    }
+    const mCh = filePath.match(/^charts\/(\d{4})\/index\.json$/);
+    if (mCh) {
+      delete state.chartsSeasonCache[mCh[1]];
+      state.chartsMissing.delete(mCh[1]);
     }
   }
 }

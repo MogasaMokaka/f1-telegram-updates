@@ -83,83 +83,93 @@ async function handleApiShare(request, env, { fetchImpl = fetch, nowMs = Date.no
     return jsonResponse({ ok: false, error: "Method Not Allowed" }, 405, cors);
   }
 
-  let body;
   try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ ok: false, error: "Invalid JSON" }, 400, cors);
-  }
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid JSON" }, 400, cors);
+    }
 
-  const initData = request.headers.get("X-Telegram-Init-Data") || body?.initData || "";
-  const auth = await validateTelegramInitData(initData, env?.TELEGRAM_BOT_TOKEN || "", {
-    nowSeconds: Math.floor(nowMs / 1000),
-  });
-  if (!auth.valid || !auth.user?.id) {
-    return jsonResponse({ ok: false, error: auth.error || "Unauthorized" }, 401, cors);
-  }
+    const initData = request.headers.get("X-Telegram-Init-Data") || body?.initData || "";
+    const auth = await validateTelegramInitData(initData, env?.TELEGRAM_BOT_TOKEN || "", {
+      nowSeconds: Math.floor(nowMs / 1000),
+    });
+    if (!auth.valid || !auth.user?.id) {
+      return jsonResponse({ ok: false, error: auth.error || "Unauthorized" }, 401, cors);
+    }
 
-  const kind = String(body?.kind || "standings").toLowerCase();
-  const cmdMap = {
-    standings: "standings",
-    constructors: "constructors",
-    results: "results",
-    quali: "quali",
-    next: "next",
-    calendar: "calendar",
-  };
-  const cmd = cmdMap[kind] || "standings";
+    const kind = String(body?.kind || "standings").toLowerCase();
+    const cmdMap = {
+      standings: "standings",
+      constructors: "constructors",
+      results: "results",
+      quali: "quali",
+      next: "next",
+      calendar: "calendar",
+    };
+    const cmd = cmdMap[kind] || "standings";
 
-  let richHtml =
-    typeof body?.richHtml === "string" && body.richHtml.trim() ? body.richHtml.trim() : "";
-  let title = typeof body?.title === "string" && body.title.trim() ? body.title.trim() : "";
+    let richHtml =
+      typeof body?.richHtml === "string" && body.richHtml.trim() ? body.richHtml.trim() : "";
+    let title = typeof body?.title === "string" && body.title.trim() ? body.title.trim() : "";
 
-  if (!richHtml) {
-    const rendered = await handleCommand(cmd, "", env, { fetchImpl, nowMs, chatType: "group" });
-    richHtml = rendered?.richHtml || "<p>🏎 F1 Updates</p>";
-    title = title || `F1 ${cmd[0].toUpperCase()}${cmd.slice(1)}`;
-  }
+    if (!richHtml) {
+      const rendered = await handleCommand(cmd, "", env, { fetchImpl, nowMs, chatType: "group" });
+      richHtml = rendered?.richHtml || "<p>🏎 F1 Updates</p>";
+      title = title || `F1 ${cmd[0].toUpperCase()}${cmd.slice(1)}`;
+    }
 
-  const startapp =
-    typeof body?.startapp === "string" && body.startapp.trim() ? body.startapp.trim() : kind;
-  const directLink = `${(env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard").replace(/\?.*$/, "")}?startapp=${encodeURIComponent(startapp)}&mode=fullscreen`;
-  const preparedPayload = {
-    user_id: auth.user.id,
-    result: {
-      type: "article",
-      id: `f1-${cmd}-${nowMs}`,
-      title: title || "F1 Updates",
-      input_message_content: {
-        rich_message: {
-          html: richHtml,
+    const startapp =
+      typeof body?.startapp === "string" && body.startapp.trim() ? body.startapp.trim() : kind;
+    const directLink = `${(env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard").replace(/\?.*$/, "")}?startapp=${encodeURIComponent(startapp)}&mode=fullscreen`;
+    const preparedPayload = {
+      user_id: auth.user.id,
+      result: {
+        type: "article",
+        id: `f1-${cmd}-${nowMs}-${Math.floor(Math.random() * 10000)}`,
+        title: title || "F1 Updates",
+        input_message_content: {
+          rich_message: {
+            html: richHtml,
+          },
+        },
+        reply_markup: {
+          inline_keyboard: [[{ text: "📊 Open F1 Dashboard", url: directLink }]],
         },
       },
-      reply_markup: {
-        inline_keyboard: [[{ text: "📊 Open F1 Dashboard", url: directLink }]],
-      },
-    },
-    allow_user_chats: true,
-    allow_bot_chats: false,
-    allow_group_chats: true,
-    allow_channel_chats: true,
-  };
+      allow_user_chats: true,
+      allow_bot_chats: false,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+    };
 
-  const res = await fetchImpl(
-    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/savePreparedInlineMessage`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(preparedPayload),
+    const res = await fetchImpl(
+      `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/savePreparedInlineMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(preparedPayload),
+      }
+    );
+    const tgJson = await res.json().catch(() => ({}));
+    if (!res.ok || !tgJson.ok || !tgJson.result?.id) {
+      console.error("savePreparedInlineMessage failed:", res.status, tgJson);
+      return jsonResponse(
+        { ok: false, error: tgJson.description || `Telegram HTTP ${res.status}` },
+        502,
+        cors
+      );
     }
-  );
-  const tgJson = await res.json().catch(() => ({}));
-  if (!res.ok || !tgJson.ok || !tgJson.result?.id) {
+    return jsonResponse({ ok: true, id: tgJson.result.id }, 200, cors);
+  } catch (err) {
+    console.error("handleApiShare error:", err);
     return jsonResponse(
-      { ok: false, error: tgJson.description || `Telegram HTTP ${res.status}` },
-      502,
+      { ok: false, error: err instanceof Error ? err.message : "Share failed" },
+      500,
       cors
     );
   }
-  return jsonResponse({ ok: true, id: tgJson.result.id }, 200, cors);
 }
 
 async function handleApiAlerts(request, env, { nowMs = Date.now() } = {}) {

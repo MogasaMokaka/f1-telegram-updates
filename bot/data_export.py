@@ -674,7 +674,17 @@ def build_fia_export(
                 "driver_rows": driver_rows,
             }
         )
+    fia_season = ""
+    m_yr = re.search(r"\b(20\d{2})\b", latest_gp)
+    if not m_yr and filtered:
+        m_yr = re.search(r"/(20\d{2})_", filtered[0].pdf_url)
+    if m_yr:
+        fia_season = m_yr.group(1)
+    elif updated_at and len(updated_at) >= 4 and updated_at[:4].isdigit():
+        fia_season = updated_at[:4]
+
     return {
+        "season": fia_season,
         "grand_prix": latest_gp,
         "documents": items,
         "updated_at": updated_at,
@@ -787,6 +797,115 @@ def build_live_export(
     return base
 
 
+def _infer_chart_season(chart_id: str, title: str, explicit_season: str | int | None = None) -> str:
+    if explicit_season is not None and str(explicit_season).isdigit():
+        return str(explicit_season)
+    m_id = re.match(r"^(20\d{2})_", chart_id)
+    if m_id:
+        return m_id.group(1)
+    m_title = re.search(r"\b(20\d{2})\b", title)
+    if m_title:
+        return m_title.group(1)
+    return ""
+
+
+def rebuild_charts_season_manifests(
+    output_dir: Path = DEFAULT_SITE_DATA_DIR,
+    *,
+    updated_at: str | None = None,
+) -> list[str]:
+    """Build per-season site/data/charts/<season>/index.json and charts/seasons.json."""
+    charts_dir = output_dir / "charts"
+    if not charts_dir.exists():
+        return []
+    now_iso = updated_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    by_season: dict[str, dict[str, dict[str, Any]]] = {}
+
+    # 1. Include entries from root charts/index.json (e.g. championship progression charts)
+    root_idx_path = charts_dir / "index.json"
+    if root_idx_path.exists():
+        with contextlib.suppress(Exception):
+            loaded = json.loads(root_idx_path.read_text(encoding="utf-8"))
+            for item in loaded.get("charts") or []:
+                cid = str(item.get("id") or "")
+                title = str(item.get("title") or "")
+                yr = _infer_chart_season(cid, title, item.get("season"))
+                if yr:
+                    by_season.setdefault(yr, {})[cid] = {
+                        "id": cid,
+                        "season": yr,
+                        "title": title,
+                        "file": str(item.get("file") or ""),
+                        "updated_at": str(item.get("updated_at") or now_iso),
+                    }
+
+    # 2. Include per-round archived charts from results/<season>/index.json
+    results_dir = output_dir / "results"
+    if results_dir.exists():
+        for s_dir in sorted(results_dir.iterdir()):
+            if not s_dir.is_dir() or not s_dir.name.isdigit():
+                continue
+            yr = s_dir.name
+            idx_p = s_dir / "index.json"
+            if not idx_p.exists():
+                continue
+            with contextlib.suppress(Exception):
+                s_idx = json.loads(idx_p.read_text(encoding="utf-8"))
+                for r in s_idx.get("rounds") or []:
+                    if not r.get("has_charts"):
+                        continue
+                    rnd = int(r["round"])
+                    pad = f"{rnd:02d}"
+                    rname = str(r.get("race_name") or f"Round {rnd}")
+                    for suffix, label in (
+                        ("race_positions", "Race Position Chart"),
+                        ("tyre_strategy", "Tyre Strategy"),
+                        ("quali_trace", "Qualifying Speed Trace (P1 vs P2)"),
+                    ):
+                        cid = f"{yr}_r{pad}_{suffix}"
+                        png_p = charts_dir / f"{cid}.png"
+                        if png_p.exists() and cid not in by_season.get(yr, {}):
+                            by_season.setdefault(yr, {})[cid] = {
+                                "id": cid,
+                                "season": yr,
+                                "title": f"{yr} R{rnd} {rname} — {label}",
+                                "file": f"data/charts/{cid}.png",
+                                "updated_at": now_iso,
+                            }
+
+    # 3. Also include any existing charts/<season>/index.json entries
+    for sub in sorted(charts_dir.iterdir()):
+        if not sub.is_dir() or not sub.name.isdigit():
+            continue
+        yr = sub.name
+        sub_idx = sub / "index.json"
+        if sub_idx.exists():
+            with contextlib.suppress(Exception):
+                loaded = json.loads(sub_idx.read_text(encoding="utf-8"))
+                for item in loaded.get("charts") or []:
+                    cid = str(item.get("id") or "")
+                    if cid and cid not in by_season.get(yr, {}):
+                        by_season.setdefault(yr, {})[cid] = dict(item, season=yr)
+
+    seasons_sorted = sorted(by_season.keys(), reverse=True)
+    for yr in seasons_sorted:
+        items = sorted(by_season[yr].values(), key=lambda c: c["id"], reverse=True)
+        _write_json_atomic(
+            charts_dir / yr / "index.json",
+            {"season": yr, "charts": items, "updated_at": now_iso},
+        )
+
+    _write_json_atomic(
+        charts_dir / "seasons.json",
+        {
+            "seasons": seasons_sorted,
+            "latest": seasons_sorted[0] if seasons_sorted else "",
+            "updated_at": now_iso,
+        },
+    )
+    return seasons_sorted
+
+
 def export_chart_png(
     chart_id: str,
     title: str,
@@ -794,8 +913,9 @@ def export_chart_png(
     *,
     output_dir: Path = DEFAULT_SITE_DATA_DIR,
     updated_at: str | None = None,
+    season: str | int | None = None,
 ) -> Path:
-    """Save a chart PNG to site/data/charts/<chart_id>.png and update charts/index.json."""
+    """Save a chart PNG to site/data/charts/<chart_id>.png and update per-season & root indexes."""
     charts_dir = output_dir / "charts"
     charts_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{chart_id}.png"
@@ -803,6 +923,16 @@ def export_chart_png(
     _write_bytes_atomic(target, png_bytes)
 
     now_iso = updated_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    inferred_season = _infer_chart_season(chart_id, title, season)
+    entry: dict[str, Any] = {
+        "id": chart_id,
+        "title": title,
+        "file": f"data/charts/{filename}",
+        "updated_at": now_iso,
+    }
+    if inferred_season:
+        entry["season"] = inferred_season
+
     index_path = charts_dir / "index.json"
     existing_items: list[dict[str, Any]] = []
     if index_path.exists():
@@ -811,19 +941,37 @@ def export_chart_png(
             if isinstance(loaded, dict) and isinstance(loaded.get("charts"), list):
                 existing_items = [c for c in loaded["charts"] if c.get("id") != chart_id]
 
-    existing_items.insert(
-        0,
-        {
-            "id": chart_id,
-            "title": title,
-            "file": f"data/charts/{filename}",
-            "updated_at": now_iso,
-        },
-    )
+    existing_items.insert(0, entry)
     _write_json_atomic(
         index_path,
         {"charts": existing_items[:12], "updated_at": now_iso},
     )
+
+    if inferred_season:
+        season_idx_path = charts_dir / inferred_season / "index.json"
+        season_items: list[dict[str, Any]] = []
+        if season_idx_path.exists():
+            with contextlib.suppress(Exception):
+                loaded_s = json.loads(season_idx_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_s, dict) and isinstance(loaded_s.get("charts"), list):
+                    season_items = [c for c in loaded_s["charts"] if c.get("id") != chart_id]
+        season_items.insert(0, entry)
+        _write_json_atomic(
+            season_idx_path,
+            {"season": inferred_season, "charts": season_items, "updated_at": now_iso},
+        )
+        seasons_list = sorted(
+            [p.name for p in charts_dir.iterdir() if p.is_dir() and p.name.isdigit()],
+            reverse=True,
+        )
+        _write_json_atomic(
+            charts_dir / "seasons.json",
+            {
+                "seasons": seasons_list,
+                "latest": seasons_list[0] if seasons_list else "",
+                "updated_at": now_iso,
+            },
+        )
     return target
 
 

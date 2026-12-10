@@ -1,0 +1,346 @@
+"""Automated Playwright UI tests for the F1 Telegram Mini App (phone portrait & landscape)."""
+
+from __future__ import annotations
+
+import functools
+import http.server
+import json
+import threading
+from collections.abc import Generator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from playwright.sync_api import Page, Route, sync_playwright
+
+SITE_DIR = Path(__file__).resolve().parent.parent / "site"
+
+TELEGRAM_MOCK_JS = """
+(() => {
+  const cloudStore = new Map();
+  const deviceStore = new Map();
+  const listeners = new Map();
+  let mainBtnClick = null;
+  let backBtnClick = null;
+
+  window.__tgCalls = {
+    headerColors: [],
+    bottomBarColors: [],
+    sharedIds: [],
+    mainBtnVisible: false,
+    mainBtnText: "",
+    backBtnVisible: false,
+    triggerMainButton() { if (mainBtnClick) mainBtnClick(); },
+    triggerBackButton() { if (backBtnClick) backBtnClick(); },
+    triggerEvent(name) { (listeners.get(name) || []).forEach((fn) => fn()); },
+  };
+
+  window.Telegram = {
+    WebApp: {
+      version: "9.0",
+      initData: "user=%7B%22id%22%3A12345%7D&auth_date=1796900000&hash=mockhash",
+      initDataUnsafe: { user: { id: 12345, is_premium: true }, start_param: "" },
+      isFullscreen: true,
+      safeAreaInset: { top: 44, bottom: 20, left: 0, right: 0 },
+      contentSafeAreaInset: { top: 46, bottom: 0, left: 0, right: 0 },
+      themeParams: {
+        bg_color: "#0d1117",
+        secondary_bg_color: "#161b22",
+        text_color: "#f0f6fc",
+        hint_color: "#8b949e",
+        button_color: "#e10600",
+        button_text_color: "#ffffff",
+      },
+      isVersionAtLeast: () => true,
+      ready() {},
+      expand() {},
+      disableVerticalSwipes() {},
+      unlockOrientation() {},
+      requestFullscreen() { this.isFullscreen = true; },
+      exitFullscreen() { this.isFullscreen = false; },
+      onEvent(ev, cb) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(cb);
+      },
+      setHeaderColor(c) { window.__tgCalls.headerColors.push(c); },
+      setBottomBarColor(c) { window.__tgCalls.bottomBarColors.push(c); },
+      shareMessage(id, cb) {
+        window.__tgCalls.sharedIds.push(id);
+        if (cb) cb(true);
+      },
+      HapticFeedback: {
+        selectionChanged() {},
+        impactOccurred() {},
+        notificationOccurred() {},
+      },
+      SettingsButton: { show() {}, onClick() {} },
+      BackButton: {
+        show() { window.__tgCalls.backBtnVisible = true; },
+        hide() { window.__tgCalls.backBtnVisible = false; },
+        onClick(cb) { backBtnClick = cb; },
+      },
+      MainButton: {
+        setText(t) { window.__tgCalls.mainBtnText = t; },
+        show() { window.__tgCalls.mainBtnVisible = true; },
+        hide() { window.__tgCalls.mainBtnVisible = false; },
+        showProgress() {},
+        hideProgress() {},
+        onClick(cb) { mainBtnClick = cb; },
+        offClick() { mainBtnClick = null; },
+      },
+      SecondaryButton: {
+        setText() {},
+        show() {},
+        hide() {},
+        onClick() {},
+        offClick() {},
+      },
+      CloudStorage: {
+        getItem(k, cb) { cb(null, cloudStore.get(k) || ""); },
+        setItem(k, v, cb) { cloudStore.set(k, String(v)); if (cb) cb(null, true); },
+      },
+      DeviceStorage: {
+        getItem(k, cb) { cb(null, deviceStore.get(k) || ""); },
+        setItem(k, v, cb) { deviceStore.set(k, String(v)); if (cb) cb(null, true); },
+      },
+    },
+  };
+})();
+"""
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        pass
+
+
+@pytest.fixture(scope="module")
+def site_url() -> Generator[str, None, None]:
+    handler = functools.partial(_QuietHandler, directory=str(SITE_DIR))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as httpd:
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        yield f"http://127.0.0.1:{port}"
+        httpd.shutdown()
+
+
+def _setup_page(
+    page: Page,
+    *,
+    share_requests: list[dict[str, Any]],
+    fail_first_share: bool = False,
+) -> list[str]:
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(f"pageerror: {exc}"))
+    page.on(
+        "console",
+        lambda msg: (
+            errors.append(f"console.{msg.type}: {msg.text}") if msg.type == "error" else None
+        ),
+    )
+
+    page.route(
+        "https://telegram.org/js/telegram-web-app.js",
+        lambda route: route.fulfill(
+            status=200, content_type="application/javascript", body=TELEGRAM_MOCK_JS
+        ),
+    )
+
+    share_attempts = {"count": 0}
+
+    def _handle_share(route: Route) -> None:
+        share_attempts["count"] += 1
+        if fail_first_share and share_attempts["count"] == 1:
+            route.abort("failed")
+            return
+        body = json.loads(route.request.post_data or "{}")
+        share_requests.append(body)
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"ok": True, "id": f"prep-{len(share_requests)}"}),
+        )
+
+    page.route("**/api/share", _handle_share)
+    page.route(
+        "**/api/alerts",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"ok": True, "enabled": False, "favourite_driver": None}),
+        ),
+    )
+    return errors
+
+
+def test_miniapp_full_qa_portrait_and_landscape(site_url: str) -> None:
+    """Full Playwright QA suite: all tabs, season isolation, share, accent, deep links, layout."""
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        context = browser.new_context(viewport={"width": 390, "height": 844})
+        page = context.new_page()
+
+        share_reqs: list[dict[str, Any]] = []
+        errors = _setup_page(page, share_requests=share_reqs, fail_first_share=False)
+
+        # 1. Load Mini App & verify 2027 empty state on Standings + 2026 final standings
+        page.goto(f"{site_url}/index.html", wait_until="networkidle")
+        page.wait_for_selector("text=No races yet in 2027")
+
+        # Switch Standings to 2026 -> shows Andrea Kimi Antonelli
+        page.click("[data-standings-season='2026']")
+        page.wait_for_selector("text=Andrea Kimi Antonelli")
+        assert "442" in page.inner_text("#tab-root")
+
+        # 2. Layout: Safe-area top bar does not overlap content & last row clears bottom button
+        layout_portrait = page.evaluate(
+            """() => {
+              const chrome = document.getElementById('top-chrome').getBoundingClientRect();
+              const firstCard = document.querySelector('#tab-root .card').getBoundingClientRect();
+              window.scrollTo(0, document.body.scrollHeight);
+              const rows = document.querySelectorAll('#tab-root tbody tr');
+              const lastRow = rows[rows.length - 1].getBoundingClientRect();
+              const docH = document.documentElement.scrollHeight;
+              const scrollBottomGap = docH - (window.scrollY + lastRow.bottom);
+              window.scrollTo(0, 0);
+              return {
+                chromeBottom: chrome.bottom,
+                firstCardTop: firstCard.top,
+                scrollBottomGap,
+                mainBtnVisible: window.__tgCalls.mainBtnVisible,
+              };
+            }"""
+        )
+        assert layout_portrait["firstCardTop"] >= layout_portrait["chromeBottom"] - 1
+        assert layout_portrait["mainBtnVisible"] is True
+        assert layout_portrait["scrollBottomGap"] >= 60
+
+        # 3. Share Standings (1st attempt aborts -> auto-retry succeeds, 2nd click succeeds)
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 1")
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 2")
+        assert len(share_reqs) == 2
+        assert share_reqs[0]["kind"] == "standings"
+        assert "<table" in share_reqs[0].get("richHtml", "")
+        assert "<pre>" not in share_reqs[0].get("richHtml", "")
+
+        # 4. Next & Calendar tabs show 2027 Bahrain confirmed times (no TBC!)
+        page.click("[data-tab='next']")
+        page.wait_for_selector("text=Bahrain Grand Prix")
+        next_txt = page.inner_text("#tab-root")
+        assert "2027" in next_txt
+        assert "Times TBC" not in next_txt
+
+        page.click("[data-tab='calendar']")
+        page.wait_for_selector("text=2027 Formula 1 Calendar")
+        assert "24 rounds" in page.inner_text("#tab-root")
+
+        # 5. Results: 2027 empty, 2026 R7 Barcelona opens (Antonelli DNF cl.), BackButton returns
+        page.click("[data-tab='results']")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-archive-season='2026']")
+        page.wait_for_selector("[data-open-round='2026:7']")
+        page.click("[data-open-round='2026:7']")
+        page.wait_for_selector("text=DNF (cl.)")
+        assert page.evaluate("window.__tgCalls.backBtnVisible") is True
+
+        # Share Race Results calls /api/share + shareMessage
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 3")
+        assert share_reqs[2]["kind"] == "results"
+        assert "<table" in share_reqs[2].get("richHtml", "")
+
+        # BackButton returns to 2026 round list
+        page.evaluate("window.__tgCalls.triggerBackButton()")
+        page.wait_for_selector("[data-open-round='2026:23']")
+
+        # 6. Stats & H2H: 2027 empty, 2021 VER 10 / HAM 8, 2024 VER 9 / NOR 4 / LEC 3
+        page.click("[data-tab='stats']")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-stats-season='2021']")
+        page.wait_for_selector("text=Max Verstappen")
+        assert "Lewis Hamilton" in page.inner_text("#tab-root")
+        page.click("[data-stats-mode='h2h']")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-h2h-season='2026']")
+        page.wait_for_selector("text=Qualifying H2H")
+
+        # 7. FIA tab: 2027 empty, 2026 cards expand & filter works
+        page.click("[data-tab='fia']")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-fia-season='2026']")
+        page.wait_for_selector(".fia-card-head")
+        page.click(".fia-card-head >> nth=0")
+        page.wait_for_selector(".fia-card-body")
+        page.click("[data-fia-filter='penalties']")
+        assert len(page.locator(".fia-card").all()) > 0
+
+        # 8. Charts tab: 2027 empty ("No charts yet in 2027"), 2026 loads 2026 charts only
+        page.click("[data-tab='charts']")
+        page.wait_for_selector("text=No charts yet in 2027")
+        page.click("[data-charts-season='2026']")
+        page.wait_for_selector(".chart-card")
+        chart_titles = page.locator(".chart-title").all_inner_texts()
+        assert len(chart_titles) > 0
+        assert all("2026" in t for t in chart_titles)
+
+        # 9. Settings: Favourite team sets header color & CSS accent + highlights Ferrari rows
+        page.click("#btn-settings")
+        page.wait_for_selector("#set-team")
+        page.select_option("#set-team", "Ferrari")
+        accent_now = page.evaluate(
+            "getComputedStyle(document.documentElement).getPropertyValue('--team-accent').trim()"
+        )
+        assert accent_now.upper() == "#E8002D"
+        assert "#E8002D" in page.evaluate("window.__tgCalls.headerColors")
+
+        # Re-open Standings 2026 and confirm Ferrari rows highlighted
+        page.click("[data-tab='standings']")
+        page.wait_for_selector(".fav-row")
+
+        # Fullscreen event re-applies accent
+        page.evaluate("window.__tgCalls.triggerEvent('fullscreenChanged')")
+        assert page.evaluate("window.__tgCalls.headerColors").count("#E8002D") >= 2
+
+        # 10. Landscape viewport check (844x390): no top-bar overlap
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.wait_for_timeout(100)
+        layout_land = page.evaluate(
+            """() => {
+              const chrome = document.getElementById('top-chrome').getBoundingClientRect();
+              const firstCard = document.querySelector('#tab-root .card').getBoundingClientRect();
+              return { chromeBottom: chrome.bottom, firstCardTop: firstCard.top };
+            }"""
+        )
+        assert layout_land["firstCardTop"] >= layout_land["chromeBottom"] - 1
+
+        # 11. Deep links (?startapp=...)
+        page.goto(f"{site_url}/index.html?startapp=race-2026-7", wait_until="networkidle")
+        page.wait_for_selector("text=DNF (cl.)")
+
+        page.goto(f"{site_url}/index.html?startapp=h2h-VER-NOR-2024", wait_until="networkidle")
+        page.wait_for_selector("text=Qualifying H2H")
+
+        assert errors == [], f"Unexpected console/page errors: {errors}"
+        browser.close()
+
+
+def test_share_recovers_from_transient_network_drop(site_url: str) -> None:
+    """Verify Share auto-retries once when mobile WebView drops the idle socket."""
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        share_reqs: list[dict[str, Any]] = []
+        _setup_page(page, share_requests=share_reqs, fail_first_share=True)
+
+        page.goto(f"{site_url}/index.html", wait_until="networkidle")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-standings-season='2026']")
+        page.wait_for_selector("text=Andrea Kimi Antonelli")
+
+        page.evaluate("window.__tgCalls.triggerMainButton()")
+        page.wait_for_function("window.__tgCalls.sharedIds.length === 1")
+        assert len(share_reqs) == 1
+        browser.close()

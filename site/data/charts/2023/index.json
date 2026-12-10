@@ -1,0 +1,315 @@
+{
+  "season": "2023",
+  "charts": [
+    {
+      "id": "2023_r22_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R22 Abu Dhabi Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r22_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r22_race_positions",
+      "season": "2023",
+      "title": "2023 R22 Abu Dhabi Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r22_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r21_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R21 Las Vegas Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r21_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r21_race_positions",
+      "season": "2023",
+      "title": "2023 R21 Las Vegas Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r21_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r20_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R20 São Paulo Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r20_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r20_race_positions",
+      "season": "2023",
+      "title": "2023 R20 São Paulo Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r20_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r19_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R19 Mexico City Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r19_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r19_race_positions",
+      "season": "2023",
+      "title": "2023 R19 Mexico City Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r19_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r18_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R18 United States Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r18_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r18_race_positions",
+      "season": "2023",
+      "title": "2023 R18 United States Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r18_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r17_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R17 Qatar Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r17_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r17_race_positions",
+      "season": "2023",
+      "title": "2023 R17 Qatar Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r17_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r16_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R16 Japanese Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r16_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r16_race_positions",
+      "season": "2023",
+      "title": "2023 R16 Japanese Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r16_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r15_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R15 Singapore Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r15_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r15_race_positions",
+      "season": "2023",
+      "title": "2023 R15 Singapore Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r15_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r14_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R14 Italian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r14_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r14_race_positions",
+      "season": "2023",
+      "title": "2023 R14 Italian Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r14_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r13_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R13 Dutch Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r13_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r13_race_positions",
+      "season": "2023",
+      "title": "2023 R13 Dutch Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r13_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r12_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R12 Belgian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r12_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r12_race_positions",
+      "season": "2023",
+      "title": "2023 R12 Belgian Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r12_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r11_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R11 Hungarian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r11_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r11_race_positions",
+      "season": "2023",
+      "title": "2023 R11 Hungarian Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r11_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r10_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R10 British Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r10_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r10_race_positions",
+      "season": "2023",
+      "title": "2023 R10 British Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r10_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r09_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R9 Austrian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r09_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r09_race_positions",
+      "season": "2023",
+      "title": "2023 R9 Austrian Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r09_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r08_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R8 Canadian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r08_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r08_race_positions",
+      "season": "2023",
+      "title": "2023 R8 Canadian Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r08_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r07_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R7 Spanish Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r07_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r07_race_positions",
+      "season": "2023",
+      "title": "2023 R7 Spanish Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r07_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r06_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R6 Monaco Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r06_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r06_race_positions",
+      "season": "2023",
+      "title": "2023 R6 Monaco Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r06_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r05_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R5 Miami Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r05_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r05_race_positions",
+      "season": "2023",
+      "title": "2023 R5 Miami Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r05_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r04_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R4 Azerbaijan Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r04_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r04_race_positions",
+      "season": "2023",
+      "title": "2023 R4 Azerbaijan Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r04_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r03_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R3 Australian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r03_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r03_race_positions",
+      "season": "2023",
+      "title": "2023 R3 Australian Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r03_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r02_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R2 Saudi Arabian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r02_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r02_race_positions",
+      "season": "2023",
+      "title": "2023 R2 Saudi Arabian Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r02_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r01_tyre_strategy",
+      "season": "2023",
+      "title": "2023 R1 Bahrain Grand Prix — Tyre Strategy",
+      "file": "data/charts/2023_r01_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2023_r01_race_positions",
+      "season": "2023",
+      "title": "2023 R1 Bahrain Grand Prix — Race Position Chart",
+      "file": "data/charts/2023_r01_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    }
+  ],
+  "updated_at": "2026-12-10T14:54:16Z",
+  "version": "7798388112f83c4b"
+}

@@ -1,0 +1,350 @@
+{
+  "season": "2026",
+  "charts": [
+    {
+      "id": "drivers_progression",
+      "season": "2026",
+      "title": "2026 Drivers' Championship Progression (Top 10)",
+      "file": "data/charts/drivers_progression.png",
+      "updated_at": "2026-12-09T22:01:59Z"
+    },
+    {
+      "id": "constructors_progression",
+      "season": "2026",
+      "title": "2026 Constructors' Championship Progression",
+      "file": "data/charts/constructors_progression.png",
+      "updated_at": "2026-12-09T22:01:59Z"
+    },
+    {
+      "id": "2026_r23_tyre_strategy",
+      "season": "2026",
+      "title": "2026 Abu Dhabi Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r23_tyre_strategy.png",
+      "updated_at": "2026-12-09T22:02:19Z"
+    },
+    {
+      "id": "2026_r23_race_positions",
+      "season": "2026",
+      "title": "2026 Abu Dhabi Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r23_race_positions.png",
+      "updated_at": "2026-12-09T22:02:19Z"
+    },
+    {
+      "id": "2026_r23_quali_trace",
+      "season": "2026",
+      "title": "2026 Abu Dhabi Grand Prix — Qualifying Speed Trace (P1 vs P2)",
+      "file": "data/charts/2026_r23_quali_trace.png",
+      "updated_at": "2026-12-09T22:02:19Z"
+    },
+    {
+      "id": "2026_r22_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R22 Qatar Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r22_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r22_race_positions",
+      "season": "2026",
+      "title": "2026 R22 Qatar Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r22_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r21_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R21 Las Vegas Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r21_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r21_race_positions",
+      "season": "2026",
+      "title": "2026 R21 Las Vegas Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r21_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r20_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R20 Brazilian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r20_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r20_race_positions",
+      "season": "2026",
+      "title": "2026 R20 Brazilian Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r20_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r19_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R19 Mexico City Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r19_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r19_race_positions",
+      "season": "2026",
+      "title": "2026 R19 Mexico City Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r19_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r18_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R18 United States Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r18_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r18_race_positions",
+      "season": "2026",
+      "title": "2026 R18 United States Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r18_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r17_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R17 Singapore Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r17_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r17_race_positions",
+      "season": "2026",
+      "title": "2026 R17 Singapore Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r17_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r16_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R16 Bahrain Grand Prix in Malaysia — Tyre Strategy",
+      "file": "data/charts/2026_r16_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r16_race_positions",
+      "season": "2026",
+      "title": "2026 R16 Bahrain Grand Prix in Malaysia — Race Position Chart",
+      "file": "data/charts/2026_r16_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r15_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R15 Azerbaijan Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r15_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r15_race_positions",
+      "season": "2026",
+      "title": "2026 R15 Azerbaijan Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r15_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r14_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R14 Spanish Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r14_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r14_race_positions",
+      "season": "2026",
+      "title": "2026 R14 Spanish Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r14_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r13_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R13 Italian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r13_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r13_race_positions",
+      "season": "2026",
+      "title": "2026 R13 Italian Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r13_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r12_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R12 Dutch Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r12_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r12_race_positions",
+      "season": "2026",
+      "title": "2026 R12 Dutch Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r12_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r11_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R11 Hungarian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r11_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r11_race_positions",
+      "season": "2026",
+      "title": "2026 R11 Hungarian Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r11_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r10_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R10 Belgian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r10_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r10_race_positions",
+      "season": "2026",
+      "title": "2026 R10 Belgian Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r10_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r09_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R9 British Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r09_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r09_race_positions",
+      "season": "2026",
+      "title": "2026 R9 British Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r09_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r08_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R8 Austrian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r08_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r08_race_positions",
+      "season": "2026",
+      "title": "2026 R8 Austrian Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r08_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r07_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R7 Barcelona Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r07_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r07_race_positions",
+      "season": "2026",
+      "title": "2026 R7 Barcelona Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r07_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r06_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R6 Monaco Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r06_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r06_race_positions",
+      "season": "2026",
+      "title": "2026 R6 Monaco Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r06_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r05_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R5 Canadian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r05_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r05_race_positions",
+      "season": "2026",
+      "title": "2026 R5 Canadian Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r05_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r04_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R4 Miami Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r04_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r04_race_positions",
+      "season": "2026",
+      "title": "2026 R4 Miami Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r04_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r03_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R3 Japanese Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r03_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r03_race_positions",
+      "season": "2026",
+      "title": "2026 R3 Japanese Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r03_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r02_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R2 Chinese Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r02_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r02_race_positions",
+      "season": "2026",
+      "title": "2026 R2 Chinese Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r02_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r01_tyre_strategy",
+      "season": "2026",
+      "title": "2026 R1 Australian Grand Prix — Tyre Strategy",
+      "file": "data/charts/2026_r01_tyre_strategy.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    },
+    {
+      "id": "2026_r01_race_positions",
+      "season": "2026",
+      "title": "2026 R1 Australian Grand Prix — Race Position Chart",
+      "file": "data/charts/2026_r01_race_positions.png",
+      "updated_at": "2026-12-10T14:54:16Z"
+    }
+  ],
+  "updated_at": "2026-12-10T14:54:16Z",
+  "version": "93d7171d73681d76"
+}

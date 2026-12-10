@@ -1,8 +1,13 @@
 {
   "files": {
     "calendar.json": "5390f0464237db49",
+    "charts/2023/index.json": "7798388112f83c4b",
+    "charts/2024/index.json": "9535edaf7714a6c7",
+    "charts/2025/index.json": "381e72a774f4825e",
+    "charts/2026/index.json": "93d7171d73681d76",
     "charts/index.json": "8a54f98054440d0c",
-    "fia.json": "f8c10e9f5284df5c",
+    "charts/seasons.json": "0dfdbc4285a08fd2",
+    "fia.json": "b07e94da978ec38f",
     "last_race.json": "37f44a4b2a74fba2",
     "live.json": "9f6bbddda3fa53a4",
     "next.json": "de563e4a7b7161b7",
@@ -167,6 +172,6 @@
     "stats/2026.json": "12fa9fa0caa3b979",
     "stats/seasons.json": "1c2d02a6ff21ae44"
   },
-  "updated_at": "2026-12-10T14:25:24Z",
-  "version": "067c30d506ac0879"
+  "updated_at": "2026-12-10T14:54:16Z",
+  "version": "a487a0b454af5866"
 }

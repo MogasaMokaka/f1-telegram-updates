@@ -30,6 +30,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Install Playwright Chromium for Mini App UI tests
+        run: playwright install chromium --with-deps
+
       - name: Ruff lint
         run: ruff check bot tests
 

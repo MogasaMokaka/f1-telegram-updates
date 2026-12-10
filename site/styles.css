@@ -14,6 +14,8 @@
   --chrome-height: 108px;
   --bottom-bar-pad: 0px;
   --fav-bg: rgba(225, 6, 0, 0.14);
+  --team-accent: transparent;
+  --header-bg: var(--bg);
 }
 
 @media (prefers-color-scheme: light) {
@@ -56,11 +58,13 @@ body {
   left: 0;
   right: 0;
   z-index: 40;
-  background: var(--bg);
+  background: var(--header-bg);
   padding-top: var(--safe-top);
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
+  border-top: 3px solid var(--team-accent);
   border-bottom: 1px solid var(--border);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .app-header {
