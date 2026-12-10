@@ -659,5 +659,6 @@
     }
   ],
   "has_fia": true,
-  "updated_at": "2026-12-10T05:57:57Z"
+  "updated_at": "2026-12-10T05:57:57Z",
+  "version": "f98b86f9b2eb6cc8"
 }

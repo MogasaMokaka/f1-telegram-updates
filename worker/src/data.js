@@ -1,9 +1,9 @@
 /**
- * Fetch static F1 JSON data files from raw.githubusercontent.com with 60s edge caching.
+ * Fetch static F1 JSON data files from GitHub Pages with 60s max edge caching.
  */
 
 export const DEFAULT_DATA_BASE_URL =
-  "https://raw.githubusercontent.com/MogasaMokaka/f1-telegram-updates/master/site/data";
+  "https://mogasamokaka.github.io/f1-telegram-updates/data";
 
 export const EDGE_CACHE_TTL_SECONDS = 60;
 

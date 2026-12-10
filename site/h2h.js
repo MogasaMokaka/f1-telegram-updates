@@ -243,3 +243,40 @@ export function buildAvailableSeasons(currentSeason, manifestSeasons = [], minSe
   }
   return Array.from(set).sort((a, b) => Number(b) - Number(a));
 }
+
+/**
+ * Strictly resolve data for a specific season — NEVER falls back to another season's payload.
+ */
+export function selectSeasonData(requestedSeason, currentPayload = null, archiveCache = {}) {
+  const target = String(requestedSeason || "").trim();
+  if (!target) return null;
+  if (currentPayload && String(currentPayload.season || "") === target) {
+    return currentPayload;
+  }
+  const cached = archiveCache?.[target] || null;
+  if (cached && String(cached.season || "") === target) {
+    return cached;
+  }
+  return null;
+}
+
+/**
+ * Return the subset of file paths whose manifest version changed (or are missing locally).
+ */
+export function diffManifestVersions(
+  prevVersions = {},
+  manifestFiles = {},
+  trackedPaths = [],
+  loadedMap = {}
+) {
+  const toFetch = [];
+  for (const filePath of trackedPaths) {
+    const remoteVer = manifestFiles?.[filePath];
+    const localVer = prevVersions?.[filePath];
+    const hasLoaded = Boolean(loadedMap?.[filePath]);
+    if (!hasLoaded || (remoteVer && remoteVer !== localVer)) {
+      toFetch.push(filePath);
+    }
+  }
+  return toFetch;
+}

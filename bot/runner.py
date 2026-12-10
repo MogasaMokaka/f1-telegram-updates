@@ -19,7 +19,7 @@ from bot.charts import (
     render_championship_progression_chart,
     render_constructors_progression_chart,
 )
-from bot.data_export import DEFAULT_SITE_DATA_DIR, export_site_data
+from bot.data_export import DEFAULT_SITE_DATA_DIR
 from bot.extras import (
     build_channel_description,
     build_dotd_poll,
@@ -148,6 +148,13 @@ from bot.runner_helpers import (
     send_rate_limited_bot_status as send_rate_limited_bot_status,
 )
 from bot.season_review import build_season_review_bundle, send_season_review_sequence
+from bot.snapshot import (
+    build_run_snapshot,
+    check_channel_site_consistency,
+    export_from_snapshot,
+    extract_snapshot_summary,
+    format_data_mismatch_alert,
+)
 from bot.state import (
     DEFAULT_STATE_PATH,
     BotState,
@@ -368,15 +375,10 @@ def run_poll(
     youtube_ok = True
     checked_sources_now: list[str] = []
 
-    # 1. Calendar (every 30 min; always on baseline or if no cached calendar)
+    # 1. Calendar (checked on EVERY run — every 5 min — so schedule/TBC changes sync immediately)
     t0 = time.monotonic()
-    cal_due = (
-        is_baseline
-        or not respect_source_gates
-        or gate_state.cached_active_calendar is None
-        or is_source_due(gate_state, "calendar", now_utc, 30)
-    )
-    if cal_due and not _budget_exceeded():
+    cal_due = not _budget_exceeded()
+    if cal_due:
         try:
             current_schedule = fetch_schedule_fn("current")
         except F1DataError as exc:
@@ -397,6 +399,8 @@ def run_poll(
         active_cal = _resolve_active_calendar(current_schedule, next_season_calendar, now_utc)
         if active_cal:
             checked_sources_now.append("calendar")
+        elif gate_state.cached_active_calendar:
+            active_cal = gate_state.cached_active_calendar
         report.step_timings["calendar"] = f"{time.monotonic() - t0:.2f}s"
     else:
         active_cal = gate_state.cached_active_calendar
@@ -2067,60 +2071,116 @@ def run_poll(
         pruned = prune_old_state(state, now_utc)
         if pruned > 0:
             state_changed = True
+        target_export_dir = (
+            export_data_dir
+            if export_data_dir is not None
+            else (DEFAULT_SITE_DATA_DIR if state_path == DEFAULT_STATE_PATH else None)
+        )
+
+        # Phase 6G: Build ONE normalized DataSnapshot for site/data export + consistency check
+        exp_ds: dict[str, Any] | None = None
+        exp_cs: dict[str, Any] | None = None
+        exp_races: list[dict[str, Any]] | None = None
+        exp_qualis: list[dict[str, Any]] | None = None
+        exp_season = str(
+            (state.last_race or {}).get("season") or state.active_season or active_season or ""
+        )
+        if state_changed and target_export_dir is not None:
+            try:
+                exp_ds = fetch_driver_standings_fn()
+                exp_cs = fetch_constructor_standings_fn()
+            except F1DataError:
+                pass
+            exp_round = int((state.last_race or {}).get("round") or 0)
+            if exp_season and exp_round > 0:
+                with contextlib.suppress(F1DataError):
+                    exp_races, exp_qualis = _fetch_season_rq(exp_season, exp_round)
+
+        run_snapshot = build_run_snapshot(
+            now_utc=now_utc,
+            calendar_data=active_cal,
+            driver_standings_data=exp_ds,
+            constructor_standings_data=exp_cs,
+            last_race_data=last_race_data,
+            last_quali_data=last_quali_data,
+            last_sprint_data=last_sprint_data,
+            season_races=exp_races,
+            season_qualis=exp_qualis,
+            stats_season=exp_season,
+            fia_docs=fia_docs or None,
+            fia_car_map=car_map or None,
+            active_season=active_season,
+        )
+
         if state_changed:
-            state.last_run = now_iso
-            save_state(state, state_path)
-            report.state_written = True
-            target_export_dir = (
-                export_data_dir
-                if export_data_dir is not None
-                else (DEFAULT_SITE_DATA_DIR if state_path == DEFAULT_STATE_PATH else None)
-            )
+            snap_summary = extract_snapshot_summary(run_snapshot)
+            if snap_summary:
+                merged_summary = dict(state.last_posted_summary)
+                merged_summary.update(snap_summary)
+                state.last_posted_summary = merged_summary
             if target_export_dir is not None:
                 try:
-                    exp_ds: dict[str, Any] | None = None
-                    exp_cs: dict[str, Any] | None = None
-                    try:
-                        exp_ds = fetch_driver_standings_fn()
-                        exp_cs = fetch_constructor_standings_fn()
-                    except F1DataError:
-                        pass
-                    exp_races: list[dict[str, Any]] | None = None
-                    exp_qualis: list[dict[str, Any]] | None = None
-                    exp_season = str(
-                        (state.last_race or {}).get("season")
-                        or state.active_season
-                        or active_season
-                        or ""
-                    )
-                    exp_round = int((state.last_race or {}).get("round") or 0)
-                    if exp_season and exp_round > 0:
-                        with contextlib.suppress(F1DataError):
-                            exp_races, exp_qualis = _fetch_season_rq(exp_season, exp_round)
-                    export_site_data(
+                    export_from_snapshot(
+                        run_snapshot,
                         output_dir=target_export_dir,
-                        now_utc=now_utc,
-                        driver_standings_data=exp_ds,
-                        constructor_standings_data=exp_cs,
-                        last_race_data=last_race_data,
-                        last_quali_data=last_quali_data,
-                        last_sprint_data=last_sprint_data,
-                        calendar_data=active_cal,
-                        season_races=exp_races,
-                        season_qualis=exp_qualis,
-                        season_label=exp_season,
-                        fia_docs=fia_docs or None,
-                        fia_car_map=car_map or None,
                         download_pdf_fn=download_pdf_fn,
                     )
                 except Exception as exc:
                     logger.warning("Could not export site/data JSON files: %s", exc)
+            state.last_run = now_iso
+            save_state(state, state_path)
+            report.state_written = True
         elif should_run_weekly_keepalive(state, now_utc):
             state.last_run = now_iso
             save_state(state, state_path)
             report.keepalive_updated = True
             report.state_written = True
             logger.info("Weekly Monday keepalive: updated last_run in state.json.")
+
+        # Phase 6G: Channel <-> site/data consistency check on EVERY run
+        if target_export_dir is not None and target_export_dir.exists():
+            mismatches = check_channel_site_consistency(state, run_snapshot, target_export_dir)
+            if mismatches:
+                logger.warning(
+                    "Channel <-> site/data mismatch detected: %s; re-exporting.", mismatches
+                )
+                if run_snapshot.driver_standings_data is None:
+                    with contextlib.suppress(F1DataError):
+                        run_snapshot.driver_standings_data = fetch_driver_standings_fn()
+                        run_snapshot.constructor_standings_data = fetch_constructor_standings_fn()
+                with contextlib.suppress(Exception):
+                    export_from_snapshot(
+                        run_snapshot,
+                        output_dir=target_export_dir,
+                        download_pdf_fn=download_pdf_fn,
+                    )
+                mismatches = check_channel_site_consistency(state, run_snapshot, target_export_dir)
+                if mismatches:
+                    alert_sent_any = False
+                    for field_name in mismatches:
+                        err_key = f"data_mismatch:{field_name}"
+                        last_iso = state.error_alert_timestamps.get(err_key)
+                        too_soon = False
+                        if last_iso:
+                            with contextlib.suppress(ValueError):
+                                last_dt = datetime.fromisoformat(
+                                    last_iso.replace("Z", "+00:00")
+                                ).astimezone(UTC)
+                                if (now_utc - last_dt).total_seconds() < 3600:
+                                    too_soon = True
+                        if too_soon:
+                            continue
+                        alert_txt = format_data_mismatch_alert(
+                            field_name, run_url=_github_run_url()
+                        )
+                        res = send_plain_fn(alert_txt, disable_notification=True)
+                        if res.ok or res.delivery_uncertain:
+                            state.error_alert_timestamps[err_key] = now_iso
+                            alert_sent_any = True
+                    if alert_sent_any:
+                        state.last_run = now_iso
+                        save_state(state, state_path)
+                        report.state_written = True
 
     report.step_timings["total"] = f"{time.monotonic() - run_started_mono:.2f}s"
     if not message_prefix:

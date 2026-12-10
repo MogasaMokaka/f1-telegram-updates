@@ -281,10 +281,10 @@ async function handleNext(env, fetchImpl, nowMs) {
   for (const [key, label] of SESSION_ORDER) {
     const s = sessions[key];
     if (!s) continue;
-    const eatFmt = formatEatSessionTime(s.eat || s.utc);
+    const eatFmt = ev.tbc ? "TBC" : formatEatSessionTime(s.eat || s.utc);
     sessionLines.push(`• <b>${esc(label)}:</b> ${esc(eatFmt)}`);
     richRows.push([label, eatFmt]);
-    if (!nextCountdownLine && s.utc && Date.parse(s.utc) > nowMs) {
+    if (!ev.tbc && !nextCountdownLine && s.utc && Date.parse(s.utc) > nowMs) {
       const cd = formatCountdown(s.utc, nowMs);
       if (cd) {
         nextCountdownLine = `⏳ <b>${esc(label)}</b> in <b>${esc(cd)}</b>`;

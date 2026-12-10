@@ -810,5 +810,6 @@
   ],
   "charts": [],
   "has_fia": false,
-  "updated_at": "2026-12-09T21:54:43Z"
+  "updated_at": "2026-12-09T21:54:43Z",
+  "version": "a0818486c98cf4f6"
 }

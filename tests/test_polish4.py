@@ -91,10 +91,14 @@ def test_source_gating_and_openf1_window(tmp_path: Path) -> None:
     yt_mock = MagicMock(return_value=[])
     race_mock = MagicMock(return_value={"MRData": {"RaceTable": {"Races": []}}})
 
+    cal_mock = MagicMock(return_value={"season": "2027", "events": []})
+    sched_mock = MagicMock(return_value={"MRData": {"RaceTable": {"season": "2026", "Races": []}}})
     mock_send = MagicMock(return_value=SendResult(ok=True, message_id=1))
     report = run_poll(
         state_path=sp,
         now=now,
+        fetch_schedule_fn=sched_mock,
+        fetch_calendar_fn=cal_mock,
         fetch_fia_docs_fn=fia_mock,
         fetch_youtube_fn=yt_mock,
         fetch_race_fn=race_mock,
@@ -104,7 +108,8 @@ def test_source_gating_and_openf1_window(tmp_path: Path) -> None:
     assert fia_mock.call_count == 0
     assert yt_mock.call_count == 0
     assert race_mock.call_count == 0
-    assert report.step_timings["calendar"] == "0.00s(cached)"
+    assert sched_mock.call_count == 1  # Phase 6G: calendar checked on every run
+    assert cal_mock.call_count == 1
     assert report.step_timings["fia"] == "0.00s(gated)"
     assert "total" in report.step_timings
 

@@ -8,8 +8,10 @@ import {
   buildAvailableSeasons,
   classifyDnfRow,
   computeDriverH2H,
+  diffManifestVersions,
   isFinishedRow,
   resolveRolloverState,
+  selectSeasonData,
 } from "../../site/h2h.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -151,4 +153,33 @@ test("resolveRolloverState handles pre-Round-1 2027 and post-Round-1 2027", () =
     "2025",
     "2021",
   ]);
+});
+
+test("selectSeasonData NEVER falls back to another season's data", () => {
+  const stats2026 = { season: "2026", rounds_completed: 23, drivers: [{ code: "ANT" }] };
+  const stats2024 = { season: "2024", rounds_completed: 24, drivers: [{ code: "VER" }] };
+  const cache = { 2024: stats2024, 2026: stats2026 };
+
+  // Requesting 2027 when only 2026/2024 exist MUST return null (never 2026!)
+  assert.equal(selectSeasonData("2027", stats2026, cache), null);
+  // Requesting 2026 returns 2026
+  assert.equal(selectSeasonData("2026", stats2026, cache)?.season, "2026");
+  // Requesting 2024 returns 2024
+  assert.equal(selectSeasonData("2024", stats2026, cache)?.season, "2024");
+  // Even if cache mistakenly holds a mismatched season object, reject it
+  assert.equal(selectSeasonData("2027", stats2026, { 2027: stats2026 }), null);
+});
+
+test("diffManifestVersions only re-downloads files whose version changed or are missing", () => {
+  const prev = { "next.json": "aaa111", "standings.json": "bbb222" };
+  const manifest = { "next.json": "ccc333", "standings.json": "bbb222", "calendar.json": "ddd444" };
+  const loaded = { "next.json": true, "standings.json": true, "calendar.json": false };
+
+  const toFetch = diffManifestVersions(
+    prev,
+    manifest,
+    ["next.json", "standings.json", "calendar.json"],
+    loaded
+  );
+  assert.deepEqual(toFetch, ["next.json", "calendar.json"]);
 });

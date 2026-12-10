@@ -87,6 +87,8 @@ class BotState:
     # Phase 6A: Season review tracking
     posted_season_reviews: list[str] = field(default_factory=list)
     pending_season_review: dict[str, Any] | None = None
+    # Phase 6G: Last-posted canonical summary for channel <-> site/data consistency check
+    last_posted_summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -141,6 +143,7 @@ class BotState:
                 if isinstance(self.pending_season_review, dict)
                 else None
             ),
+            "last_posted_summary": dict(self.last_posted_summary),
         }
 
     @classmethod
@@ -207,6 +210,7 @@ class BotState:
                 if isinstance(data.get("pending_season_review"), dict)
                 else None
             ),
+            last_posted_summary=dict(data.get("last_posted_summary") or {}),
         )
 
 

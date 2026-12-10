@@ -3,7 +3,9 @@ import {
   buildAvailableSeasons,
   classifyDnfRow,
   computeDriverH2H,
+  diffManifestVersions,
   resolveRolloverState,
+  selectSeasonData,
 } from "./h2h.js";
 
 const tg = window.Telegram?.WebApp;
@@ -95,6 +97,10 @@ const state = {
   chartsSeasonCache: {},
   selectedChartIdx: 0,
   data: {},
+  versions: {},
+  manifestUpdatedAt: null,
+  standingsMissing: new Set(),
+  statsMissing: new Set(),
   isFullscreen: false,
   alertsEnabled: false,
   settings: {
@@ -105,6 +111,8 @@ const state = {
   },
   countdownTimer: null,
   livePollTimer: null,
+  manifestPollTimer: null,
+  ageLabelTimer: null,
 };
 
 function esc(val) {
@@ -312,7 +320,8 @@ function formatDateRange(startYmd, endYmd) {
 function formatAgeLabel() {
   const lbl = document.getElementById("updated-label");
   if (!lbl) return;
-  const iso = state.data.standings?.updated_at || state.data.next?.updated_at;
+  const iso =
+    state.manifestUpdatedAt || state.data.next?.updated_at || state.data.standings?.updated_at;
   if (!iso) return;
   const mins = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000));
   if (mins < 1) lbl.textContent = "Updated just now";
@@ -536,17 +545,21 @@ function renderRolloverBanner(rollover, note = "") {
 async function loadArchivedStandings(season) {
   if (state.standingsCache[season]) return state.standingsCache[season];
   const d = await fetchJsonOptional(`standings/${season}.json`);
-  if (d) state.standingsCache[season] = d;
-  return d;
+  if (d && String(d.season) === String(season)) {
+    state.standingsCache[season] = d;
+    state.standingsMissing.delete(season);
+    return d;
+  }
+  state.standingsMissing.add(season);
+  return null;
 }
 
 // --- Standings ---
 function renderStandings() {
   const rollover = resolveRolloverState(state.data);
-  const seasons = buildAvailableSeasons(
-    rollover.currentSeason,
-    state.data.standingsSeasons?.seasons || state.data.seasons?.seasons || []
-  );
+  const archivedStandingsSeasons =
+    state.data.standingsSeasons?.seasons || state.data.seasons?.seasons || [];
+  const seasons = buildAvailableSeasons(rollover.currentSeason, archivedStandingsSeasons);
   if (!state.standingsSeason || !seasons.includes(state.standingsSeason)) {
     state.standingsSeason = rollover.currentSeason;
   }
@@ -558,37 +571,29 @@ function renderStandings() {
     )
     .join("");
 
-  let d = null;
-  let bannerHtml = "";
-  let titleLabel = `🏆 ${esc(state.standingsSeason)} Championship Standings`;
-  let metaLabel = "";
+  const titleLabel = `🏆 ${esc(state.standingsSeason)} Championship Standings`;
+  const d = selectSeasonData(state.standingsSeason, state.data.standings, state.standingsCache);
+  const hasArchivedFile = archivedStandingsSeasons.includes(state.standingsSeason);
 
-  if (state.standingsSeason === rollover.currentSeason) {
-    if (rollover.isPreRound1) {
-      bannerHtml = renderRolloverBanner(
-        rollover,
-        `Showing ${rollover.previousSeason} final standings below until Round 1 finishes.`
-      );
-      d = state.data.standings;
-      titleLabel = `🏆 ${esc(d?.season || rollover.previousSeason)} Final Standings`;
-      metaLabel = d ? `Final • After Round ${esc(d.round ?? "—")}` : "";
-    } else {
-      d = state.data.standings;
-      metaLabel = d ? `After Round ${esc(d.round ?? "—")}` : "";
-    }
-  } else {
-    d = state.standingsCache[state.standingsSeason];
-    if (!d) {
-      loadArchivedStandings(state.standingsSeason).then((loaded) => {
-        if (loaded && state.tab === "standings") render();
+  if (!d) {
+    if (hasArchivedFile && !state.standingsMissing.has(state.standingsSeason)) {
+      loadArchivedStandings(state.standingsSeason).then(() => {
+        if (state.tab === "standings") render();
       });
-      return `<section class="card"><div class="card-title">${titleLabel}</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.standingsSeason)} final standings…</p></div></section>`;
+      return `<section class="card"><div class="card-title">${titleLabel}</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.standingsSeason)} standings…</p></div></section>`;
     }
-    titleLabel = `🏆 ${esc(d.season)} Final Standings`;
-    metaLabel = `Final • After Round ${esc(d.round ?? "—")}`;
+    return `
+      <section class="card">
+        <div class="card-title">${titleLabel}</div>
+        <div class="pill-row">${seasonPills}</div>
+        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.standingsSeason)}.</div>
+      </section>`;
   }
 
-  if (!d) return `<div class="card">Standings data unavailable.</div>`;
+  const isHistorical = state.standingsSeason !== rollover.currentSeason;
+  const metaLabel = isHistorical
+    ? `Final • After Round ${esc(d.round ?? "—")}`
+    : `After Round ${esc(d.round ?? "—")}`;
   const isDrivers = state.standingsView === "drivers";
   const rowsHtml = isDrivers
     ? (d.drivers || [])
@@ -620,7 +625,6 @@ function renderStandings() {
         .join("");
 
   return `
-    ${bannerHtml}
     <section class="card">
       <div class="card-title">${titleLabel}</div>
       <div class="card-meta">${metaLabel}</div>
@@ -867,29 +871,14 @@ function renderResults() {
     )
     .join("");
 
-  // Pre-Round-1 of current season: show upcoming calendar + archive switcher
+  // No completed races yet for this season: never fall back to another season's results
   const hasArchivedForSeason = archivedSeasons.includes(state.resultsSeason);
-  if (!hasArchivedForSeason && state.resultsSeason === rollover.currentSeason) {
-    const calEvents =
-      state.data.calendar?.season === rollover.currentSeason ? state.data.calendar.events || [] : [];
-    const upcomingRows = calEvents
-      .map(
-        (ev) => `
-      <div class="cal-item">
-        <div>
-          <div><strong>${ev.round != null ? `R${esc(ev.round)} · ` : ""}${esc(ev.name)}</strong> ${ev.is_sprint ? `<span class="badge badge-sprint">Sprint</span>` : ""}</div>
-          <div class="driver-sub">${esc(formatDateRange(ev.start_date, ev.end_date))}${ev.venue ? ` • ${esc(ev.venue)}` : ""}</div>
-        </div>
-        <span class="badge">${ev.tbc ? "TBC" : "Upcoming"}</span>
-      </div>`
-      )
-      .join("");
+  if (!hasArchivedForSeason) {
     return `
-      ${renderRolloverBanner(rollover, `No ${rollover.currentSeason} rounds completed yet. Select ${rollover.previousSeason}–2021 above for the full archive.`)}
       <section class="card">
-        <div class="card-title">🏁 ${esc(rollover.currentSeason)} Results &amp; Archive</div>
+        <div class="card-title">🏁 ${esc(state.resultsSeason)} Results &amp; Archive</div>
         <div class="pill-row">${seasonPills}</div>
-        <div>${upcomingRows || `<div class="card-meta">No rounds scheduled yet.</div>`}</div>
+        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.resultsSeason)}.</div>
       </section>
     `;
   }
@@ -956,8 +945,13 @@ function renderCalendar() {
 async function loadArchivedStats(season) {
   if (state.statsCache[season]) return state.statsCache[season];
   const d = await fetchJsonOptional(`stats/${season}.json`);
-  if (d) state.statsCache[season] = d;
-  return d;
+  if (d && String(d.season) === String(season)) {
+    state.statsCache[season] = d;
+    state.statsMissing.delete(season);
+    return d;
+  }
+  state.statsMissing.add(season);
+  return null;
 }
 
 async function ensureH2HRoundsLoaded(seasonScope) {
@@ -1043,10 +1037,10 @@ function renderH2HBar(label, valA, valB, colorA, colorB, lowerIsBetter = false, 
     </div>`;
 }
 
-function renderDriverH2HSection(archivedSeasons) {
-  const scopeOptions = ["all", ...archivedSeasons];
+function renderDriverH2HSection(allSeasons, archivedSeasons) {
+  const scopeOptions = ["all", ...allSeasons];
   if (!state.h2hSeason || !scopeOptions.includes(state.h2hSeason)) {
-    state.h2hSeason = archivedSeasons[0] || "2026";
+    state.h2hSeason = allSeasons[0] || "2026";
   }
 
   const scopePills = scopeOptions
@@ -1056,10 +1050,18 @@ function renderDriverH2HSection(archivedSeasons) {
     )
     .join("");
 
+  // Strictly no fallback to another season if this season has no completed races yet
+  if (state.h2hSeason !== "all" && !archivedSeasons.includes(state.h2hSeason)) {
+    return `<div class="pill-row">${scopePills}</div><div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.h2hSeason)}.</div>`;
+  }
+
   const { rounds, drivers, ready } = getH2HPool(state.h2hSeason);
   if (!ready) {
     ensureH2HRoundsLoaded(state.h2hSeason);
     return `<div class="pill-row">${scopePills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${state.h2hSeason === "all" ? "2021+ archive" : state.h2hSeason} rounds for H2H…</p></div>`;
+  }
+  if (!rounds.length) {
+    return `<div class="pill-row">${scopePills}</div><div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.h2hSeason)}.</div>`;
   }
 
   const codes = drivers.map((d) => d.code);
@@ -1153,12 +1155,13 @@ function renderStats() {
     </div>`;
 
   if (state.statsMode === "h2h") {
+    const resArchivedSeasons = state.data.seasons?.seasons || archivedSeasons;
     return `
       <section class="card">
         <div class="card-title">⚔️ Driver vs Driver H2H</div>
         <div class="card-meta">Counts only rounds where both drivers took part</div>
         ${modeTabs}
-        ${renderDriverH2HSection(archivedSeasons)}
+        ${renderDriverH2HSection(seasons, resArchivedSeasons)}
       </section>`;
   }
 
@@ -1169,27 +1172,33 @@ function renderStats() {
     )
     .join("");
 
-  let d = null;
-  let bannerHtml = "";
-  if (state.statsSeason === rollover.currentSeason && rollover.isPreRound1) {
-    bannerHtml = renderRolloverBanner(
-      rollover,
-      `Showing ${rollover.previousSeason} final stats below until Round 1 finishes.`
-    );
-    d = state.data.season_stats;
-  } else if (state.data.season_stats?.season === state.statsSeason) {
-    d = state.data.season_stats;
-  } else {
-    d = state.statsCache[state.statsSeason];
-    if (!d) {
-      loadArchivedStats(state.statsSeason).then((loaded) => {
-        if (loaded && state.tab === "stats") render();
+  // Strictly match requested season — NEVER fall back to another season's stats
+  const d = selectSeasonData(state.statsSeason, state.data.season_stats, state.statsCache);
+  const hasArchivedStats = archivedSeasons.includes(state.statsSeason);
+  if (!d) {
+    if (hasArchivedStats && !state.statsMissing.has(state.statsSeason)) {
+      loadArchivedStats(state.statsSeason).then(() => {
+        if (state.tab === "stats") render();
       });
       return `<section class="card"><div class="card-title">📊 ${esc(state.statsSeason)} Season Stats</div>${modeTabs}<div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.statsSeason)} stats…</p></div></section>`;
     }
+    return `
+      <section class="card">
+        <div class="card-title">📊 ${esc(state.statsSeason)} Season Stats</div>
+        ${modeTabs}
+        <div class="pill-row">${seasonPills}</div>
+        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.statsSeason)}.</div>
+      </section>`;
   }
-
-  if (!d) return `<div class="card">Season stats unavailable.</div>`;
+  if (!d.rounds_completed && !(d.drivers || []).length) {
+    return `
+      <section class="card">
+        <div class="card-title">📊 ${esc(state.statsSeason)} Season Stats</div>
+        ${modeTabs}
+        <div class="pill-row">${seasonPills}</div>
+        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.statsSeason)}.</div>
+      </section>`;
+  }
   const isDrivers = state.statsView === "drivers";
   const { col, dir } = state.statsSort;
   const mult = dir === "asc" ? 1 : -1;
@@ -1213,7 +1222,6 @@ function renderStats() {
     : `<tr><th>Constructor</th><th class="num sortable" data-sort="points">Pts</th><th class="num sortable" data-sort="wins">W</th><th class="num sortable" data-sort="podiums">Pod</th><th class="num sortable" data-sort="poles">Pol</th><th class="num sortable" data-sort="dnfs">DNF</th><th class="num sortable" data-sort="avg_finish">Avg F</th></tr>`;
 
   return `
-    ${bannerHtml}
     <section class="card">
       <div class="card-title">📊 ${esc(d.season)} Season Stats</div>
       <div class="card-meta">${esc(d.rounds_completed)} rounds • DNF includes classified retirements (cl) • Tap headers to sort</div>
@@ -1868,10 +1876,25 @@ function render() {
   document.getElementById("btn-toggle-alerts")?.addEventListener("click", toggleDriverAlerts);
 }
 
-// --- Data loading ---
-async function fetchJsonOptional(path) {
+// --- Data loading & Manifest-driven sync ---
+const CORE_DATA_FILES = [
+  ["standings", "standings.json"],
+  ["next", "next.json"],
+  ["last_race", "last_race.json"],
+  ["calendar", "calendar.json"],
+  ["season_stats", "season_stats.json"],
+  ["fia", "fia.json"],
+  ["charts", "charts/index.json"],
+  ["live", "live.json"],
+  ["seasons", "results/seasons.json"],
+  ["standingsSeasons", "standings/seasons.json"],
+  ["statsSeasons", "stats/seasons.json"],
+];
+
+async function fetchJsonOptional(path, versionHint = null) {
   try {
-    const res = await fetch(`./data/${path}?t=${Math.floor(Date.now() / 60000)}`);
+    const bust = versionHint ? `v=${encodeURIComponent(versionHint)}` : `t=${Date.now()}`;
+    const res = await fetch(`./data/${path}?${bust}`, { cache: "no-store" });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -1879,59 +1902,108 @@ async function fetchJsonOptional(path) {
   }
 }
 
+function invalidateChangedArchiveCaches(prevVersions, manifestFiles) {
+  for (const [filePath, remoteVer] of Object.entries(manifestFiles || {})) {
+    if (prevVersions[filePath] === remoteVer) continue;
+    const mSt = filePath.match(/^standings\/(\d{4})\.json$/);
+    if (mSt) {
+      delete state.standingsCache[mSt[1]];
+      state.standingsMissing.delete(mSt[1]);
+    }
+    const mStat = filePath.match(/^stats\/(\d{4})\.json$/);
+    if (mStat) {
+      delete state.statsCache[mStat[1]];
+      state.statsMissing.delete(mStat[1]);
+    }
+    const mIdx = filePath.match(/^results\/(\d{4})\/index\.json$/);
+    if (mIdx) {
+      delete state.archiveCache[mIdx[1]];
+      delete state.h2hRoundsCache[mIdx[1]];
+      delete state.chartsSeasonCache[mIdx[1]];
+    }
+    const mRd = filePath.match(/^results\/(\d{4})\/(\d+)\.json$/);
+    if (mRd) {
+      delete state.archiveCache[`${mRd[1]}-${mRd[2]}`];
+      delete state.h2hRoundsCache[mRd[1]];
+    }
+  }
+}
+
 async function refreshAllData(isManual = false) {
   if (isManual) hapticImpact("light");
-  const [
-    standings,
-    next,
-    last_race,
-    calendar,
-    season_stats,
-    fia,
-    charts,
-    live,
-    seasons,
-    standingsSeasons,
-    statsSeasons,
-  ] = await Promise.all([
-    fetchJsonOptional("standings.json"),
-    fetchJsonOptional("next.json"),
-    fetchJsonOptional("last_race.json"),
-    fetchJsonOptional("calendar.json"),
-    fetchJsonOptional("season_stats.json"),
-    fetchJsonOptional("fia.json"),
-    fetchJsonOptional("charts/index.json"),
-    fetchJsonOptional("live.json"),
-    fetchJsonOptional("results/seasons.json"),
-    fetchJsonOptional("standings/seasons.json"),
-    fetchJsonOptional("stats/seasons.json"),
-  ]);
 
-  const fresh = {
-    standings,
-    next,
-    last_race,
-    calendar,
-    season_stats,
-    fia,
-    charts,
-    live,
-    seasons,
-    standingsSeasons,
-    statsSeasons,
-  };
-  if (standings || next || last_race) {
-    state.data = {
-      ...state.data,
-      ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v)),
-    };
-    deviceSet(CACHE_KEY, JSON.stringify(state.data));
+  // Always fetch manifest.json with cache-busting (?t=now)
+  let manifest = null;
+  try {
+    const res = await fetch(`./data/manifest.json?t=${Date.now()}`, { cache: "no-store" });
+    if (res.ok) manifest = await res.json();
+  } catch {
+    // offline: keep cached data
+  }
+
+  const manifestFiles = manifest?.files || {};
+  const loadedMap = Object.fromEntries(
+    CORE_DATA_FILES.map(([key, filePath]) => [filePath, Boolean(state.data[key])])
+  );
+  const pathsToFetch = manifest
+    ? diffManifestVersions(
+        state.versions,
+        manifestFiles,
+        CORE_DATA_FILES.map(([, p]) => p),
+        loadedMap
+      )
+    : CORE_DATA_FILES.map(([, p]) => p);
+
+  if (manifest) {
+    invalidateChangedArchiveCaches(state.versions, manifestFiles);
+    if (manifest.updated_at) state.manifestUpdatedAt = manifest.updated_at;
+  }
+
+  let updatedAny = false;
+  if (pathsToFetch.length > 0) {
+    const pairsToFetch = CORE_DATA_FILES.filter(([, p]) => pathsToFetch.includes(p));
+    const results = await Promise.all(
+      pairsToFetch.map(([, p]) => fetchJsonOptional(p, manifestFiles[p] || null))
+    );
+    const freshEntries = {};
+    pairsToFetch.forEach(([key, p], idx) => {
+      const val = results[idx];
+      if (val) {
+        freshEntries[key] = val;
+        state.versions[p] = manifestFiles[p] || val.version || "";
+        updatedAny = true;
+      }
+    });
+    if (updatedAny) {
+      state.data = { ...state.data, ...freshEntries };
+    }
+  }
+
+  if (manifest) {
+    for (const [filePath, ver] of Object.entries(manifestFiles)) {
+      if (!CORE_DATA_FILES.some(([, p]) => p === filePath)) {
+        state.versions[filePath] = ver;
+      }
+    }
+  }
+
+  if (updatedAny || manifest) {
+    deviceSet(
+      CACHE_KEY,
+      JSON.stringify({
+        data: state.data,
+        versions: state.versions,
+        manifestUpdatedAt: state.manifestUpdatedAt,
+      })
+    );
     formatAgeLabel();
-    render();
+    if (updatedAny) render();
     if (isManual) {
       hapticSuccess();
-      showToast("Data refreshed");
+      showToast(updatedAny ? "Data refreshed" : "Already up to date");
     }
+  } else if (isManual) {
+    showToast("Offline — showing cached data");
   }
 }
 
@@ -2028,7 +2100,15 @@ async function init() {
   const cachedRaw = await deviceGet(CACHE_KEY);
   if (cachedRaw) {
     try {
-      state.data = JSON.parse(cachedRaw);
+      const parsed = JSON.parse(cachedRaw);
+      if (parsed && typeof parsed === "object" && parsed.data) {
+        state.data = parsed.data || {};
+        state.versions = parsed.versions || {};
+        state.manifestUpdatedAt = parsed.manifestUpdatedAt || null;
+      } else if (parsed && typeof parsed === "object") {
+        // Legacy cache format (before manifest versions) — use until fresh manifest arrives
+        state.data = parsed;
+      }
       formatAgeLabel();
     } catch {
       // ignore
@@ -2037,6 +2117,12 @@ async function init() {
 
   applyStartParam();
   await Promise.all([refreshAllData(false), loadInitialAlertsStatus(), maybePromptHomeScreen()]);
+
+  // Poll manifest.json every 60s while Mini App is open & refresh "Updated X min ago" every 30s
+  state.manifestPollTimer = setInterval(() => {
+    if (!document.hidden) refreshAllData(false);
+  }, 60_000);
+  state.ageLabelTimer = setInterval(formatAgeLabel, 30_000);
 }
 
 init();

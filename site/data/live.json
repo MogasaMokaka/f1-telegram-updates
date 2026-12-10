@@ -11,5 +11,6 @@
   "minutes_left": null,
   "est_lap": null,
   "total_laps": null,
-  "updated_at": "2026-12-10T05:57:57Z"
+  "updated_at": "2026-12-10T05:57:57Z",
+  "version": "9f6bbddda3fa53a4"
 }

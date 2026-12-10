@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -37,9 +38,41 @@ from bot.formatter_base import classify_dnf, is_classified_finish, is_dnf_result
 DEFAULT_SITE_DATA_DIR = Path(__file__).resolve().parent.parent / "site" / "data"
 
 
-def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+def compute_payload_version(payload: dict[str, Any]) -> str:
+    """Compute a deterministic 16-char SHA-256 content hash excluding metadata keys."""
+    stripped = {k: v for k, v in payload.items() if k not in ("version", "updated_at")}
+    raw = json.dumps(stripped, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _write_json_atomic(
+    path: Path,
+    payload: dict[str, Any],
+    *,
+    force_write: bool = False,
+) -> bool:
+    """Stamp payload with content-hash 'version' + 'updated_at' and write atomically.
+
+    Returns True if the file was written/updated, False if skipped because version was unchanged.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    stamped = dict(payload)
+    if not stamped.get("updated_at"):
+        stamped["updated_at"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    version = compute_payload_version(stamped)
+    stamped["version"] = version
+
+    if not force_write and path.exists():
+        with contextlib.suppress(Exception):
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                isinstance(existing, dict)
+                and existing.get("version") == version
+                and existing.get("updated_at")
+            ):
+                return False
+
+    content = json.dumps(stamped, indent=2, ensure_ascii=False) + "\n"
     fd, tmp_name = tempfile.mkstemp(prefix=".export_", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -53,6 +86,43 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
             with contextlib.suppress(OSError):
                 tmp_path.unlink()
         raise
+    return True
+
+
+def rebuild_site_manifest(
+    output_dir: Path = DEFAULT_SITE_DATA_DIR,
+    *,
+    updated_at: str | None = None,
+    stamp_missing: bool = False,
+) -> dict[str, Any]:
+    """Build site/data/manifest.json listing every exported JSON file and its content version."""
+    now_iso = updated_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    files_map: dict[str, str] = {}
+    if output_dir.exists():
+        for json_path in sorted(output_dir.rglob("*.json")):
+            rel = json_path.relative_to(output_dir).as_posix()
+            if rel == "manifest.json":
+                continue
+            try:
+                loaded = json.loads(json_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(loaded, dict):
+                continue
+            ver = loaded.get("version")
+            if not ver:
+                ver = compute_payload_version(loaded)
+                if stamp_missing:
+                    _write_json_atomic(json_path, loaded, force_write=True)
+            files_map[rel] = str(ver)
+
+    manifest_payload: dict[str, Any] = {
+        "files": files_map,
+        "updated_at": now_iso,
+    }
+    manifest_payload["version"] = compute_payload_version(manifest_payload)
+    _write_json_atomic(output_dir / "manifest.json", manifest_payload)
+    return manifest_payload
 
 
 def _is_dnf_result(item: dict[str, Any]) -> bool:
@@ -898,5 +968,8 @@ def export_site_data(
         for cid, (ctitle, cbytes) in charts.items():
             export_chart_png(cid, ctitle, cbytes, output_dir=output_dir, updated_at=updated_at)
             written.append(f"charts/{cid}.png")
+
+    rebuild_site_manifest(output_dir, updated_at=updated_at)
+    written.append("manifest.json")
 
     return written

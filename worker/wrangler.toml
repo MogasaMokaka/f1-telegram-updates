@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-01-01"
 
 [vars]
-DATA_BASE_URL = "https://raw.githubusercontent.com/MogasaMokaka/f1-telegram-updates/master/site/data"
+DATA_BASE_URL = "https://mogasamokaka.github.io/f1-telegram-updates/data"
 BOT_USERNAME = "jaqcusf1bot"
 DASHBOARD_URL = "https://mogasamokaka.github.io/f1-telegram-updates/"
 MINI_APP_DIRECT_LINK = "https://t.me/jaqcusf1bot/dashboard"
