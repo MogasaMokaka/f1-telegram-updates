@@ -3,10 +3,13 @@
  * - POST /             -> Telegram webhook commands (secret_token validated)
  * - POST /api/share    -> savePreparedInlineMessage (initData HMAC validated)
  * - GET/POST /api/alerts -> user favourite driver alert prefs in KV (initData HMAC validated)
+ * - POST /dispatch     -> Protected manual trigger/test endpoint for f1_bot.yml (X-Dispatch-Secret)
+ * - scheduled()        -> Every-5-min cron trigger + 20-min heartbeat monitor for f1_bot.yml
  */
 
 import { validateTelegramInitData } from "./auth.js";
 import { handleCommand, parseCommand } from "./commands.js";
+import { resetHeartbeatCooldown, runScheduledTick } from "./scheduler.js";
 import { sendRichOrHtml } from "./telegram.js";
 
 export const RATE_LIMIT_MAX_REQUESTS = 20;
@@ -238,15 +241,65 @@ async function handleApiAlerts(request, env, { nowMs = Date.now() } = {}) {
   return jsonResponse({ ok: true, enabled: true, favourite_driver: favDriver }, 200, cors);
 }
 
+async function handleManualDispatch(
+  request,
+  env,
+  { fetchImpl = fetch, sleepImpl, nowMs = Date.now() } = {}
+) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "Method Not Allowed" }, 405);
+  }
+  const expectedSecret = env?.DISPATCH_SECRET;
+  if (!expectedSecret) {
+    console.error("[dispatch] DISPATCH_SECRET is not configured");
+    return jsonResponse({ ok: false, error: "Server misconfigured" }, 500);
+  }
+  const providedSecret = request.headers.get("X-Dispatch-Secret") || "";
+  if (!providedSecret || !timingSafeEqualStr(providedSecret, expectedSecret)) {
+    console.warn("[dispatch] Unauthorized /dispatch attempt");
+    return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
+  }
+
+  const url = new URL(request.url);
+  if (url.searchParams.get("reset_heartbeat") === "1") {
+    const resetRes = await resetHeartbeatCooldown(env);
+    return jsonResponse(resetRes, resetRes.ok ? 200 : 503);
+  }
+
+  const dryRun = url.searchParams.get("dry_run") === "1";
+  const forceHeartbeat = url.searchParams.get("force_heartbeat") === "1";
+  const skipDispatch = url.searchParams.get("skip_dispatch") === "1";
+
+  try {
+    const result = await runScheduledTick(env, {
+      source: "manual",
+      dryRun,
+      forceHeartbeat,
+      skipDispatch,
+      fetchImpl,
+      ...(sleepImpl ? { sleepImpl } : {}),
+      nowMs,
+    });
+    return jsonResponse(result, 200);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[dispatch] Manual dispatch failed: ${message}`);
+    return jsonResponse({ ok: false, error: message }, 502);
+  }
+}
+
 /**
  * Core request router (injectable fetchImpl & nowMs for unit tests).
  */
 export async function handleWebhookRequest(
   request,
   env,
-  { fetchImpl = fetch, nowMs = Date.now() } = {}
+  { fetchImpl = fetch, sleepImpl, nowMs = Date.now() } = {}
 ) {
   const url = new URL(request.url);
+  if (url.pathname === "/dispatch") {
+    return handleManualDispatch(request, env, { fetchImpl, sleepImpl, nowMs });
+  }
   if (url.pathname === "/api/share") {
     return handleApiShare(request, env, { fetchImpl, nowMs });
   }
@@ -323,5 +376,15 @@ export async function handleWebhookRequest(
 export default {
   async fetch(request, env) {
     return handleWebhookRequest(request, env);
+  },
+  async scheduled(controller, env, ctx) {
+    const scheduledAt = new Date(controller.scheduledTime || Date.now()).toISOString();
+    console.log(`[cron] Fired cron="${controller.cron}" scheduledTime=${scheduledAt}`);
+    ctx.waitUntil(
+      runScheduledTick(env, { source: "cron" }).catch((err) => {
+        console.error(`[cron] Scheduled tick failed: ${err instanceof Error ? err.message : err}`);
+        throw err;
+      })
+    );
   },
 };

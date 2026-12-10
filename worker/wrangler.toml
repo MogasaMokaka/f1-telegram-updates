@@ -2,12 +2,22 @@ name = "f1-telegram-bot-worker"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
+
 [vars]
 DATA_BASE_URL = "https://mogasamokaka.github.io/f1-telegram-updates/data"
 BOT_USERNAME = "jaqcusf1bot"
 DASHBOARD_URL = "https://mogasamokaka.github.io/f1-telegram-updates/"
 MINI_APP_DIRECT_LINK = "https://t.me/jaqcusf1bot/dashboard"
 ALLOWED_ORIGIN = "https://mogasamokaka.github.io"
+GITHUB_OWNER = "MogasaMokaka"
+GITHUB_REPO = "f1-telegram-updates"
+WORKFLOW_FILE = "f1_bot.yml"
+GITHUB_REF = "master"
 
 [[kv_namespaces]]
 binding = "ALERTS_KV"
@@ -16,3 +26,6 @@ id = "c3cafa9baa09475096c56f4d0aa43dba"
 # Secrets (set via `npx wrangler secret put <NAME>`, never committed):
 # - TELEGRAM_BOT_TOKEN
 # - TELEGRAM_WEBHOOK_SECRET
+# - TELEGRAM_CHANNEL_ID
+# - GITHUB_TOKEN        (fine-grained PAT: Actions Read & Write on f1-telegram-updates)
+# - DISPATCH_SECRET     (random secret header X-Dispatch-Secret for POST /dispatch)

@@ -1,0 +1,355 @@
+/**
+ * Cloudflare Worker cron scheduler & heartbeat monitor for f1_bot.yml:
+ * - Checks active GitHub Actions runs (in_progress/queued/waiting/pending/requested).
+ *   If one is active (e.g., 5.5h live session watcher), skips dispatching.
+ * - Otherwise dispatches f1_bot.yml on master (expects HTTP 204), retrying up to 3 times
+ *   with exponential backoff.
+ * - Heartbeat: checks the latest successful completed f1_bot.yml run. If no run succeeded
+ *   in the last 20 minutes and none is active, posts a SILENT status message to the
+ *   Telegram channel at most once per hour (last alert timestamp stored in ALERTS_KV).
+ */
+
+export const MAX_RETRIES = 3; // 1 initial attempt + up to 3 retries
+export const BASE_BACKOFF_MS = 1000;
+export const HEARTBEAT_STALE_MINUTES = 20;
+export const HEARTBEAT_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour
+export const HEARTBEAT_KV_KEY = "heartbeat:last_alert_at";
+
+const ACTIVE_RUN_STATUSES = new Set([
+  "in_progress",
+  "queued",
+  "waiting",
+  "pending",
+  "requested",
+]);
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function githubHeaders(token) {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "f1-telegram-bot-worker",
+  };
+}
+
+function repoConfig(env) {
+  return {
+    owner: env?.GITHUB_OWNER || "MogasaMokaka",
+    repo: env?.GITHUB_REPO || "f1-telegram-updates",
+    workflow: env?.WORKFLOW_FILE || "f1_bot.yml",
+    ref: env?.GITHUB_REF || "master",
+  };
+}
+
+/**
+ * Fetch recent workflow runs from GitHub Actions API.
+ */
+export async function fetchWorkflowRuns(env, { fetchImpl = fetch, query = "per_page=20" } = {}) {
+  if (!env?.GITHUB_TOKEN) {
+    throw new Error("GITHUB_TOKEN secret is not configured");
+  }
+  const { owner, repo, workflow } = repoConfig(env);
+  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflow}/runs?${query}`;
+  const res = await fetchImpl(url, {
+    method: "GET",
+    headers: githubHeaders(env.GITHUB_TOKEN),
+  });
+  if (!res.ok) {
+    const body = (await res.text().catch(() => "")).slice(0, 500);
+    throw new Error(`GitHub runs list returned HTTP ${res.status}: ${body}`);
+  }
+  const data = await res.json();
+  return Array.isArray(data?.workflow_runs) ? data.workflow_runs : [];
+}
+
+/**
+ * Dispatch the GitHub Actions workflow with up to MAX_RETRIES retries and exponential backoff.
+ */
+export async function dispatchWorkflow(
+  env,
+  { source = "cron", fetchImpl = fetch, sleepImpl = defaultSleep, nowMs = Date.now() } = {}
+) {
+  if (!env?.GITHUB_TOKEN) {
+    throw new Error("GITHUB_TOKEN secret is not configured");
+  }
+  const { owner, repo, workflow, ref } = repoConfig(env);
+  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflow}/dispatches`;
+  const totalAttempts = MAX_RETRIES + 1;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+    const dispatchedAt = new Date(nowMs).toISOString();
+    console.log(
+      `[dispatch] source=${source} workflow=${workflow} ref=${ref} attempt=${attempt}/${totalAttempts} at=${dispatchedAt}`
+    );
+
+    try {
+      const res = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          ...githubHeaders(env.GITHUB_TOKEN),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ref }),
+      });
+
+      if (res.status === 204) {
+        console.log(
+          `[dispatch] SUCCESS source=${source} status=204 attempt=${attempt}/${totalAttempts}`
+        );
+        return { ok: true, status: 204, attempt, ref, dispatchedAt };
+      }
+
+      const body = (await res.text().catch(() => "")).slice(0, 500);
+      lastError = new Error(`GitHub dispatch returned HTTP ${res.status}: ${body}`);
+      console.error(
+        `[dispatch] FAILED source=${source} status=${res.status} attempt=${attempt}/${totalAttempts} body=${body}`
+      );
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      console.error(
+        `[dispatch] ERROR source=${source} attempt=${attempt}/${totalAttempts} error=${lastError.message}`
+      );
+    }
+
+    if (attempt < totalAttempts) {
+      const delayMs = BASE_BACKOFF_MS * Math.pow(2, attempt - 1);
+      console.log(`[dispatch] Backing off ${delayMs}ms before retry ${attempt + 1}/${totalAttempts}`);
+      await sleepImpl(delayMs);
+    }
+  }
+
+  throw lastError || new Error("Workflow dispatch failed after retries");
+}
+
+/**
+ * Send a silent Telegram channel alert for the heartbeat monitor.
+ */
+export async function sendSilentChannelAlert(env, text, { fetchImpl = fetch } = {}) {
+  const token = env?.TELEGRAM_BOT_TOKEN;
+  const channelId = env?.TELEGRAM_CHANNEL_ID;
+  if (!token || !channelId) {
+    return {
+      ok: false,
+      error: "TELEGRAM_BOT_TOKEN or TELEGRAM_CHANNEL_ID not configured",
+    };
+  }
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: channelId,
+      text,
+      disable_notification: true,
+      link_preview_options: { is_disabled: true },
+    }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (res.ok && body.ok) {
+    return { ok: true, messageId: body.result?.message_id };
+  }
+  return { ok: false, error: body.description || `HTTP ${res.status}` };
+}
+
+/**
+ * Check heartbeat against the latest successful completed run.
+ * Posts at most once per hour (tracked in ALERTS_KV under HEARTBEAT_KV_KEY).
+ */
+export async function checkHeartbeat(
+  env,
+  runs,
+  {
+    hasActiveRun = false,
+    force = false,
+    dryRun = false,
+    fetchImpl = fetch,
+    nowMs = Date.now(),
+  } = {}
+) {
+  if (hasActiveRun && !force) {
+    return { checked: false, reason: "run_in_progress", alerted: false };
+  }
+
+  let latestSuccess = runs.find(
+    (r) => r && r.status === "completed" && r.conclusion === "success"
+  );
+
+  // Fallback query if the last 20 runs contained no success (e.g. >20 failures in a row)
+  if (!latestSuccess && runs.length >= 20) {
+    try {
+      const successRuns = await fetchWorkflowRuns(env, {
+        fetchImpl,
+        query: "status=success&per_page=1",
+      });
+      latestSuccess = successRuns[0] || null;
+    } catch (err) {
+      console.error("[heartbeat] Fallback success query failed:", err);
+    }
+  }
+
+  let elapsedMin = null;
+  let lastSuccessAt = null;
+  if (latestSuccess) {
+    lastSuccessAt = latestSuccess.updated_at || latestSuccess.created_at || null;
+    const parsedMs = lastSuccessAt ? Date.parse(lastSuccessAt) : NaN;
+    if (!Number.isNaN(parsedMs)) {
+      elapsedMin = Math.max(0, Math.floor((nowMs - parsedMs) / 60_000));
+    }
+  }
+
+  const stale = force || elapsedMin === null || elapsedMin >= HEARTBEAT_STALE_MINUTES;
+  if (!stale) {
+    return {
+      checked: true,
+      stale: false,
+      elapsedMin,
+      lastSuccessAt,
+      alerted: false,
+    };
+  }
+
+  const kv = env?.ALERTS_KV;
+  if (kv && !force) {
+    const rawLastAlert = await kv.get(HEARTBEAT_KV_KEY);
+    const lastAlertMs = rawLastAlert ? Number(rawLastAlert) : NaN;
+    if (!Number.isNaN(lastAlertMs) && nowMs - lastAlertMs < HEARTBEAT_COOLDOWN_MS) {
+      const cooldownRemainingMin = Math.ceil((HEARTBEAT_COOLDOWN_MS - (nowMs - lastAlertMs)) / 60_000);
+      return {
+        checked: true,
+        stale: true,
+        elapsedMin,
+        lastSuccessAt,
+        alerted: false,
+        suppressedByCooldown: true,
+        cooldownRemainingMin,
+      };
+    }
+  }
+
+  const minutesLabel = elapsedMin !== null ? Math.max(elapsedMin, force ? HEARTBEAT_STALE_MINUTES : 0) : HEARTBEAT_STALE_MINUTES;
+  const text = `🛠 Bot status: no successful run for ${minutesLabel} min`;
+
+  if (dryRun) {
+    return {
+      checked: true,
+      stale: true,
+      elapsedMin,
+      lastSuccessAt,
+      alerted: false,
+      wouldAlert: true,
+      text,
+    };
+  }
+
+  const sendRes = await sendSilentChannelAlert(env, text, { fetchImpl });
+  if (sendRes.ok && kv) {
+    await kv.put(HEARTBEAT_KV_KEY, String(nowMs));
+  }
+
+  return {
+    checked: true,
+    stale: true,
+    elapsedMin,
+    lastSuccessAt,
+    alerted: Boolean(sendRes.ok),
+    messageId: sendRes.messageId ?? null,
+    text,
+    ...(sendRes.ok ? {} : { error: sendRes.error }),
+  };
+}
+
+/**
+ * Reset the heartbeat alert cooldown key in ALERTS_KV.
+ */
+export async function resetHeartbeatCooldown(env) {
+  if (!env?.ALERTS_KV) {
+    return { ok: false, error: "ALERTS_KV not configured" };
+  }
+  await env.ALERTS_KV.delete(HEARTBEAT_KV_KEY);
+  return { ok: true, cleared: HEARTBEAT_KV_KEY };
+}
+
+/**
+ * Execute one scheduled (or manual /dispatch) tick:
+ * 1. Fetch recent f1_bot.yml runs.
+ * 2. Check heartbeat (unless a run is active).
+ * 3. Skip dispatch if a run is already active (in_progress/queued/etc.); otherwise dispatch.
+ */
+export async function runScheduledTick(
+  env,
+  {
+    source = "cron",
+    dryRun = false,
+    skipDispatch = false,
+    forceHeartbeat = false,
+    fetchImpl = fetch,
+    sleepImpl = defaultSleep,
+    nowMs = Date.now(),
+  } = {}
+) {
+  const runs = await fetchWorkflowRuns(env, { fetchImpl, query: "per_page=20" });
+
+  const activeRun = runs.find((r) => r && ACTIVE_RUN_STATUSES.has(r.status)) || null;
+  const hasActiveRun = Boolean(activeRun);
+
+  const heartbeat = await checkHeartbeat(env, runs, {
+    hasActiveRun,
+    force: forceHeartbeat,
+    dryRun,
+    fetchImpl,
+    nowMs,
+  });
+
+  if (hasActiveRun) {
+    console.log(
+      `[scheduler] Skipping dispatch (source=${source}): run #${activeRun.id} is ${activeRun.status}`
+    );
+    return {
+      ok: true,
+      source,
+      skipped: true,
+      reason: "active_run",
+      activeRun: {
+        id: activeRun.id,
+        status: activeRun.status,
+        createdAt: activeRun.created_at,
+      },
+      dispatched: false,
+      heartbeat,
+    };
+  }
+
+  if (skipDispatch || dryRun) {
+    return {
+      ok: true,
+      source,
+      skipped: true,
+      reason: dryRun ? "dry_run" : "skip_dispatch",
+      activeRun: null,
+      dispatched: false,
+      heartbeat,
+    };
+  }
+
+  const dispatchResult = await dispatchWorkflow(env, {
+    source,
+    fetchImpl,
+    sleepImpl,
+    nowMs,
+  });
+
+  return {
+    ok: true,
+    source,
+    skipped: false,
+    activeRun: null,
+    dispatched: true,
+    dispatch: dispatchResult,
+    heartbeat,
+  };
+}

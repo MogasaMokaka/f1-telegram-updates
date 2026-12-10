@@ -6,7 +6,7 @@
 f1-telegram-updates/
 ├── .github/
 │   ├── dependabot.yml          # Weekly pip & github-actions dependency updates (max 3 PRs)
-│   └── workflows/f1_bot.yml    # 5-min cron + live session watcher + state.json auto-commit
+│   └── workflows/f1_bot.yml    # workflow_dispatch polling pass + live session watcher + state.json auto-commit + Pages deploy
 ├── assets/tracks/              # Cached dark-mode circuit maps (<circuit_id>.png)
 ├── bot/
 │   ├── main.py                 # CLI entrypoint (--run, --watch, --dry-run, --simulate, --replay, etc.)
@@ -27,10 +27,10 @@ f1-telegram-updates/
 ├── site/                       # Telegram Mini App dashboard (GitHub Pages: https://mogasamokaka.github.io/f1-telegram-updates/)
 │   ├── index.html, styles.css, app.js
 │   └── data/                   # Auto-exported static JSON feeds (standings, last_race, next, calendar, season_stats)
-├── worker/                     # Cloudflare Worker for @jaqcusf1bot interactive Telegram commands
-│   ├── wrangler.toml           # Worker config & public vars (DATA_BASE_URL, BOT_USERNAME)
-│   ├── src/                    # index.js, commands.js, data.js (60s edge cache), telegram.js (Rich + HTML fallback)
-│   └── test/commands.test.js   # Node built-in unit tests for all 9 commands, webhook auth, and rate limiting
+├── worker/                     # Cloudflare Worker for @jaqcusf1bot commands + 5-min f1_bot.yml scheduler & heartbeat
+│   ├── wrangler.toml           # Worker config, */5 cron trigger, and public vars (DATA_BASE_URL, BOT_USERNAME, GitHub repo)
+│   ├── src/                    # index.js, commands.js, scheduler.js, data.js (60s edge cache), telegram.js (Rich + HTML fallback)
+│   └── test/                   # Node built-in unit tests (commands.test.js, h2h.test.js, scheduler.test.js)
 ├── tests/                      # Pytest suite (73 tests: unit + golden snapshots) + fixtures
 ├── pyproject.toml              # Ruff & Mypy configuration
 ├── requirements.txt            # Exact pinned runtime Python packages
@@ -70,7 +70,10 @@ f1-telegram-updates/
 - **Cloudflare Worker Secrets (`worker/`, set via `npx wrangler secret put <NAME>`):**
   - `TELEGRAM_BOT_TOKEN` — Telegram Bot API token
   - `TELEGRAM_WEBHOOK_SECRET` — Random secret token matching `setWebhook`'s `secret_token` (`X-Telegram-Bot-Api-Secret-Token` header)
-- **Cloudflare KV Namespace:** `ALERTS_KV` (stores opted-in user IDs + favourite driver preferences via `/api/alerts`).
+  - `TELEGRAM_CHANNEL_ID` — Target Telegram channel ID (used by the Worker heartbeat monitor)
+  - `GITHUB_TOKEN` — Fine-grained GitHub PAT with **Actions: Read and write** permission on `MogasaMokaka/f1-telegram-updates` (used by the Worker cron to list runs and dispatch `f1_bot.yml`)
+  - `DISPATCH_SECRET` — Random secret header (`X-Dispatch-Secret`) protecting the manual `POST /dispatch` test/trigger endpoint
+- **Cloudflare KV Namespace:** `ALERTS_KV` (stores opted-in user IDs + favourite driver preferences via `/api/alerts`, and the heartbeat cooldown timestamp under `heartbeat:last_alert_at`).
 - **Mini App Deep Links (`startapp`):**
   - `https://t.me/jaqcusf1bot/dashboard?mode=fullscreen`
   - `https://t.me/jaqcusf1bot/dashboard?startapp=<tab>&mode=fullscreen` where `<tab>` is `standings`, `next`, `results`, `calendar`, `stats`, `fia`, `charts`, or `live`.
@@ -117,22 +120,35 @@ $env:RUN_LIVE_GOLDEN="1"; .venv\Scripts\python.exe -m pytest tests/test_golden.p
 # Deep-link a specific archived race in the Mini App:
 # https://t.me/jaqcusf1bot/dashboard?startapp=race-2026-23&mode=fullscreen
 
-# Cloudflare Worker (@jaqcusf1bot commands) — tests, deploy, secrets, live logs
-node --test worker/test/commands.test.js
+# Cloudflare Worker (@jaqcusf1bot commands + 5-min scheduler) — tests, deploy, secrets, live logs
+node --test worker/test/commands.test.js worker/test/h2h.test.js worker/test/scheduler.test.js
 cd worker; npx wrangler deploy
 cd worker; npx wrangler secret put TELEGRAM_BOT_TOKEN
 cd worker; npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+cd worker; npx wrangler secret put TELEGRAM_CHANNEL_ID
+cd worker; npx wrangler secret put GITHUB_TOKEN
+cd worker; npx wrangler secret put DISPATCH_SECRET
 cd worker; npx wrangler tail
 ```
 
-## 6. Pausing & Resuming Automation
+## 6. Scheduling, Token Renewal, Pausing & Resuming Automation
+
+Scheduling is driven by the **Cloudflare Worker cron** (`f1-telegram-bot-worker`, `*/5 * * * *`), which replaces GitHub's unreliable `on.schedule` cron:
+- Every 5 minutes, `scheduled()` in `worker/src/scheduler.js` checks active `f1_bot.yml` runs (`in_progress`/`queued`). If one is active (e.g., the live session watcher), it skips; otherwise it dispatches `f1_bot.yml` on `master` (expecting HTTP `204`, up to 3 retries with exponential backoff).
+- **Heartbeat monitor:** If no `f1_bot.yml` run has succeeded in the last 20 minutes (and none is active), the Worker posts a silent `🛠 Bot status: no successful run for N min` alert to the channel, rate-limited to max once per hour via `ALERTS_KV` (`heartbeat:last_alert_at`).
+- **Renewing `GITHUB_TOKEN`:** Create a new fine-grained PAT on GitHub scoped to `MogasaMokaka/f1-telegram-updates` with **Actions: Read and write**, then run:
+  ```powershell
+  cd worker; npx wrangler secret put GITHUB_TOKEN
+  ```
+- **Pausing & resuming:** Either disable the GitHub workflow (fast, zero deploy) **or** disable the Worker cron trigger:
 
 ```powershell
-# Pause all scheduled GitHub Actions runs
+# Option A: Pause via GitHub Actions (Worker dispatches will fail cleanly until re-enabled)
 gh workflow disable f1_bot.yml
-
-# Resume scheduled runs
 gh workflow enable f1_bot.yml
+
+# Option B: Pause via Cloudflare Worker cron (comment out [triggers] crons in worker/wrangler.toml and redeploy)
+cd worker; npx wrangler deploy
 
 # Trigger a single manual run and watch it
 gh workflow run f1_bot.yml
