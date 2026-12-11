@@ -7,6 +7,10 @@
  * - Heartbeat: checks the latest successful completed f1_bot.yml run. If no run succeeded
  *   in the last 20 minutes and none is active, posts a SILENT status message to the
  *   Telegram channel at most once per hour (last alert timestamp stored in ALERTS_KV).
+ *   Only the cron tick runs the heartbeat automatically; a manual /dispatch runs it only
+ *   with force_heartbeat=1. The 1h cooldown applies to forced checks too (use
+ *   reset_heartbeat=1 first to re-test), and the cooldown slot is claimed in KV BEFORE
+ *   sending, so two overlapping checks cannot both post.
  */
 
 export const MAX_RETRIES = 3; // 1 initial attempt + up to 3 retries
@@ -213,9 +217,14 @@ export async function checkHeartbeat(
     };
   }
 
+  // The cooldown applies to forced checks as well: a forced test right before (or after)
+  // a real cron alert must not produce a second channel message. To re-test within the
+  // hour, clear the key first via POST /dispatch?reset_heartbeat=1.
   const kv = env?.ALERTS_KV;
-  if (kv && !force) {
+  let previousAlertRaw = null;
+  if (kv) {
     const rawLastAlert = await kv.get(HEARTBEAT_KV_KEY);
+    previousAlertRaw = rawLastAlert;
     const lastAlertMs = rawLastAlert ? Number(rawLastAlert) : NaN;
     if (!Number.isNaN(lastAlertMs) && nowMs - lastAlertMs < HEARTBEAT_COOLDOWN_MS) {
       const cooldownRemainingMin = Math.ceil((HEARTBEAT_COOLDOWN_MS - (nowMs - lastAlertMs)) / 60_000);
@@ -246,9 +255,26 @@ export async function checkHeartbeat(
     };
   }
 
-  const sendRes = await sendSilentChannelAlert(env, text, { fetchImpl });
-  if (sendRes.ok && kv) {
+  // Claim the cooldown slot BEFORE sending. Writing it only after a successful send left
+  // a window (the Telegram round-trip plus KV propagation) in which an overlapping check
+  // still saw no recent alert and posted a duplicate (10 Dec 2026, message IDs 369 + 370).
+  if (kv) {
     await kv.put(HEARTBEAT_KV_KEY, String(nowMs));
+  }
+
+  let sendRes;
+  try {
+    sendRes = await sendSilentChannelAlert(env, text, { fetchImpl });
+  } catch (err) {
+    sendRes = { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  if (!sendRes.ok && kv) {
+    // Nothing was posted: release the claim so the next tick can retry.
+    if (previousAlertRaw) {
+      await kv.put(HEARTBEAT_KV_KEY, previousAlertRaw);
+    } else {
+      await kv.delete(HEARTBEAT_KV_KEY);
+    }
   }
 
   return {
@@ -297,13 +323,18 @@ export async function runScheduledTick(
   const activeRun = runs.find((r) => r && ACTIVE_RUN_STATUSES.has(r.status)) || null;
   const hasActiveRun = Boolean(activeRun);
 
-  const heartbeat = await checkHeartbeat(env, runs, {
-    hasActiveRun,
-    force: forceHeartbeat,
-    dryRun,
-    fetchImpl,
-    nowMs,
-  });
+  // Only the cron tick monitors the heartbeat automatically. A plain manual /dispatch
+  // overlapping a cron tick would otherwise be a second alerter racing the same KV key.
+  const heartbeat =
+    source === "cron" || forceHeartbeat
+      ? await checkHeartbeat(env, runs, {
+          hasActiveRun,
+          force: forceHeartbeat,
+          dryRun,
+          fetchImpl,
+          nowMs,
+        })
+      : { checked: false, reason: "manual_without_force", alerted: false };
 
   if (hasActiveRun) {
     console.log(

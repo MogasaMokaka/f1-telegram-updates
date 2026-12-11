@@ -138,7 +138,7 @@ cd worker; npx wrangler tail
 
 Scheduling is driven by the **Cloudflare Worker cron** (`f1-telegram-bot-worker`, `*/5 * * * *`), which replaces GitHub's unreliable `on.schedule` cron:
 - Every 5 minutes, `scheduled()` in `worker/src/scheduler.js` checks active `f1_bot.yml` runs (`in_progress`/`queued`). If one is active (e.g., the live session watcher), it skips; otherwise it dispatches `f1_bot.yml` on `master` (expecting HTTP `204`, up to 3 retries with exponential backoff).
-- **Heartbeat monitor:** If no `f1_bot.yml` run has succeeded in the last 20 minutes (and none is active), the Worker posts a silent `🛠 Bot status: no successful run for N min` alert to the channel, rate-limited to max once per hour via `ALERTS_KV` (`heartbeat:last_alert_at`).
+- **Heartbeat monitor:** If no `f1_bot.yml` run has succeeded in the last 20 minutes (and none is active), the Worker posts a silent `🛠 Bot status: no successful run for N min` alert to the channel, rate-limited to max once per hour via `ALERTS_KV` (`heartbeat:last_alert_at`). Only the cron tick runs it automatically; `POST /dispatch` runs it only with `?force_heartbeat=1`, and the 1-hour cooldown applies to forced tests too — call `?reset_heartbeat=1` first to re-test (and never test within a minute of a cron tick, since KV writes take up to ~60 s to reach other locations). The cooldown slot is claimed in KV before sending and released if the send fails.
 - **Renewing `GITHUB_TOKEN`:** Create a new fine-grained PAT on GitHub scoped to `MogasaMokaka/f1-telegram-updates` with **Actions: Read and write**, then run:
   ```powershell
   cd worker; npx wrangler secret put GITHUB_TOKEN

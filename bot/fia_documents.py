@@ -16,6 +16,8 @@ import requests
 from bs4 import BeautifulSoup, Tag
 from pypdf import PdfReader
 
+from bot.formatter_base import _short_team_name
+
 FIA_BASE_URL = "https://www.fia.com"
 FIA_CHAMPIONSHIP_DOCS_URL = "https://www.fia.com/documents/championship"
 FIA_F1_FALLBACK_PATH = "/documents/championship/championships/fia-formula-one-world-championship-14"
@@ -500,6 +502,58 @@ def _format_party_label(
     return "—"
 
 
+# FIA entrant names carry sponsors ("McLaren Mastercard F1 Team"); map them to the short brand.
+_FIA_TEAM_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("racing bulls", "Racing Bulls"),
+    ("visa cash app", "Racing Bulls"),
+    ("red bull", "Red Bull"),
+    ("mclaren", "McLaren"),
+    ("ferrari", "Ferrari"),
+    ("mercedes", "Mercedes"),
+    ("aston martin", "Aston Martin"),
+    ("alpine", "Alpine"),
+    ("williams", "Williams"),
+    ("haas", "Haas"),
+    ("audi", "Audi"),
+    ("sauber", "Sauber"),
+    ("cadillac", "Cadillac"),
+)
+
+
+def _fia_team_short(name: str) -> str:
+    """'McLaren Mastercard F1 Team' -> 'McLaren'; unknown entrants via _short_team_name."""
+    low = name.lower()
+    for kw, short in _FIA_TEAM_KEYWORDS:
+        if kw in low:
+            return short
+    return _short_team_name(name)
+
+
+def _grouped_row_role(
+    party: str,
+    summons_fields: dict[str, str],
+    *,
+    is_summons_group: bool,
+) -> str:
+    """Role of one party in a grouped incident, used when every row shares the same summary."""
+    if party == "FIA" or party.endswith("(FIA)"):
+        return "FIA representative"
+    is_car = party.startswith("Car ")
+    if summons_fields.get("is_right_of_review"):
+        petitioner = summons_fields.get("petitioner", "")
+        team = summons_fields.get("team", "")
+        if petitioner and (not team or _fia_team_short(team) == _fia_team_short(petitioner)):
+            return f"Petitioner ({_fia_team_short(petitioner)})"
+        if team:
+            return f"Respondent ({_fia_team_short(team)})"
+        return "Respondent"
+    if is_summons_group:
+        if is_car:
+            return "Summoned driver"
+        return "Summoned team" if summons_fields.get("team") else "Summoned party"
+    return "Driver involved" if is_car else "Party involved"
+
+
 def build_grouped_fia_reply(
     docs_and_pdfs: list[tuple[FIADocument, bytes]],
     *,
@@ -515,8 +569,7 @@ def build_grouped_fia_reply(
     kind = "Summons" if is_summons_group else "Stewards' Decisions"
 
     parties_for_header: list[str] = []
-    table_rows: list[list[str]] = []
-    plain_lines: list[str] = []
+    row_data: list[tuple[str, str, str, str, str]] = []
     meaning_note: str | None = None
     shared_subject = ""
 
@@ -548,12 +601,8 @@ def build_grouped_fia_reply(
             or enrich_car_numbers(doc.title, car_map)
         )
         doc_tag = f"Doc {doc.doc_number}" if doc.doc_number else "—"
-        table_rows.append([doc_tag, party, when_col, summary_col[:140]])
-        plain_lines.append(
-            f"• {_esc(doc_tag)} — <b>{_esc(party)}</b>"
-            + (f" ({_esc(when_col)})" if when_col != "—" else "")
-            + f": {_esc(summary_col[:140])}"
-        )
+        role = _grouped_row_role(party, s_fields, is_summons_group=is_summons_group)
+        row_data.append((doc_tag, party, when_col, summary_col[:140], role))
 
         if not meaning_note:
             if is_summons_group:
@@ -571,15 +620,36 @@ def build_grouped_fia_reply(
     else:
         header = f"📄 {kind}"
 
-    time_col_hdr = "Hearing" if is_summons_group else "Session"
-    rich_parts = [
-        f"<h1>{_esc(header)}</h1>",
-        _render_rich_grid_table(["Doc", "Party", time_col_hdr, "Summary"], table_rows),
+    # When every row carries the same summary text (e.g. "Right of Review (Document 62)"),
+    # that column only repeats the header: show each party's Role instead, and keep the
+    # shared text once as a Subject line if the header doesn't already contain it.
+    summaries = {r[3] for r in row_data}
+    use_role = len(row_data) > 1 and len(summaries) == 1
+    shared_summary = next(iter(summaries)) if use_role else ""
+    last_hdr = "Role" if use_role else "Summary"
+    table_rows = [[d, p, w, (role if use_role else summ)] for d, p, w, summ, role in row_data]
+    plain_lines = [
+        f"• {_esc(d)} — <b>{_esc(p)}</b>"
+        + (f" ({_esc(w)})" if w != "—" else "")
+        + f": {_esc(last)}"
+        for d, p, w, last in table_rows
     ]
+    subject_line = (
+        shared_summary if use_role and shared_summary.strip().lower() not in header.lower() else ""
+    )
+
+    time_col_hdr = "Hearing" if is_summons_group else "Session"
+    rich_parts = [f"<h1>{_esc(header)}</h1>"]
+    if subject_line:
+        rich_parts.append(f"<p><b>Subject:</b> {_esc(subject_line)}</p>")
+    rich_parts.append(_render_rich_grid_table(["Doc", "Party", time_col_hdr, last_hdr], table_rows))
     if meaning_note:
         rich_parts.append(f"<p><b>What it means:</b> {_esc(meaning_note)}</p>")
 
-    plain_out = [f"<b>{_esc(header)}</b>", *plain_lines]
+    plain_out = [f"<b>{_esc(header)}</b>"]
+    if subject_line:
+        plain_out.append(f"<b>Subject:</b> {_esc(subject_line)}")
+    plain_out.extend(plain_lines)
     if meaning_note:
         plain_out.append(f"<b>What it means:</b> {_esc(meaning_note)}")
     return "\n".join(rich_parts)[:30000], "\n".join(plain_out)[:4090]

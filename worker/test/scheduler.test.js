@@ -4,6 +4,7 @@ import test from "node:test";
 import { handleWebhookRequest } from "../src/index.js";
 import {
   HEARTBEAT_KV_KEY,
+  checkHeartbeat,
   dispatchWorkflow,
   runScheduledTick,
 } from "../src/scheduler.js";
@@ -321,6 +322,19 @@ test("POST /dispatch enforces auth, supports dry_run, force_heartbeat, and reset
   assert.equal(forceBody.heartbeat.alerted, true);
   assert.equal(kv.store.has(HEARTBEAT_KV_KEY), true);
 
+  // A second forced test inside the hour is suppressed by the cooldown (no duplicate post)
+  const rForce2 = await handleWebhookRequest(
+    new Request("https://worker.example/dispatch?force_heartbeat=1&skip_dispatch=1", {
+      method: "POST",
+      headers: { "X-Dispatch-Secret": env.DISPATCH_SECRET },
+    }),
+    env,
+    { fetchImpl, nowMs: nowMs + 30_000 }
+  );
+  const force2Body = await rForce2.json();
+  assert.equal(force2Body.heartbeat.alerted, false);
+  assert.equal(force2Body.heartbeat.suppressedByCooldown, true);
+
   // reset_heartbeat=1 -> clears KV
   const rReset = await handleWebhookRequest(
     new Request("https://worker.example/dispatch?reset_heartbeat=1", {
@@ -331,5 +345,129 @@ test("POST /dispatch enforces auth, supports dry_run, force_heartbeat, and reset
     { fetchImpl, nowMs }
   );
   assert.equal(rReset.status, 200);
+  assert.equal(kv.store.has(HEARTBEAT_KV_KEY), false);
+});
+
+// --- Regression: duplicate "no successful run for 671 min" alerts on 10 Dec 2026 ---
+
+function staleRuns(updatedAt = "2026-12-10T05:58:30Z") {
+  return [{ id: 48483523632, status: "completed", conclusion: "success", updated_at: updatedAt }];
+}
+
+function telegramRecorder({ gate = null, fail = false } = {}) {
+  const sent = [];
+  const fetchImpl = async (url, init = {}) => {
+    if (url.includes("/sendMessage")) {
+      if (gate) await gate;
+      sent.push(JSON.parse(init.body).text);
+      if (fail) {
+        return new Response(JSON.stringify({ ok: false, description: "Bad Gateway" }), { status: 502 });
+      }
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 369 + sent.length - 1 } }), {
+        status: 200,
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  return { sent, fetchImpl };
+}
+
+test("forced heartbeat test does not double-post next to a cron alert (either order)", async () => {
+  const t0 = Date.parse("2026-12-10T17:09:40Z");
+  const t1 = Date.parse("2026-12-10T17:10:21Z");
+
+  // Forced test first, then the cron tick 41s later -> one message only
+  {
+    const kv = makeMockKV();
+    const { sent, fetchImpl } = telegramRecorder();
+    const forced = await checkHeartbeat(baseEnv(kv), staleRuns(), { force: true, fetchImpl, nowMs: t0 });
+    const cron = await checkHeartbeat(baseEnv(kv), staleRuns(), { fetchImpl, nowMs: t1 });
+    assert.equal(forced.alerted, true);
+    assert.equal(cron.alerted, false);
+    assert.equal(cron.suppressedByCooldown, true);
+    assert.deepEqual(sent, ["🛠 Bot status: no successful run for 671 min"]);
+  }
+
+  // Cron alert first, then a forced test -> the forced test is suppressed too
+  {
+    const kv = makeMockKV();
+    const { sent, fetchImpl } = telegramRecorder();
+    const cron = await checkHeartbeat(baseEnv(kv), staleRuns(), { fetchImpl, nowMs: t0 });
+    const forced = await checkHeartbeat(baseEnv(kv), staleRuns(), { force: true, fetchImpl, nowMs: t1 });
+    assert.equal(cron.alerted, true);
+    assert.equal(forced.alerted, false);
+    assert.equal(forced.suppressedByCooldown, true);
+    assert.equal(sent.length, 1);
+  }
+});
+
+test("heartbeat claims the cooldown slot before sending, so an overlapping check is suppressed", async () => {
+  const kv = makeMockKV();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { sent, fetchImpl } = telegramRecorder({ gate });
+  const nowMs = Date.parse("2026-12-10T17:10:21Z");
+
+  // First check is mid-send (Telegram call still pending)...
+  const first = checkHeartbeat(baseEnv(kv), staleRuns(), { fetchImpl, nowMs });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(kv.store.get(HEARTBEAT_KV_KEY), String(nowMs));
+
+  // ...when a second check starts: it must see the claim and not post.
+  const second = await checkHeartbeat(baseEnv(kv), staleRuns(), { force: true, fetchImpl, nowMs: nowMs + 5_000 });
+  release();
+  const firstRes = await first;
+
+  assert.equal(firstRes.alerted, true);
+  assert.equal(second.alerted, false);
+  assert.equal(second.suppressedByCooldown, true);
+  assert.equal(sent.length, 1);
+});
+
+test("heartbeat releases the cooldown claim when the Telegram send fails", async () => {
+  const nowMs = Date.parse("2026-12-10T17:10:21Z");
+
+  const kvEmpty = makeMockKV();
+  const failing = telegramRecorder({ fail: true });
+  const res = await checkHeartbeat(baseEnv(kvEmpty), staleRuns(), { fetchImpl: failing.fetchImpl, nowMs });
+  assert.equal(res.alerted, false);
+  assert.equal(res.error, "Bad Gateway");
+  assert.equal(kvEmpty.store.has(HEARTBEAT_KV_KEY), false);
+
+  // An older (expired) timestamp is restored rather than deleted
+  const older = String(nowMs - 2 * 60 * 60_000);
+  const kvOld = makeMockKV({ [HEARTBEAT_KV_KEY]: older });
+  await checkHeartbeat(baseEnv(kvOld), staleRuns(), { fetchImpl: failing.fetchImpl, nowMs });
+  assert.equal(kvOld.store.get(HEARTBEAT_KV_KEY), older);
+
+  // The next tick can then retry successfully
+  const ok = telegramRecorder();
+  const retry = await checkHeartbeat(baseEnv(kvEmpty), staleRuns(), { fetchImpl: ok.fetchImpl, nowMs: nowMs + 5 * 60_000 });
+  assert.equal(retry.alerted, true);
+});
+
+test("manual /dispatch without force_heartbeat does not run the heartbeat (cron is the only alerter)", async () => {
+  const kv = makeMockKV();
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    calls.push(url);
+    if (url.includes("/runs?")) {
+      return new Response(JSON.stringify({ workflow_runs: staleRuns() }), { status: 200 });
+    }
+    if (url.includes("/dispatches")) return new Response(null, { status: 204 });
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const res = await runScheduledTick(baseEnv(kv), {
+    source: "manual",
+    fetchImpl,
+    sleepImpl: async () => {},
+    nowMs: Date.parse("2026-12-10T17:10:00Z"),
+  });
+  assert.equal(res.dispatched, true);
+  assert.equal(res.heartbeat.checked, false);
+  assert.equal(res.heartbeat.reason, "manual_without_force");
+  assert.equal(calls.some((u) => u.includes("/sendMessage")), false);
   assert.equal(kv.store.has(HEARTBEAT_KV_KEY), false);
 });

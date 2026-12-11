@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
+import bot.fia_documents as fia_mod
 from bot.data_export import build_fia_export
 from bot.fia_documents import (
     FIADocument,
@@ -329,6 +333,13 @@ def test_fia_grouping_by_reference_and_party_column() -> None:
     assert "Tim Malyon (FIA)" in rich
     assert "11:00 CET (13:00 EAT)" in rich
     assert "What it means:" in rich
+    # Both rows share "Right of Review (Document 62)": a Role column replaces the repeated Summary
+    assert "<th>Role</th>" in rich and "<th>Summary</th>" not in rich
+    assert "<td>Petitioner (McLaren)</td>" in rich
+    assert "<td>FIA representative</td>" in rich
+    assert rich.count("Right of Review (Document 62)") == 1  # header only
+    assert "Subject:" not in rich  # already in the header
+    assert ": Petitioner (McLaren)" in plain and ": FIA representative" in plain
     for sig in STEWARD_NAMES:
         assert sig not in rich and sig not in plain
 
@@ -705,3 +716,92 @@ def test_fia_consistency_check_reexports_and_alerts_on_persistent_mismatch(
     _run_persistent(datetime(2026, 12, 10, 23, 35, tzinfo=UTC), None)
     assert len(alerts_2) == 2
     assert "🛠 Bot status: data mismatch fia" in alerts_2[1][0]
+
+
+def _summons_text(doc_no: str, team: str, car_driver: str, reason: str) -> str:
+    return (
+        f"Document {doc_no}\nDate 04 December 2026\nTo The Team Manager,\n{team}\n"
+        f"Time 17:15\nNo / Driver {car_driver}\nReason {reason}\n"
+    )
+
+
+def _patch_pdf_text(monkeypatch: pytest.MonkeyPatch, texts: dict[bytes, str]) -> None:
+    fake: Callable[[bytes], str] = lambda b: texts[b]  # noqa: E731
+    monkeypatch.setattr(fia_mod, "extract_pdf_text", fake)
+
+
+def test_grouped_summons_same_reason_uses_role_column_and_subject_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s1 = FIADocument(
+        "Summons - Car 81 - Alleged collision with Car 63",
+        "Abu Dhabi Grand Prix",
+        "40",
+        "06.12.26 15:40 CET",
+        "https://fia.com/s40.pdf",
+    )
+    s2 = FIADocument(
+        "Summons - Car 63 - Alleged collision with Car 81",
+        "Abu Dhabi Grand Prix",
+        "41",
+        "06.12.26 15:41 CET",
+        "https://fia.com/s41.pdf",
+    )
+    reason = "Alleged collision between Car 81 and Car 63 at Turn 6."
+    _patch_pdf_text(
+        monkeypatch,
+        {
+            b"s40": _summons_text("40", "McLaren Mastercard F1 Team", "81 - Oscar Piastri", reason),
+            b"s41": _summons_text(
+                "41", "Mercedes-AMG PETRONAS F1 Team", "63 - George Russell", reason
+            ),
+        },
+    )
+    rich, plain = build_grouped_fia_reply([(s1, b"s40"), (s2, b"s41")], car_map=CAR_MAP_2026)
+    assert "<th>Role</th>" in rich and "<th>Summary</th>" not in rich
+    assert rich.count("<td>Summoned driver</td>") == 2
+    # The shared reason is not in the party-list header, so it is kept once as a Subject line
+    assert rich.count("Subject:") == 1
+    assert rich.count("Alleged collision between Car 81 (Oscar Piastri)") == 1
+    assert plain.count("Alleged collision between") == 1
+    assert plain.count(": Summoned driver") == 2
+
+
+def test_grouped_summons_different_summaries_keep_summary_column(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s1 = FIADocument(
+        "Summons - Car 81 - Alleged impeding of Car 63",
+        "Abu Dhabi Grand Prix",
+        "42",
+        "06.12.26 15:40 CET",
+        "https://fia.com/s42.pdf",
+    )
+    s2 = FIADocument(
+        "Summons - Car 63 - Alleged impeding by Car 81",
+        "Abu Dhabi Grand Prix",
+        "43",
+        "06.12.26 15:41 CET",
+        "https://fia.com/s43.pdf",
+    )
+    _patch_pdf_text(
+        monkeypatch,
+        {
+            b"s42": _summons_text(
+                "42",
+                "McLaren Mastercard F1 Team",
+                "81 - Oscar Piastri",
+                "Alleged impeding of Car 63 at Turn 9.",
+            ),
+            b"s43": _summons_text(
+                "43",
+                "Mercedes-AMG PETRONAS F1 Team",
+                "63 - George Russell",
+                "Alleged impeding by Car 81 at Turn 9.",
+            ),
+        },
+    )
+    rich, _plain = build_grouped_fia_reply([(s1, b"s42"), (s2, b"s43")], car_map=CAR_MAP_2026)
+    assert "<th>Summary</th>" in rich and "<th>Role</th>" not in rich
+    assert "Subject:" not in rich
+    assert "Alleged impeding of Car 63 (George Russell) at Turn 9." in rich
