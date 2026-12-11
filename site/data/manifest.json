@@ -155,7 +155,7 @@
     "results/2026/9.json": "9eaf80988913976b",
     "results/2026/index.json": "eb1f402169767283",
     "results/seasons.json": "1c2d02a6ff21ae44",
-    "season_stats.json": "12fa9fa0caa3b979",
+    "season_stats.json": "d49030eef1fca885",
     "standings/2021.json": "e6e8f9121391a15e",
     "standings/2022.json": "7c25155cd673e7bd",
     "standings/2023.json": "8c1b91006ff8af86",
@@ -169,9 +169,9 @@
     "stats/2023.json": "3424fd1742f58497",
     "stats/2024.json": "c2f94556fd3dbf26",
     "stats/2025.json": "da17ca28517803ab",
-    "stats/2026.json": "12fa9fa0caa3b979",
+    "stats/2026.json": "d49030eef1fca885",
     "stats/seasons.json": "1c2d02a6ff21ae44"
   },
-  "updated_at": "2026-12-11T10:45:39Z",
-  "version": "159bdd1ba79025fa"
+  "updated_at": "2026-12-11T18:05:41Z",
+  "version": "92f5e1c0f87a938d"
 }
