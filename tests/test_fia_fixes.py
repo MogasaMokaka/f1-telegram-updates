@@ -1,0 +1,347 @@
+"""Regression tests for FIA identity dedup, summons parser, car-map season, and grouping."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+from bot.fia_documents import (
+    FIADocument,
+    build_fia_reply,
+    build_grouped_fia_reply,
+    fia_doc_identity_key,
+    fia_pdf_text_hash,
+    fia_url_identity_key,
+    group_incident_fia_docs,
+    infer_fia_doc_season,
+    normalize_fia_pdf_url,
+)
+from bot.runner import run_poll
+from bot.state import BotState
+from bot.telegram import SendResult
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+STEWARD_NAMES = ("Garry Connelly", "Mathieu Remmerie", "Vitantonio Liuzzi", "Mohammed Al Hashmi")
+CAR_MAP_2026 = {
+    "1": "Lando Norris",
+    "3": "Max Verstappen",
+    "51": "Rafael Camara",
+    "63": "George Russell",
+    "81": "Oscar Piastri",
+    "87": "Oliver Bearman",
+}
+
+
+def _doc65(url: str | None = None) -> FIADocument:
+    return FIADocument(
+        title="Summons - Car 1 - Right of Review (Document 62)",
+        grand_prix="Abu Dhabi Grand Prix",
+        doc_number="65",
+        published="09.12.26 11:30 CET",
+        pdf_url=url
+        or "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf",
+    )
+
+
+def _doc66(url: str | None = None) -> FIADocument:
+    return FIADocument(
+        title="Summons - FIA - Right of Review (Document 62)",
+        grand_prix="Abu Dhabi Grand Prix",
+        doc_number="66",
+        published="09.12.26 11:45 CET",
+        pdf_url=url
+        or "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62.pdf",
+    )
+
+
+def _doc40() -> FIADocument:
+    return FIADocument(
+        title="Decision - Qualifying SC2-SC1 Times",
+        grand_prix="Abu Dhabi Grand Prix",
+        doc_number="40",
+        published="05.12.26 16:50 CET",
+        pdf_url="https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_decision_-_qualifying_sc2-sc1_times.pdf",
+    )
+
+
+def _doc36() -> FIADocument:
+    return FIADocument(
+        title="Summons - Car 3 - Alleged unsafe release by Car 87",
+        grand_prix="Abu Dhabi Grand Prix",
+        doc_number="36",
+        published="05.12.26 15:59 CET",
+        pdf_url="https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_summons_-_car_3_-_alleged_unsafe_release_by_car_87.pdf",
+    )
+
+
+def test_fia_identity_dedup_rename_and_content_change(tmp_path: Path) -> None:
+    """Renamed FIA PDF URLs must not repost; changed PDF text posts one silent Updated reply."""
+    orig_url = _doc65().pdf_url
+    renamed_url = orig_url.replace("_document_62.pdf", "_document_62_.pdf")
+    assert normalize_fia_pdf_url(orig_url) == normalize_fia_pdf_url(renamed_url)
+    assert fia_doc_identity_key(_doc65(orig_url)) == "2026|abu-dhabi|doc:65"
+    assert fia_url_identity_key(orig_url) == "2026|abu-dhabi|doc:65"
+
+    pdf65 = (FIXTURES_DIR / "fia_doc_65_right_of_review_car1.pdf").read_bytes()
+    pdf66 = (FIXTURES_DIR / "fia_doc_66_right_of_review_fia.pdf").read_bytes()
+
+    # 1) Legacy state migration: only posted_fia_docs had orig_url (no posted_fia_doc_keys)
+    migrated = BotState.from_dict({"posted_fia_docs": [orig_url]})
+    assert "2026|abu-dhabi|doc:65" in migrated.posted_fia_doc_keys
+
+    # 2) Same content under renamed URL -> silently recorded, zero Telegram posts
+    from bot.fia_documents import extract_pdf_text
+
+    orig_hash = fia_pdf_text_hash(extract_pdf_text(pdf65))
+    st_same = BotState(
+        active_season="2026",
+        posted_fia_docs=[orig_url],
+        posted_fia_doc_keys=["2026|abu-dhabi|doc:65"],
+        fia_doc_records={
+            "2026|abu-dhabi|doc:65": {
+                "url": orig_url,
+                "message_id": 355,
+                "text_hash": orig_hash,
+                "updated_at": "2026-12-09T19:00:20Z",
+            }
+        },
+        last_race={"season": "2026", "round": 23},
+        last_qualifying={"season": "2026", "round": 23},
+        posted_season_reviews=["2026"],
+    )
+    doc_calls: list[str] = []
+    plain_calls: list[tuple[str, int | None, bool]] = []
+
+    def _fake_send_doc(_b: bytes, fn: str, _cap: str, **_kw: object) -> SendResult:
+        doc_calls.append(fn)
+        return SendResult(ok=True, message_id=900)
+
+    def _fake_send_plain(
+        text: str,
+        *,
+        reply_to_message_id: int | None = None,
+        disable_notification: bool = False,
+        **_kw: object,
+    ) -> SendResult:
+        plain_calls.append((text, reply_to_message_id, disable_notification))
+        return SendResult(ok=True, message_id=901)
+
+    state_file = tmp_path / "state_same.json"
+    cal_2027 = {
+        "season": "2027",
+        "events": [
+            {
+                "round": 1,
+                "name": "Bahrain Grand Prix",
+                "start_date": "2027-03-12",
+                "end_date": "2027-03-14",
+                "sessions": {"gp": "2027-03-14T15:00:00Z"},
+            }
+        ],
+    }
+
+    run_poll(
+        state_path=state_file,
+        initial_state_override=st_same,
+        now=datetime(2026, 12, 10, 22, 30, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=lambda s: CAR_MAP_2026 if str(s) == "2026" else {},
+        fetch_openf1_car_map_fn=lambda _y: {},
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [_doc65(renamed_url)],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf65, "doc65.pdf"),
+        send_doc_fn=_fake_send_doc,
+        send_plain_fn=_fake_send_plain,
+        send_rich_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=902, used_rich=True),
+    )
+    assert doc_calls == []
+    assert plain_calls == []
+
+    # 3) Changed PDF content under renamed URL -> ONE silent "🔄 Updated:" reply to original msg 355
+    state_file2 = tmp_path / "state_changed.json"
+    run_poll(
+        state_path=state_file2,
+        initial_state_override=st_same,
+        now=datetime(2026, 12, 10, 22, 35, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=lambda s: CAR_MAP_2026 if str(s) == "2026" else {},
+        fetch_openf1_car_map_fn=lambda _y: {},
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [_doc65(renamed_url)],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf66, "doc65_changed.pdf"),
+        send_doc_fn=_fake_send_doc,
+        send_plain_fn=_fake_send_plain,
+        send_rich_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=902, used_rich=True),
+    )
+    assert doc_calls == []
+    assert len(plain_calls) == 1
+    upd_text, reply_to, silent = plain_calls[0]
+    assert "🔄 <b>Updated:</b>" in upd_text
+    assert "Car 1 (Lando Norris)" in upd_text
+    assert reply_to == 355
+    assert silent is True
+
+
+def test_fia_summons_parser_right_of_review_and_standard() -> None:
+    """Dedicated summons handler parses Docs 65, 66, 36 into rich KV tables without signatures."""
+    pdf65 = (FIXTURES_DIR / "fia_doc_65_right_of_review_car1.pdf").read_bytes()
+    rich65, plain65 = build_fia_reply(_doc65(), pdf65, car_map=CAR_MAP_2026)
+    assert "<table bordered striped>" in rich65
+    assert "McLaren Mastercard F1 Team" in rich65
+    assert "Car 1 (Lando Norris)" in rich65
+    assert "Doc 65" in rich65
+    assert "11:00 CET (13:00 EAT)" in rich65
+    assert "Virtual (video conference)" in rich65
+    assert "Document 62" in rich65
+    assert "Article 14.1.1" in rich65
+    assert "Article B1.8.6" in rich65
+    assert "What it means:" in rich65
+    assert "reopen Document 62" in rich65
+    for sig in STEWARD_NAMES:
+        assert sig not in rich65 and sig not in plain65
+
+    pdf66 = (FIXTURES_DIR / "fia_doc_66_right_of_review_fia.pdf").read_bytes()
+    rich66, plain66 = build_fia_reply(_doc66(), pdf66, car_map=CAR_MAP_2026)
+    assert "<table bordered striped>" in rich66
+    assert "Tim Malyon (FIA)" in rich66
+    assert "11:00 CET (13:00 EAT)" in rich66
+    assert "What it means:" in rich66
+    for sig in STEWARD_NAMES:
+        assert sig not in rich66 and sig not in plain66
+
+    pdf36 = (FIXTURES_DIR / "fia_doc_36_summons_car3.pdf").read_bytes()
+    rich36, plain36 = build_fia_reply(_doc36(), pdf36, car_map=CAR_MAP_2026)
+    assert "<table bordered striped>" in rich36
+    assert "Oracle Red Bull Racing" in rich36
+    assert "Car 3 (Max Verstappen)" in rich36
+    assert "19:30 local" in rich36
+    assert "Article B1.6.2a" in rich36
+    assert "<th>Reason</th>" in rich36
+    assert "Car 87 (Oliver Bearman)" in rich36
+    assert "What it means:" in rich36
+    for sig in STEWARD_NAMES:
+        assert sig not in rich36 and sig not in plain36
+
+
+def test_fia_doc40_no_cover_bleed_and_no_signatures() -> None:
+    """Doc 40 cover page and stewards' signatures must never bleed into extracted fields."""
+    pdf40 = (FIXTURES_DIR / "fia_doc_40_sc2_sc1_times.pdf").read_bytes()
+    rich40, plain40 = build_fia_reply(_doc40(), pdf40, car_map=CAR_MAP_2026)
+    assert "<table bordered striped>" in rich40
+    assert "<th>Session</th><td>Qualifying</td>" in rich40
+    assert "No further action." in rich40
+    assert "No penalty issued." in rich40
+    assert "Enclosed" not in rich40 and "Enclosed" not in plain40
+    assert "Title Decision" not in rich40 and "Title Decision" not in plain40
+    for sig in STEWARD_NAMES:
+        assert sig not in rich40 and sig not in plain40
+
+
+def test_fia_car_map_offseason_resolves_doc_season(tmp_path: Path) -> None:
+    """Off-season rollover to 2027 must still resolve 2026 car_map for 2026 FIA documents."""
+    assert infer_fia_doc_season(_doc65()) == "2026"
+    pdf65 = (FIXTURES_DIR / "fia_doc_65_right_of_review_car1.pdf").read_bytes()
+    queried_seasons: list[str] = []
+    sent_captions: list[str] = []
+
+    def _fake_drivers(season: str | int) -> dict[str, str]:
+        queried_seasons.append(str(season))
+        return CAR_MAP_2026 if str(season) == "2026" else {}
+
+    def _fake_send_doc(_b: bytes, _fn: str, caption: str, **_kw: object) -> SendResult:
+        sent_captions.append(caption)
+        return SendResult(ok=True, message_id=700)
+
+    st = BotState(
+        active_season="2026",
+        last_race={"season": "2026", "round": 23},
+        last_qualifying={"season": "2026", "round": 23},
+        posted_season_reviews=["2026"],
+    )
+    cal_2027 = {
+        "season": "2027",
+        "events": [
+            {
+                "round": 1,
+                "name": "Bahrain Grand Prix",
+                "start_date": "2027-03-12",
+                "end_date": "2027-03-14",
+                "sessions": {"gp": "2027-03-14T15:00:00Z"},
+            }
+        ],
+    }
+
+    run_poll(
+        state_path=tmp_path / "state.json",
+        initial_state_override=st,
+        now=datetime(2026, 12, 10, 22, 30, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=_fake_drivers,
+        fetch_openf1_car_map_fn=lambda _y: {},
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [_doc65()],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf65, "doc65.pdf"),
+        send_doc_fn=_fake_send_doc,
+        send_rich_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=701, used_rich=True),
+        send_plain_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=702),
+    )
+    assert queried_seasons[0] == "2026"
+    assert len(sent_captions) == 1
+    assert "Car 1 (Lando Norris)" in sent_captions[0]
+
+
+def test_fia_grouping_by_reference_and_party_column() -> None:
+    """Docs 65 & 66 share Document 62 within 15 min -> grouped with Party column (Car 1 + FIA)."""
+    d65, d66 = _doc65(), _doc66()
+    groups = group_incident_fia_docs([d65, d66])
+    assert len(groups) == 1
+    assert len(groups[0]) == 2
+
+    pdf65 = (FIXTURES_DIR / "fia_doc_65_right_of_review_car1.pdf").read_bytes()
+    pdf66 = (FIXTURES_DIR / "fia_doc_66_right_of_review_fia.pdf").read_bytes()
+    rich, plain = build_grouped_fia_reply([(d65, pdf65), (d66, pdf66)], car_map=CAR_MAP_2026)
+    assert "<th>Party</th>" in rich
+    assert "Car 1 (Lando Norris)" in rich
+    assert "Tim Malyon (FIA)" in rich
+    assert "11:00 CET (13:00 EAT)" in rich
+    assert "What it means:" in rich
+    for sig in STEWARD_NAMES:
+        assert sig not in rich and sig not in plain
+
+    # Unrelated solo track-limits infringements at the same timestamp must NOT be grouped
+    tl1 = FIADocument(
+        "Infringement - Car 30 - Leaving the track multiple times",
+        "Abu Dhabi Grand Prix",
+        "52",
+        "06.12.26 15:40 CET",
+        "https://www.fia.com/tl1.pdf",
+    )
+    tl2 = FIADocument(
+        "Infringement - Car 23 - Leaving the track multiple times",
+        "Abu Dhabi Grand Prix",
+        "53",
+        "06.12.26 15:40 CET",
+        "https://www.fia.com/tl2.pdf",
+    )
+    assert len(group_incident_fia_docs([tl1, tl2])) == 2

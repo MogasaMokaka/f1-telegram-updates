@@ -56,15 +56,20 @@ from bot.fia_documents import (
     FIADocumentsError,
     build_grouped_fia_reply,
     download_pdf,
+    enrich_car_numbers,
     extract_pdf_text,
     fetch_f1_documents,
+    fia_doc_identity_key,
+    fia_pdf_text_hash,
     find_starting_grid_doc,
     find_summons_thread_id,
     format_document_caption,
     group_incident_fia_docs,
+    infer_fia_docs_season,
     is_deleted_lap_times_doc,
     is_loud_fia_document,
     is_notable_fia_document,
+    normalize_fia_pdf_url,
     parse_starting_grid_pdf,
     record_summons_thread,
 )
@@ -417,7 +422,6 @@ def run_poll(
             has_nearby_event = True
             break
     is_fri_mon = now_utc.weekday() in (4, 5, 6, 0)
-    is_thu_mon = now_utc.weekday() in (3, 4, 5, 6, 0)
 
     # 2. Jolpica results/standings (every run Fri-Mon on race weekends, else every 6h)
     t0 = time.monotonic()
@@ -456,15 +460,10 @@ def run_poll(
     else:
         report.step_timings["jolpica"] = "0.00s(gated)"
 
-    # 3. FIA documents (every run Thu-Mon on race weekends, else every 30 min)
+    # 3. FIA documents (checked on EVERY run — every 5 min — all year)
     t0 = time.monotonic()
-    fia_interval = 0 if (has_nearby_event and is_thu_mon) else 30
-    fia_due = (
-        is_baseline
-        or not respect_source_gates
-        or is_source_due(gate_state, "fia", now_utc, fia_interval)
-    )
-    if fia_due and not _budget_exceeded():
+    fia_due = not _budget_exceeded()
+    if fia_due:
         try:
             fia_docs = fetch_fia_docs_fn(limit=None)
             checked_sources_now.append("fia")
@@ -474,7 +473,7 @@ def run_poll(
             report.errors.append(str(exc))
         report.step_timings["fia"] = f"{time.monotonic() - t0:.2f}s"
     else:
-        report.step_timings["fia"] = "0.00s(gated)"
+        report.step_timings["fia"] = "0.00s(budget)"
 
     # 4. YouTube RSS (every run Fri-Mon on race weekends, else every 60 min)
     t0 = time.monotonic()
@@ -507,10 +506,12 @@ def run_poll(
     # --- BASELINE MODE ---
     if is_baseline:
         seen_urls = list(dict.fromkeys(doc.pdf_url for doc in fia_docs))
+        seen_keys = list(dict.fromkeys(fia_doc_identity_key(doc) for doc in fia_docs))
         seen_vids = list(dict.fromkeys(v.video_id for v in yt_videos))
         baseline_state = BotState(
             active_season=active_season,
             posted_fia_docs=seen_urls,
+            posted_fia_doc_keys=seen_keys,
             posted_youtube_videos=seen_vids,
             last_race=race_ref,
             last_qualifying=quali_ref,
@@ -566,15 +567,32 @@ def run_poll(
             state_changed = True
 
     # Part B #7: Car number -> driver mapping (only fetch if unseen FIA docs exist)
+    # Resolve season from FIA docs, then last_race season, then active_season - 1;
+    # never settle for an empty upcoming season after off-season calendar rollover.
     car_map: dict[str, str] = {}
-    has_unseen_fia = any(d.pdf_url not in set(state.posted_fia_docs) for d in fia_docs)
-    if has_unseen_fia and not _budget_exceeded():
-        try:
-            car_map = fetch_drivers_fn(active_season)
-        except F1DataError:
-            car_map = {}
-        if not car_map and active_season.isdigit():
-            car_map = fetch_openf1_car_map_fn(int(active_season))
+    unseen_fia_candidates = [d for d in fia_docs if d.pdf_url not in set(state.posted_fia_docs)]
+    if unseen_fia_candidates and not _budget_exceeded():
+        candidate_seasons: list[str] = []
+        for s_cand in (
+            infer_fia_docs_season(unseen_fia_candidates),
+            infer_fia_docs_season(fia_docs),
+            str((state.last_race or {}).get("season") or "").strip() or None,
+            str(state.active_season or "").strip() or None,
+            active_season,
+            str(int(active_season) - 1) if active_season.isdigit() else None,
+        ):
+            if s_cand and s_cand.isdigit() and s_cand not in candidate_seasons:
+                candidate_seasons.append(s_cand)
+
+        for season_cand in candidate_seasons:
+            try:
+                car_map = fetch_drivers_fn(season_cand)
+            except F1DataError:
+                car_map = {}
+            if not car_map:
+                car_map = fetch_openf1_car_map_fn(int(season_cand))
+            if car_map:
+                break
 
     def _emit_sticker(sticker_id: str, label: str) -> None:
         if not use_stickers:
@@ -1669,11 +1687,68 @@ def run_poll(
             state.calendar_structure_hash = cal_struct_hash
             state_changed = True
 
-    # Part A #3 & #4: FIA documents (skip deleted laps standalone; group same-incident)
+    # Part A #3 & #4: FIA documents (skip deleted laps; dedup by identity; group incidents)
     seen_set = set(state.posted_fia_docs)
+    seen_key_set = set(state.posted_fia_doc_keys)
     unseen_raw = [doc for doc in reversed(fia_docs) if doc.pdf_url not in seen_set]
     notable_for_posting: list[FIADocument] = []
     for doc in unseen_raw:
+        id_key = fia_doc_identity_key(doc)
+        norm_url_key = f"url:{normalize_fia_pdf_url(doc.pdf_url)}"
+        if id_key in seen_key_set or norm_url_key in seen_key_set:
+            # Known FIA document reappeared under a new URL (e.g. FIA re-upload/rename).
+            if not dry_run:
+                state.posted_fia_docs.append(doc.pdf_url)
+                state.fia_doc_timestamps[doc.pdf_url] = now_iso
+                seen_set.add(doc.pdf_url)
+                if id_key not in seen_key_set:
+                    state.posted_fia_doc_keys.append(id_key)
+                    seen_key_set.add(id_key)
+                state_changed = True
+
+                if is_notable_fia_document(doc) and not is_deleted_lap_times_doc(doc):
+                    rec = state.fia_doc_records.get(id_key) or state.fia_doc_records.get(
+                        norm_url_key
+                    )
+                    prev_hash = str((rec or {}).get("text_hash") or "")
+                    prev_msg_id = (rec or {}).get("message_id")
+                    try:
+                        pdf_b, _ = download_pdf_fn(doc.pdf_url)
+                        new_hash = fia_pdf_text_hash(extract_pdf_text(pdf_b))
+                    except Exception:
+                        new_hash = ""
+
+                    if prev_hash and new_hash and new_hash != prev_hash:
+                        import html as _html
+
+                        upd_title = _html.escape(
+                            enrich_car_numbers(doc.title, car_map), quote=False
+                        )
+                        upd_text = _apply_prefix_to_html(
+                            f"🔄 <b>Updated:</b> {upd_title}", message_prefix
+                        )
+                        upd_reply_id = int(prev_msg_id) if prev_msg_id is not None else None
+                        upd_res = send_plain_fn(
+                            upd_text,
+                            reply_to_message_id=upd_reply_id,
+                            disable_notification=True,
+                        )
+                        if upd_res.ok:
+                            _record_msg_id(state, upd_res.message_id)
+                            _bump_health_post(state, silent=True)
+                            report.fia_docs_sent.append(
+                                f"Updated: {doc.title} [SILENT] (message_id={upd_res.message_id})"
+                            )
+                    state.fia_doc_records[id_key] = {
+                        "url": doc.pdf_url,
+                        "message_id": prev_msg_id,
+                        "text_hash": new_hash or prev_hash,
+                        "updated_at": now_iso,
+                    }
+            else:
+                report.fia_docs_skipped.append(f"{doc.title} (renamed URL)")
+            continue
+
         if is_deleted_lap_times_doc(doc):
             # Never a standalone post; handled inside session recap + media group reply!
             continue
@@ -1681,7 +1756,11 @@ def run_poll(
             report.fia_docs_skipped.append(doc.title)
             if not dry_run:
                 state.posted_fia_docs.append(doc.pdf_url)
+                state.fia_doc_timestamps[doc.pdf_url] = now_iso
                 seen_set.add(doc.pdf_url)
+                if id_key not in seen_key_set:
+                    state.posted_fia_doc_keys.append(id_key)
+                    seen_key_set.add(id_key)
                 state_changed = True
             continue
         notable_for_posting.append(doc)
@@ -1830,10 +1909,20 @@ def run_poll(
                 report.fia_docs_sent.append(
                     f"{lbl} [{notif_lbl}] (doc_msg={doc_res.message_id}{thread_tag}, reply=ERROR)"
                 )
-            for d, _, _, _ in downloaded:
+            for (d, _, _, _), pdf_t in zip(downloaded, downloaded_texts, strict=False):
+                id_key = fia_doc_identity_key(d)
                 state.posted_fia_docs.append(d.pdf_url)
                 state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
+                if id_key not in seen_key_set:
+                    state.posted_fia_doc_keys.append(id_key)
+                    seen_key_set.add(id_key)
+                state.fia_doc_records[id_key] = {
+                    "url": d.pdf_url,
+                    "message_id": doc_res.message_id,
+                    "text_hash": fia_pdf_text_hash(pdf_t),
+                    "updated_at": now_iso,
+                }
             state_changed = True
             fia_posted_count += len(downloaded)
 
@@ -1850,10 +1939,20 @@ def run_poll(
                         )
                         _emit_posts([pp_post])
         elif doc_res.delivery_uncertain:
-            for d, _, _, _ in downloaded:
+            for (d, _, _, _), pdf_t in zip(downloaded, downloaded_texts, strict=False):
+                id_key = fia_doc_identity_key(d)
                 state.posted_fia_docs.append(d.pdf_url)
                 state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
+                if id_key not in seen_key_set:
+                    state.posted_fia_doc_keys.append(id_key)
+                    seen_key_set.add(id_key)
+                state.fia_doc_records[id_key] = {
+                    "url": d.pdf_url,
+                    "message_id": None,
+                    "text_hash": fia_pdf_text_hash(pdf_t),
+                    "updated_at": now_iso,
+                }
             state_changed = True
             fia_posted_count += len(downloaded)
 

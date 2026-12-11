@@ -105,12 +105,13 @@ def test_source_gating_and_openf1_window(tmp_path: Path) -> None:
         send_plain_fn=mock_send,
         send_rich_fn=mock_send,
     )
-    assert fia_mock.call_count == 0
+    assert fia_mock.call_count == 1  # FIA documents checked on every run, all year
     assert yt_mock.call_count == 0
     assert race_mock.call_count == 0
     assert sched_mock.call_count == 1  # Phase 6G: calendar checked on every run
     assert cal_mock.call_count == 1
-    assert report.step_timings["fia"] == "0.00s(gated)"
+    assert report.step_timings["youtube"] == "0.00s(gated)"
+    assert report.step_timings["jolpica"] == "0.00s(gated)"
     assert "total" in report.step_timings
 
     # OpenF1 window active only within 6h after a session end

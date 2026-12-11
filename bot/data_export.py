@@ -674,14 +674,15 @@ def build_fia_export(
                 "driver_rows": driver_rows,
             }
         )
-    fia_season = ""
-    m_yr = re.search(r"\b(20\d{2})\b", latest_gp)
-    if not m_yr and filtered:
-        m_yr = re.search(r"/(20\d{2})_", filtered[0].pdf_url)
-    if m_yr:
-        fia_season = m_yr.group(1)
-    elif updated_at and len(updated_at) >= 4 and updated_at[:4].isdigit():
-        fia_season = updated_at[:4]
+    from bot.fia_documents import infer_fia_docs_season
+
+    fia_season = infer_fia_docs_season(filtered) or ""
+    if not fia_season:
+        m_yr = re.search(r"\b(20\d{2})\b", latest_gp)
+        if m_yr:
+            fia_season = m_yr.group(1)
+        elif updated_at and len(updated_at) >= 4 and updated_at[:4].isdigit():
+            fia_season = updated_at[:4]
 
     return {
         "season": fia_season,

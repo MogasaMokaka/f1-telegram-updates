@@ -35,6 +35,8 @@ class BotState:
 
     active_season: str | None = None
     posted_fia_docs: list[str] = field(default_factory=list)
+    posted_fia_doc_keys: list[str] = field(default_factory=list)
+    fia_doc_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     last_race: RoundRef | dict[str, Any] | None = None
     last_qualifying: RoundRef | dict[str, Any] | None = None
     last_sprint_qualifying: RoundRef | dict[str, Any] | None = None
@@ -90,10 +92,23 @@ class BotState:
     # Phase 6G: Last-posted canonical summary for channel <-> site/data consistency check
     last_posted_summary: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if self.posted_fia_docs:
+            from bot.fia_documents import fia_url_identity_key
+
+            seen_k = set(self.posted_fia_doc_keys)
+            for u in self.posted_fia_docs:
+                uk = fia_url_identity_key(u)
+                if uk and uk not in seen_k:
+                    self.posted_fia_doc_keys.append(uk)
+                    seen_k.add(uk)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "active_season": self.active_season,
             "posted_fia_docs": list(self.posted_fia_docs),
+            "posted_fia_doc_keys": list(self.posted_fia_doc_keys),
+            "fia_doc_records": dict(self.fia_doc_records),
             "last_race": self.last_race,
             "last_qualifying": self.last_qualifying,
             "last_sprint_qualifying": self.last_sprint_qualifying,
@@ -148,9 +163,27 @@ class BotState:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BotState:
+        from bot.fia_documents import fia_url_identity_key
+
+        posted_urls = list(data.get("posted_fia_docs") or [])
+        raw_keys = [str(k) for k in (data.get("posted_fia_doc_keys") or [])]
+        seen_k = set(raw_keys)
+        # Migrate any existing posted_fia_docs URLs into canonical identity keys
+        for u in posted_urls:
+            uk = fia_url_identity_key(u)
+            if uk and uk not in seen_k:
+                raw_keys.append(uk)
+                seen_k.add(uk)
+        raw_records: dict[str, dict[str, Any]] = {}
+        for k, v in (data.get("fia_doc_records") or {}).items():
+            if isinstance(v, dict):
+                raw_records[str(k)] = dict(v)
+
         return cls(
             active_season=data.get("active_season"),
-            posted_fia_docs=list(data.get("posted_fia_docs") or []),
+            posted_fia_docs=posted_urls,
+            posted_fia_doc_keys=raw_keys,
+            fia_doc_records=raw_records,
             last_race=data.get("last_race"),
             last_qualifying=data.get("last_qualifying"),
             last_sprint_qualifying=data.get("last_sprint_qualifying"),
@@ -238,14 +271,32 @@ def prune_old_state(
 
     # 1. Prune FIA docs older than 13 months
     kept_fia: list[str] = []
+    pruned_urls: set[str] = set()
     for url in state.posted_fia_docs:
         ts = state.fia_doc_timestamps.get(url)
         if _is_expired(ts):
             state.fia_doc_timestamps.pop(url, None)
+            pruned_urls.add(url)
             removed += 1
         else:
             kept_fia.append(url)
     state.posted_fia_docs = kept_fia
+
+    # Prune FIA doc records & identity keys older than 13 months
+    pruned_keys: set[str] = set()
+    for key, rec in list(state.fia_doc_records.items()):
+        ts = str(rec.get("updated_at") or "")
+        if _is_expired(ts):
+            state.fia_doc_records.pop(key, None)
+            pruned_keys.add(key)
+    if pruned_urls or pruned_keys:
+        from bot.fia_documents import fia_url_identity_key
+
+        still_live_keys = {fia_url_identity_key(u) for u in kept_fia}
+        pruned_url_keys = {fia_url_identity_key(u) for u in pruned_urls} - still_live_keys
+        drop_keys = pruned_keys | pruned_url_keys
+        if drop_keys:
+            state.posted_fia_doc_keys = [k for k in state.posted_fia_doc_keys if k not in drop_keys]
 
     # 2. Prune YouTube video IDs older than 13 months
     kept_yt: list[str] = []

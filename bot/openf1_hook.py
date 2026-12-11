@@ -516,9 +516,17 @@ def make_openf1_hook(
                         pass
 
         # --- GP sessions: Practice Results, Session Recaps (+ Deleted Laps), Tyre Strategy ---
+        from bot.fia_documents import fia_doc_identity_key, normalize_fia_pdf_url
+
         seen_fia = set(state.posted_fia_docs)
+        seen_fia_keys = set(state.posted_fia_doc_keys)
         deleted_docs_all = [
-            d for d in (fia_docs or []) if is_deleted_lap_times_doc(d) and d.pdf_url not in seen_fia
+            d
+            for d in (fia_docs or [])
+            if is_deleted_lap_times_doc(d)
+            and d.pdf_url not in seen_fia
+            and fia_doc_identity_key(d) not in seen_fia_keys
+            and f"url:{normalize_fia_pdf_url(d.pdf_url)}" not in seen_fia_keys
         ]
 
         for ev in active_cal.get("events", []):
@@ -650,6 +658,10 @@ def make_openf1_hook(
                                     for ddoc in sess_del_docs:
                                         state.posted_fia_docs.append(ddoc.pdf_url)
                                         seen_fia.add(ddoc.pdf_url)
+                                        dk = fia_doc_identity_key(ddoc)
+                                        if dk not in seen_fia_keys:
+                                            state.posted_fia_doc_keys.append(dk)
+                                            seen_fia_keys.add(dk)
                     else:
                         state.posted_session_recaps.append(recap_key)
                         if not dry_run:

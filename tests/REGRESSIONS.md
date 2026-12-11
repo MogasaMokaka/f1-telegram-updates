@@ -17,3 +17,8 @@ CI runs `tests/test_regressions_ledger.py`, which parses this table and fails if
 | 10 | Worker `/api/share` CORS on error & rich card table (no `<pre>`) | `worker/test/commands.test.js::/api/share returns CORS headers even when upstream throws and sends rich_message (not <pre>)` |
 | 11 | Header see-through while scrolling (rgba gradient transparency) | `tests/test_ui_miniapp.py::test_header_opacity_all_teams_light_and_dark_and_scroll_screenshot` |
 | 12 | Second share without closing app failing (`shareMessageSent`/`Failed` + fresh ID) | `tests/test_ui_miniapp.py::test_multi_share_without_closing_app` |
+| 13 | FIA URL rename causing duplicate channel re-posts (dedup by identity + silent update on text change) | `tests/test_fia_fixes.py::test_fia_identity_dedup_rename_and_content_change` |
+| 14 | FIA summonses (Right of Review & standard) falling back to broken bullets or leaking steward signatures | `tests/test_fia_fixes.py::test_fia_summons_parser_right_of_review_and_standard` |
+| 15 | FIA cover-page metadata & signatures bleeding into Stewards' Decision fields (Doc 40) | `tests/test_fia_fixes.py::test_fia_doc40_no_cover_bleed_and_no_signatures` |
+| 16 | Off-season calendar rollover leaving FIA `car_map` empty (Car 1 unmapped) | `tests/test_fia_fixes.py::test_fia_car_map_offseason_resolves_doc_season` |
+| 17 | FIA summonses referencing the same Document N (Car 1 + FIA) not grouped | `tests/test_fia_fixes.py::test_fia_grouping_by_reference_and_party_column` |

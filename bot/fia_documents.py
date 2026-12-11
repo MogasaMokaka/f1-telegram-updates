@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import html
 import io
 import re
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -27,6 +29,36 @@ _FIA_SESSION.headers.update({"User-Agent": USER_AGENT})
 
 _DOC_NUM_RE = re.compile(r"^Doc(?:ument)?\s+(\d+)\s*[-–:]\s*(.+)$", re.IGNORECASE)
 _CAR_MENTION_RE = re.compile(r"\bCar\s+(\d{1,3})\b(?!\s*\()", re.IGNORECASE)
+_DOC_REF_RE = re.compile(r"\bDoc(?:ument)?\s+(\d+)\b", re.IGNORECASE)
+_ARTICLE_RE = re.compile(r"\bArticle\s+[A-Z]?\d+(?:\.\d+[a-z]?|\.[a-z])*\b", re.IGNORECASE)
+_URL_YEAR_RE = re.compile(r"(?:^|[/_\-\s])(20\d{2})(?=[_\-/\s.]|$)")
+_URL_DOC_GP_RE = re.compile(
+    r"doc(?:ument)?[_\-]+(\d+)[_\-]+(20\d{2})[_\-]+([a-z0-9_\-]+?)[_\-]+grand[_\-]+prix",
+    re.IGNORECASE,
+)
+_GENERIC_SOLO_SUBJECTS = (
+    "leaving the track multiple times",
+    "pit lane speeding",
+    "track limits",
+)
+_TZ_OFFSETS: dict[str, tuple[str, int]] = {
+    "central european summer time": ("CEST", 2),
+    "central european time": ("CET", 1),
+    "cest": ("CEST", 2),
+    "cet": ("CET", 1),
+    "utc": ("UTC", 0),
+    "gmt": ("GMT", 0),
+    "bst": ("BST", 1),
+    "british summer time": ("BST", 1),
+    "gst": ("GST", 4),
+    "gulf standard time": ("GST", 4),
+    "ast": ("AST", 3),
+    "eat": ("EAT", 3),
+    "east africa time": ("EAT", 3),
+    "china standard time": ("CST", 8),
+    "local time": ("Local", 0),
+}
+_EAT_OFFSET = timezone(timedelta(hours=3))
 _CLASSIFICATION_ROW_RE = re.compile(
     r"^(\d{1,2})\s+(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+)+)(?:\s*\*)?$"
 )
@@ -183,9 +215,129 @@ def extract_deleted_lap_rows(
     return rows
 
 
-def _doc_incident_meta(doc: FIADocument) -> tuple[str, str, set[str]]:
-    """Return (gp_key, kind, car_numbers_set) for incident grouping."""
+def slugify_grand_prix(grand_prix: str) -> str:
+    """Return a stable lowercase slug for a Grand Prix name (e.g. 'abu-dhabi')."""
+    s = (grand_prix or "").strip().lower()
+    s = re.sub(r"^20\d{2}\s+", "", s)
+    s = re.sub(r"\b(?:grand\s+prix|gp)\b", "", s)
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    return s or "f1"
+
+
+def infer_fia_doc_season(doc: FIADocument) -> str | None:
+    """Infer the 4-digit championship season from a FIA document's URL, GP, title, or date."""
+    for text in (doc.pdf_url, doc.grand_prix, doc.title):
+        if not text:
+            continue
+        m = _URL_YEAR_RE.search(text)
+        if m:
+            return m.group(1)
+    if doc.published:
+        m_pub = re.search(r"\b\d{2}\.\d{2}\.(\d{2})\b", doc.published)
+        if m_pub:
+            return f"20{m_pub.group(1)}"
+    return None
+
+
+def infer_fia_docs_season(docs: list[FIADocument]) -> str | None:
+    """Return the first inferable season across a list of FIA documents."""
+    for d in docs:
+        yr = infer_fia_doc_season(d)
+        if yr:
+            return yr
+    return None
+
+
+def normalize_fia_pdf_url(pdf_url: str) -> str:
+    """Normalize an FIA PDF URL: lowercase, strip trailing '_' and version suffixes before .pdf."""
+    raw = (pdf_url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "https").lower()
+    netloc = parsed.netloc.lower()
+    path = parsed.path.lower()
+    if path.endswith(".pdf"):
+        has_leading_slash = path.startswith("/")
+        dir_part, sep, fname = path.rpartition("/")
+        stem = fname[:-4]
+        # Repeatedly strip trailing underscores/hyphens and version suffixes (_v2, -rev1, etc.)
+        prev = None
+        while prev != stem:
+            prev = stem
+            stem = re.sub(r"(?:[_\-]+(?:v\d+|rev\d+|final|updated|corrected))+$", "", stem)
+            stem = stem.rstrip("_- ")
+        if sep:
+            path = f"{dir_part}/{stem}.pdf"
+        else:
+            path = f"/{stem}.pdf" if has_leading_slash else f"{stem}.pdf"
+    return f"{scheme}://{netloc}{path}" if netloc else path
+
+
+def fia_doc_identity_key(doc: FIADocument) -> str:
+    """Canonical identity key: (season, grand prix slug, doc_number), else normalized URL."""
+    doc_num = (doc.doc_number or "").strip()
+    if doc_num:
+        season = infer_fia_doc_season(doc) or "unknown"
+        gp_slug = slugify_grand_prix(doc.grand_prix)
+        return f"{season}|{gp_slug}|doc:{doc_num}"
+    return f"url:{normalize_fia_pdf_url(doc.pdf_url)}"
+
+
+def fia_url_identity_key(pdf_url: str) -> str:
+    """Best-effort canonical identity key derived solely from a stored PDF URL (for migration)."""
+    fname = urlparse(pdf_url or "").path.rsplit("/", 1)[-1]
+    m = _URL_DOC_GP_RE.search(fname)
+    if m:
+        doc_num, season, gp_raw = m.group(1), m.group(2), m.group(3)
+        gp_slug = slugify_grand_prix(gp_raw.replace("_", " "))
+        return f"{season}|{gp_slug}|doc:{doc_num}"
+    return f"url:{normalize_fia_pdf_url(pdf_url)}"
+
+
+def fia_pdf_text_hash(pdf_text: str) -> str:
+    """Return a short stable SHA-256 hash of normalized PDF text."""
+    norm = " ".join((pdf_text or "").split())
+    if not norm:
+        return ""
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
+def _extract_title_doc_refs(title: str) -> set[str]:
+    """Extract referenced document numbers from a title, e.g. '(Document 62)' -> {'doc:62'}."""
+    return {f"doc:{n}" for n in _DOC_REF_RE.findall(title or "")}
+
+
+def _extract_title_party_and_subject(title: str) -> tuple[str, str]:
+    """Split 'Summons - <Party> - <Subject>' into (party, subject) when structured with dashes."""
+    parts = [p.strip() for p in re.split(r"\s*[-–]\s*", title or "", maxsplit=2) if p.strip()]
+    if len(parts) >= 3:
+        return parts[1], parts[2]
+    if len(parts) == 2:
+        return parts[1], ""
+    return "", title or ""
+
+
+def _normalized_incident_subject(title: str) -> str:
+    """Return a normalized incident subject for reference grouping, or '' if generic/empty."""
+    _, subj = _extract_title_party_and_subject(title)
+    if not subj:
+        return ""
+    s = re.sub(r"\bby\s+car\s+\d{1,3}\b", "", subj, flags=re.IGNORECASE)
+    s = re.sub(r"\bwith\s+car\s+\d{1,3}\b", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+", " ", s).strip().lower()
+    if len(s) < 10:
+        return ""
+    if any(g in s for g in _GENERIC_SOLO_SUBJECTS):
+        return ""
+    return s
+
+
+def _doc_incident_meta(doc: FIADocument) -> tuple[str, str, set[str], set[str], str]:
+    """Return (gp_key, kind, car_numbers_set, doc_refs_set, norm_subject) for incident grouping."""
     cars = set(extract_cars_from_text(doc.title))
+    doc_refs = _extract_title_doc_refs(doc.title)
+    norm_subj = _normalized_incident_subject(doc.title)
     t = doc.title.lower()
     kind = (
         "summons"
@@ -197,18 +349,17 @@ def _doc_incident_meta(doc: FIADocument) -> tuple[str, str, set[str]]:
         )
     )
     gp = doc.grand_prix.lower().replace(" grand prix", "").strip()
-    return gp, kind, cars
+    return gp, kind, cars, doc_refs, norm_subj
 
 
 def group_incident_fia_docs(docs: list[FIADocument]) -> list[list[FIADocument]]:
-    """Group FIA docs in the same GP/kind within 15 min when they share ANY car number."""
-    from datetime import datetime as _dt
+    """Group FIA docs in same GP/kind within 15 min when they share a car, doc ref, or subject."""
 
-    def _pub_dt(d: FIADocument) -> _dt | None:
+    def _pub_dt(d: FIADocument) -> datetime | None:
         m = re.search(r"(\d{2})\.(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})", d.published or "")
         if not m:
             return None
-        return _dt(
+        return datetime(
             2000 + int(m.group(3)),
             int(m.group(2)),
             int(m.group(1)),
@@ -218,35 +369,91 @@ def group_incident_fia_docs(docs: list[FIADocument]) -> list[list[FIADocument]]:
         )
 
     groups: list[list[FIADocument]] = []
-    # Each group stores (gp, kind, union_of_cars, list_of_pub_dts)
-    group_meta: list[tuple[str, str, set[str], list[_dt]]] = []
+    # Each group stores (gp, kind, cars, doc_refs, subjects, pub_dts)
+    group_meta: list[tuple[str, str, set[str], set[str], set[str], list[datetime]]] = []
 
     for doc in docs:
-        gp, kind, cars = _doc_incident_meta(doc)
+        gp, kind, cars, doc_refs, norm_subj = _doc_incident_meta(doc)
         dt = _pub_dt(doc)
         placed = False
-        if cars and kind in ("summons", "decision"):
-            for idx, (g_gp, g_kind, g_cars, g_dts) in enumerate(group_meta):
-                if g_gp == gp and g_kind == kind and (cars & g_cars):
-                    within_window = (
-                        dt is None
-                        or not g_dts
-                        or any(
-                            abs((dt - existing_dt).total_seconds()) <= 15 * 60
-                            for existing_dt in g_dts
-                        )
+        if kind in ("summons", "decision") and (cars or doc_refs or norm_subj):
+            for idx, (g_gp, g_kind, g_cars, g_refs, g_subjs, g_dts) in enumerate(group_meta):
+                if g_gp != gp or g_kind != kind:
+                    continue
+                shared_car = bool(cars and (cars & g_cars))
+                shared_ref = bool(doc_refs and (doc_refs & g_refs))
+                # Only fall back to normalized subject matching when at least one side has no car
+                # (e.g. FIA/team summons paired with a car summons) so distinct multi-car incidents
+                # with similar titles (e.g. two separate impeding summonses) never merge.
+                shared_subj = bool(norm_subj and norm_subj in g_subjs and (not cars or not g_cars))
+                if not (shared_car or shared_ref or shared_subj):
+                    continue
+                within_window = (
+                    dt is None
+                    or not g_dts
+                    or any(
+                        abs((dt - existing_dt).total_seconds()) <= 15 * 60 for existing_dt in g_dts
                     )
-                    if within_window:
-                        groups[idx].append(doc)
-                        g_cars.update(cars)
-                        if dt is not None:
-                            g_dts.append(dt)
-                        placed = True
-                        break
+                )
+                if within_window:
+                    groups[idx].append(doc)
+                    g_cars.update(cars)
+                    g_refs.update(doc_refs)
+                    if norm_subj:
+                        g_subjs.add(norm_subj)
+                    if dt is not None:
+                        g_dts.append(dt)
+                    placed = True
+                    break
         if not placed:
             groups.append([doc])
-            group_meta.append((gp, kind, set(cars), [dt] if dt is not None else []))
+            group_meta.append(
+                (
+                    gp,
+                    kind,
+                    set(cars),
+                    set(doc_refs),
+                    {norm_subj} if norm_subj else set(),
+                    [dt] if dt is not None else [],
+                )
+            )
     return groups
+
+
+def _format_party_label(
+    doc: FIADocument,
+    fields: dict[str, str],
+    summons_fields: dict[str, str],
+    car_map: dict[str, str] | None,
+) -> str:
+    """Format a Party column label: 'Car 1 (Lando Norris)', 'FIA', or team/person name."""
+    pdf_car_no = ""
+    pdf_drv = ""
+    if "no_driver" in fields:
+        m = re.match(r"^(\d+)\s*[-–]\s*(.+)$", fields["no_driver"])
+        if m:
+            pdf_car_no, pdf_drv = m.group(1).strip(), m.group(2).strip()
+        else:
+            pdf_drv = fields["no_driver"].strip()
+
+    title_party, _ = _extract_title_party_and_subject(doc.title)
+    title_cars = extract_cars_from_text(title_party)
+    if title_cars:
+        car_no = title_cars[0]
+        drv = (car_map or {}).get(car_no) or (pdf_drv if pdf_car_no == car_no else "") or ""
+        return f"Car {car_no} ({drv})" if drv else f"Car {car_no}"
+
+    if title_party.upper() == "FIA":
+        summoned_person = summons_fields.get("summoned_person", "")
+        return f"{summoned_person} (FIA)" if summoned_person else "FIA"
+    if pdf_car_no:
+        drv = pdf_drv or (car_map or {}).get(pdf_car_no, "")
+        return f"Car {pdf_car_no} ({drv})" if drv else f"Car {pdf_car_no}"
+    if title_party:
+        return enrich_car_numbers(title_party, car_map)
+    if summons_fields.get("recipient"):
+        return summons_fields["recipient"]
+    return "—"
 
 
 def build_grouped_fia_reply(
@@ -254,21 +461,20 @@ def build_grouped_fia_reply(
     *,
     car_map: dict[str, str] | None = None,
 ) -> tuple[str, str]:
-    """Build ONE rich reply (and plain fallback) for a grouped incident (1 row per car)."""
+    """Build ONE rich reply (and plain fallback) for a grouped incident (1 row per party)."""
     if len(docs_and_pdfs) == 1:
         doc, pdf_b = docs_and_pdfs[0]
         return build_fia_reply(doc, pdf_b, car_map=car_map)
 
     first_doc = docs_and_pdfs[0][0]
-    kind = "Summons" if "summons" in first_doc.title.lower() else "Stewards' Decisions"
-    all_cars = sorted({c for d, _ in docs_and_pdfs for c in extract_cars_from_text(d.title)})
-    car_desc = ", ".join(
-        f"Car {c} ({car_map[c]})" if (car_map and c in car_map) else f"Car {c}" for c in all_cars
-    )
-    header = f"📄 {kind} — {car_desc}" if car_desc else f"📄 {kind}"
+    is_summons_group = "summons" in first_doc.title.lower()
+    kind = "Summons" if is_summons_group else "Stewards' Decisions"
 
+    parties_for_header: list[str] = []
     table_rows: list[list[str]] = []
-    plain_lines = [f"<b>{_esc(header)}</b>"]
+    plain_lines: list[str] = []
+    meaning_note: str | None = None
+    shared_subject = ""
 
     for doc, pdf_b in docs_and_pdfs:
         try:
@@ -276,34 +482,63 @@ def build_grouped_fia_reply(
         except Exception:
             text = ""
         fields = _extract_stewards_fields(text) if text else {}
-        car_no = ""
-        drv = ""
-        if "no_driver" in fields:
-            m = re.match(r"^(\d+)\s*[-–]\s*(.+)$", fields["no_driver"])
-            if m:
-                car_no, drv = m.group(1), m.group(2).strip()
-            else:
-                drv = fields["no_driver"]
-        if not car_no:
-            cars = extract_cars_from_text(doc.title)
-            car_no = cars[0] if cars else "—"
-        if not drv and car_map and car_no in car_map:
-            drv = car_map[car_no]
-        summary_col = (
-            fields.get("decision") or fields.get("fact") or enrich_car_numbers(doc.title, car_map)
+        s_fields = (
+            _extract_summons_fields(doc, text, car_map) if (text and is_summons_group) else {}
         )
-        table_rows.append(
-            [f"#{car_no}", drv or "—", fields.get("session") or "—", summary_col[:120]]
-        )
-        plain_lines.append(f"• #{_esc(car_no)} {_esc(drv or '—')}: {_esc(summary_col[:120])}")
 
-    rich_html = "\n".join(
-        [
-            f"<h1>{_esc(header)}</h1>",
-            _render_rich_grid_table(["Car", "Driver", "Session", "Summary"], table_rows),
-        ]
-    )
-    return rich_html[:30000], "\n".join(plain_lines)[:4090]
+        party = _format_party_label(doc, fields, s_fields, car_map)
+        if party and party != "—" and party not in parties_for_header:
+            parties_for_header.append(party)
+
+        if not shared_subject:
+            _, subj = _extract_title_party_and_subject(doc.title)
+            if subj:
+                shared_subject = subj
+
+        when_col = s_fields.get("hearing") or fields.get("session") or "—"
+        summary_col = (
+            fields.get("decision")
+            or s_fields.get("reason")
+            or s_fields.get("subject")
+            or fields.get("fact")
+            or enrich_car_numbers(doc.title, car_map)
+        )
+        doc_tag = f"Doc {doc.doc_number}" if doc.doc_number else "—"
+        table_rows.append([doc_tag, party, when_col, summary_col[:140]])
+        plain_lines.append(
+            f"• {_esc(doc_tag)} — <b>{_esc(party)}</b>"
+            + (f" ({_esc(when_col)})" if when_col != "—" else "")
+            + f": {_esc(summary_col[:140])}"
+        )
+
+        if not meaning_note:
+            if is_summons_group:
+                meaning_note = _what_it_means_from_summons(s_fields, car_map)
+            elif fields.get("decision"):
+                meaning_note = what_it_means_from_decision(fields["decision"])
+
+    if shared_subject and any(
+        "fia" in p.lower() or "right of review" in shared_subject.lower()
+        for p in parties_for_header
+    ):
+        header = f"📄 {kind} — {shared_subject}"
+    elif parties_for_header:
+        header = f"📄 {kind} — {', '.join(parties_for_header)}"
+    else:
+        header = f"📄 {kind}"
+
+    time_col_hdr = "Hearing" if is_summons_group else "Session"
+    rich_parts = [
+        f"<h1>{_esc(header)}</h1>",
+        _render_rich_grid_table(["Doc", "Party", time_col_hdr, "Summary"], table_rows),
+    ]
+    if meaning_note:
+        rich_parts.append(f"<p><b>What it means:</b> {_esc(meaning_note)}</p>")
+
+    plain_out = [f"<b>{_esc(header)}</b>", *plain_lines]
+    if meaning_note:
+        plain_out.append(f"<b>What it means:</b> {_esc(meaning_note)}")
+    return "\n".join(rich_parts)[:30000], "\n".join(plain_out)[:4090]
 
 
 def is_notable_fia_document(doc: FIADocument) -> bool:
@@ -627,8 +862,414 @@ def _shorten_sentences(text: str, max_sentences: int = 3) -> str:
     return result
 
 
+_SIG_NAME_LINE_RE = re.compile(r"^[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’\-]+){2,7}$")
+_SIG_STOPWORDS = frozenset(
+    {
+        "The",
+        "Stewards",
+        "Grand",
+        "Prix",
+        "Formula",
+        "One",
+        "World",
+        "Championship",
+        "Racing",
+        "Team",
+        "Manager",
+        "Decision",
+        "Summons",
+        "Infringement",
+        "Classification",
+        "Qualifying",
+        "Practice",
+        "Sprint",
+        "Race",
+        "Final",
+        "Provisional",
+        "Document",
+        "Mastercard",
+        "Oracle",
+        "Red",
+        "Bull",
+        "Mercedes",
+        "Ferrari",
+        "McLaren",
+        "Aston",
+        "Martin",
+        "Alpine",
+        "Williams",
+        "Haas",
+        "Sauber",
+        "Audi",
+        "Cadillac",
+    }
+)
+
+
+def _is_signature_name_line(line: str) -> bool:
+    """Return True if a standalone line looks like 2+ stewards' names."""
+    s = " ".join(line.split()).strip()
+    if not s or len(s) > 70:
+        return False
+    if not _SIG_NAME_LINE_RE.match(s):
+        return False
+    words = s.split()
+    # Two people's names have >= 4 words; reject team/GP header lines via stopwords.
+    if len(words) < 4:
+        return False
+    return not any(w in _SIG_STOPWORDS for w in words)
+
+
+def _strip_stewards_signatures(text: str) -> str:
+    """Remove trailing appeal footer, 'The Stewards' sign-off, and signature name lines."""
+    if not text:
+        return ""
+    body = text
+    footer_match = re.search(
+        r"(?i)(?:^|\n)\s*(?:Note\s+)?Competitors\s+are\s+reminded\s+that\s+they\s+have\s+the\s+right\s+to\s+appeal",
+        body,
+    )
+    if footer_match:
+        body = body[: footer_match.start()]
+
+    lines = body.splitlines()
+    # Strip trailing blank lines, 'The Stewards', and signature name lines from the bottom
+    while lines:
+        s = " ".join(lines[-1].split()).strip()
+        if not s:
+            lines.pop()
+            continue
+        if s.lower() == "the stewards" or _is_signature_name_line(s):
+            lines.pop()
+            continue
+        break
+    return "\n".join(lines).strip()
+
+
+def _strip_cover_page(text: str) -> str:
+    """If an FIA PDF starts with a cover page ending in 'Enclosed ...', return the body after it."""
+    if not text:
+        return ""
+    m = re.search(r"(?im)^Enclosed\b[^\n]*", text)
+    if not m:
+        return text
+    after = text[m.end() :]
+    # Skip any signature name lines / blank lines immediately following 'Enclosed ...' on page 1
+    lines = after.splitlines()
+    idx = 0
+    while idx < len(lines):
+        s = " ".join(lines[idx].split()).strip()
+        if not s or s.lower() == "the stewards" or _is_signature_name_line(s):
+            idx += 1
+            continue
+        break
+    remainder = "\n".join(lines[idx:]).strip()
+    return remainder if len(remainder) >= 40 else text
+
+
+def _convert_time_to_eat(
+    hour: int,
+    minute: int,
+    tz_raw: str,
+    *,
+    day: int | None = None,
+    month_name: str | None = None,
+    year: int | None = None,
+) -> str:
+    """Format a hearing time with EAT equivalent when timezone is recognized."""
+    tz_key = " ".join((tz_raw or "").lower().split()).strip(" .")
+    tz_info = _TZ_OFFSETS.get(tz_key)
+    hhmm = f"{hour:02d}:{minute:02d}"
+    if not tz_info:
+        return f"{hhmm} {tz_raw.strip()}" if tz_raw.strip() else hhmm
+    tz_abbr, offset_h = tz_info
+    if tz_abbr == "Local":
+        return f"{hhmm} local"
+    if tz_abbr == "EAT":
+        return f"{hhmm} EAT"
+    src_tz = timezone(timedelta(hours=offset_h))
+    base_dt = datetime(year or 2026, 1, day or 1, hour, minute, tzinfo=src_tz)
+    if month_name:
+        with contextlib.suppress(ValueError):
+            base_dt = datetime.strptime(
+                f"{day or 1} {month_name[:3]} {year or 2026} {hhmm}", "%d %b %Y %H:%M"
+            ).replace(tzinfo=src_tz)
+    eat_dt = base_dt.astimezone(_EAT_OFFSET)
+    return f"{hhmm} {tz_abbr} ({eat_dt.strftime('%H:%M')} EAT)"
+
+
+def _extract_summons_fields(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Extract structured fields from standard summonses and prose letters (Right of Review)."""
+    clean_text = _strip_stewards_signatures(_strip_cover_page(text))
+    fields: dict[str, str] = {}
+
+    # Document number
+    m_doc = re.search(r"\bDocument\s+(\d+)\b", clean_text)
+    if m_doc:
+        fields["doc_number"] = m_doc.group(1)
+    elif doc.doc_number:
+        fields["doc_number"] = doc.doc_number
+
+    # Date & Time from header block
+    m_date = re.search(r"\bDate\s+(\d{1,2}\s+[A-Za-z]+\s+\d{4})\b", clean_text)
+    m_time = re.search(r"(?m)(?:^|\s)Time\s+(\d{1,2}:\d{2})\b", clean_text)
+    if m_date and m_time:
+        fields["date_time"] = f"{m_date.group(1)}, {m_time.group(1)}"
+    elif m_date:
+        fields["date_time"] = m_date.group(1)
+    elif m_time:
+        fields["date_time"] = m_time.group(1)
+
+    # Recipient (To ...)
+    lines = clean_text.splitlines()
+    for i, raw_line in enumerate(lines):
+        s = " ".join(raw_line.split()).strip()
+        m_to = re.match(r"^To\s+(.+)$", s)
+        if m_to:
+            to_val = re.sub(r"\s+Date\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}.*$", "", m_to.group(1)).strip(
+                " ,"
+            )
+            # Check next non-empty line for team continuation (e.g. "McLaren Mastercard F1 Team")
+            if i + 1 < len(lines):
+                nxt = " ".join(lines[i + 1].split()).strip()
+                nxt = re.sub(r"\s+Time\s+\d{1,2}:\d{2}.*$", "", nxt).strip()
+                if (
+                    nxt
+                    and not re.match(
+                        r"^(?:Document|Date|Time|From|No\s*/\s*Driver|Reason|The Stewards)\b",
+                        nxt,
+                        flags=re.IGNORECASE,
+                    )
+                    and len(nxt) <= 60
+                ):
+                    fields["team"] = nxt
+                    to_val = f"{to_val}, {nxt}" if to_val else nxt
+            if to_val:
+                fields["recipient"] = to_val
+            break
+
+    # Standard summons: No / Driver & Reason
+    m_nd = re.search(r"(?m)^No\s*/\s*Driver\s+(.+)$", clean_text)
+    if m_nd:
+        nd_val = " ".join(m_nd.group(1).split()).strip()
+        m_cd = re.match(r"^(\d+)\s*[-–]\s*(.+)$", nd_val)
+        if m_cd:
+            fields["car_no"] = m_cd.group(1).strip()
+            fields["driver"] = m_cd.group(2).strip()
+        else:
+            fields["driver"] = nd_val
+
+    m_reason = re.search(r"(?ms)^Reason\s+(.+?)\Z", clean_text)
+    if m_reason:
+        r_val = " ".join(_strip_stewards_signatures(m_reason.group(1)).split()).strip()
+        if r_val:
+            fields["reason"] = enrich_car_numbers(r_val, car_map)
+
+    # Reflow body paragraphs for prose extraction
+    flat = " ".join(clean_text.split())
+
+    # Car / Driver fallback from title or prose ("in relation to Car 1")
+    if "car_no" not in fields:
+        title_party, _ = _extract_title_party_and_subject(doc.title)
+        cars = extract_cars_from_text(title_party) or extract_cars_from_text(doc.title)
+        if not cars:
+            cars = extract_cars_from_text(flat)
+        if cars:
+            fields["car_no"] = cars[0]
+            if car_map and cars[0] in car_map:
+                fields["driver"] = car_map[cars[0]]
+
+    # Summoned person / entity in prose ("Tim Malyon is required to report to the Stewards...")
+    m_person = re.search(
+        r"(?:^|[.\n])\s*([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’\-]+){1,3})\s+is\s+required\s+to\s+report\s+to\s+the\s+Stewards",
+        clean_text,
+    )
+    if m_person:
+        cand = " ".join(m_person.group(1).split()).strip()
+        if not cand.lower().startswith(("the ", "a ", "any ")):
+            fields["summoned_person"] = cand
+
+    # Hearing date/time + timezone
+    m_hear_full = re.search(
+        r"report\s+to\s+the\s+Stewards\s+on\s+"
+        r"(?:[A-Za-z]+,\s+)?(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\s+at\s+"
+        r"(\d{1,2}):(\d{2})(?:hrs)?\s*"
+        r"([A-Za-z][A-Za-z\s]{1,28}?(?:Time|CET|CEST|UTC|GMT|BST|GST|AST|EAT))?",
+        flat,
+        flags=re.IGNORECASE,
+    )
+    if m_hear_full:
+        day_i = int(m_hear_full.group(1))
+        mon_s = m_hear_full.group(2)
+        yr_i = int(m_hear_full.group(3))
+        hr_i = int(m_hear_full.group(4))
+        min_i = int(m_hear_full.group(5))
+        tz_s = (m_hear_full.group(6) or "").strip()
+        time_fmt = _convert_time_to_eat(hr_i, min_i, tz_s, day=day_i, month_name=mon_s, year=yr_i)
+        fields["hearing"] = f"{day_i:02d} {mon_s[:3]} {yr_i}, {time_fmt}"
+    else:
+        m_hear_short = re.search(
+            r"report\s+to\s+the\s+Stewards\s+at\s+(\d{1,2}):(\d{2})(?:hrs)?"
+            r"(?:\s*(CET|CEST|UTC|GMT|BST|GST|AST|EAT|CST)\b)?",
+            flat,
+            flags=re.IGNORECASE,
+        )
+        if m_hear_short:
+            hr_i = int(m_hear_short.group(1))
+            min_i = int(m_hear_short.group(2))
+            tz_s = (m_hear_short.group(3) or "").strip()
+            fields["hearing"] = (
+                _convert_time_to_eat(hr_i, min_i, tz_s) if tz_s else f"{hr_i:02d}:{min_i:02d} local"
+            )
+
+    # Hearing format
+    if re.search(r"\b(?:virtually|video\s+conference|remote)\b", flat, flags=re.IGNORECASE):
+        fields["format"] = "Virtual (video conference)"
+    elif re.search(r"report\s+to\s+the\s+Stewards", flat, flags=re.IGNORECASE):
+        fields["format"] = "In person (Stewards' Room)"
+
+    # Right of Review detection & petitioner
+    if "right of review" in flat.lower() or "right of review" in doc.title.lower():
+        fields["is_right_of_review"] = "true"
+        m_pet = re.search(
+            r"competing\s+as\s+([^,\n]+?)(?:,\s+on\b|\s+on\b|\.)",
+            flat,
+            flags=re.IGNORECASE,
+        )
+        if m_pet:
+            fields["petitioner"] = m_pet.group(1).strip()
+        elif fields.get("team"):
+            fields["petitioner"] = fields["team"]
+
+    # Referenced document (excluding this doc's own number)
+    own_num = fields.get("doc_number") or ""
+    ref_nums = [n for n in _DOC_REF_RE.findall(doc.title) if n != own_num]
+    if not ref_nums:
+        # Look in prose body after the header
+        body_part = flat.split("Time", 1)[-1] if "Time" in flat else flat
+        ref_nums = [n for n in _DOC_REF_RE.findall(body_part) if n != own_num]
+    if ref_nums:
+        fields["ref_doc"] = f"Document {ref_nums[0]}"
+
+    # Articles cited
+    arts = list(dict.fromkeys(m.group(0) for m in _ARTICLE_RE.finditer(flat)))
+    if arts:
+        fields["articles"] = ", ".join(arts[:4])
+
+    # Subject
+    _, title_subj = _extract_title_party_and_subject(doc.title)
+    if title_subj:
+        fields["subject"] = enrich_car_numbers(title_subj, car_map)
+    elif fields.get("is_right_of_review"):
+        ref_s = f" ({fields['ref_doc']})" if fields.get("ref_doc") else ""
+        fields["subject"] = f"Right of Review{ref_s}"
+
+    return fields
+
+
+def _what_it_means_from_summons(
+    s_fields: dict[str, str],
+    car_map: dict[str, str] | None = None,
+) -> str | None:
+    """Pure rule-based plain-English explanation of a Stewards' Summons."""
+    if s_fields.get("is_right_of_review"):
+        pet = s_fields.get("petitioner") or s_fields.get("team") or "The petitioner"
+        # Shorten common team sponsor suffix for readability if long
+        pet_short = pet.split()[0] if pet.lower().startswith("mclaren") else pet
+        ref_doc = s_fields.get("ref_doc") or "the earlier decision"
+        return (
+            f"{pet_short} asks the stewards to reopen {ref_doc}; "
+            "a two-part hearing decides if there's a significant new element."
+        )
+
+    who = ""
+    if s_fields.get("driver") and s_fields.get("car_no"):
+        who = f"{s_fields['driver']} (Car {s_fields['car_no']})"
+    elif s_fields.get("car_no"):
+        drv = (car_map or {}).get(s_fields["car_no"])
+        who = f"{drv} (Car {s_fields['car_no']})" if drv else f"Car {s_fields['car_no']}"
+    elif s_fields.get("summoned_person"):
+        who = s_fields["summoned_person"]
+
+    hearing = s_fields.get("hearing")
+    subj = s_fields.get("subject") or ""
+    if who and hearing and subj:
+        return f"Stewards' hearing for {who} at {hearing} regarding {subj}."
+    if who and hearing:
+        return f"Stewards' hearing for {who} at {hearing}."
+    if who and subj:
+        return f"Stewards summoned {who} regarding {subj}."
+    return None
+
+
+def _build_summons_reply(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+) -> tuple[str, str] | None:
+    if "summons" not in doc.title.lower():
+        return None
+    s = _extract_summons_fields(doc, text, car_map)
+    if not any(
+        k in s for k in ("hearing", "reason", "recipient", "is_right_of_review", "car_no", "driver")
+    ):
+        return None
+
+    header_plain = f"📄 {enrich_car_numbers(doc.title, car_map)}"
+    kv_rows: list[tuple[str, str]] = []
+
+    title_party, _ = _extract_title_party_and_subject(doc.title)
+    if title_party.upper() == "FIA" and s.get("summoned_person"):
+        kv_rows.append(("Summoned", f"{s['summoned_person']} (FIA)"))
+    elif s.get("recipient"):
+        kv_rows.append(("Recipient", s["recipient"]))
+
+    if s.get("car_no") and s.get("driver"):
+        kv_rows.append(("Car / Driver", f"Car {s['car_no']} ({s['driver']})"))
+    elif s.get("car_no"):
+        kv_rows.append(("Car", f"#{s['car_no']}"))
+    elif s.get("driver"):
+        kv_rows.append(("Driver", s["driver"]))
+
+    if s.get("doc_number"):
+        kv_rows.append(("Document", f"Doc {s['doc_number']}"))
+    if s.get("date_time"):
+        kv_rows.append(("Issued", s["date_time"]))
+    if s.get("hearing"):
+        kv_rows.append(("Hearing", s["hearing"]))
+    if s.get("format"):
+        kv_rows.append(("Format", s["format"]))
+    if s.get("subject"):
+        kv_rows.append(("Subject", s["subject"]))
+    if s.get("ref_doc"):
+        kv_rows.append(("Referenced Doc", s["ref_doc"]))
+    if s.get("articles"):
+        kv_rows.append(("Articles", s["articles"]))
+    if s.get("reason"):
+        kv_rows.append(("Reason", s["reason"]))
+
+    meaning = _what_it_means_from_summons(s, car_map)
+
+    rich_parts = [f"<h1>{_esc(header_plain)}</h1>"]
+    if kv_rows:
+        rich_parts.append(_render_rich_kv_table(kv_rows))
+    if meaning:
+        rich_parts.append(f"<p><b>What it means:</b> {_esc(meaning)}</p>")
+
+    plain_lines = [f"<b>{_esc(header_plain)}</b>"]
+    for k, v in kv_rows:
+        plain_lines.append(f"<b>{_esc(k)}:</b> {_esc(v)}")
+    if meaning:
+        plain_lines.append(f"<b>What it means:</b> {_esc(meaning)}")
+    return "\n".join(rich_parts), "\n".join(plain_lines)
+
+
 def _extract_stewards_fields(text: str) -> dict[str, str]:
-    """Extract structured Stewards' Decision fields strictly from PDF text."""
+    """Extract structured Stewards' Decision fields (no cover-page or signature bleed)."""
     field_patterns = [
         ("no_driver", r"No\s*/\s*Driver"),
         ("competitor", r"Competitor"),
@@ -637,18 +1278,17 @@ def _extract_stewards_fields(text: str) -> dict[str, str]:
         ("fact", r"Fact"),
         ("infringement", r"Infringement"),
         ("decision", r"Decision"),
-        ("reason", r"Reason"),
+        ("reason", r"Reasons?"),
     ]
 
-    start_match = re.search(r"(?m)^No\s*/\s*Driver\b", text)
-    body = text[start_match.start() :] if start_match else text
+    cleaned = _strip_stewards_signatures(_strip_cover_page(text))
 
-    footer_match = re.search(
-        r"(?i)Competitors\s+are\s+reminded\s+that\s+they\s+have\s+the\s+right\s+to\s+appeal",
-        body,
-    )
-    if footer_match:
-        body = body[: footer_match.start()]
+    start_match = re.search(r"(?m)^No\s*/\s*Driver\b", cleaned)
+    if not start_match:
+        start_match = re.search(
+            r"(?m)^(?:Competitor|Session|Fact|Infringement|Decision)\b", cleaned
+        )
+    body = cleaned[start_match.start() :] if start_match else cleaned
 
     label_union = "|".join(pat for _, pat in field_patterns)
     extracted: dict[str, str] = {}
@@ -656,7 +1296,7 @@ def _extract_stewards_fields(text: str) -> dict[str, str]:
         pattern = re.compile(rf"(?ms)^{pat}\s+(.+?)(?=^(?:{label_union})\b|\Z)")
         m = pattern.search(body)
         if m:
-            val = " ".join(m.group(1).split()).strip()
+            val = " ".join(_strip_stewards_signatures(m.group(1)).split()).strip()
             if val:
                 extracted[key] = val
 
@@ -724,6 +1364,8 @@ def _build_stewards_reply(
         kv_rows.append(("Decision", decision))
     if "penalty_points" in fields:
         kv_rows.append(("Penalty points", fields["penalty_points"]))
+    if "reason" in fields and not any(k in fields for k in ("fact", "infringement", "decision")):
+        kv_rows.append(("Reason", _shorten_sentences(fields["reason"], max_sentences=2)))
 
     meaning = what_it_means_from_decision(decision)
 
@@ -740,7 +1382,7 @@ def _build_stewards_reply(
         plain_lines.append(f"<b>{_esc(k)}:</b> {_esc(v)}")
     if meaning:
         plain_lines.append(f"<b>What it means:</b> {_esc(meaning)}")
-    if "reason" in fields:
+    if "reason" in fields and not any(k == "Reason" for k, _ in kv_rows):
         short_r = _shorten_sentences(fields["reason"], max_sentences=2)
         if short_r:
             plain_lines.append(f"<b>Reason:</b> {_esc(short_r)}")
@@ -836,7 +1478,7 @@ def _build_generic_reply(
     text: str,
     car_map: dict[str, str] | None,
 ) -> tuple[str, str]:
-    skip_prefixes = (
+    header_skip_prefixes = (
         "from ",
         "to ",
         "document ",
@@ -848,28 +1490,44 @@ def _build_generic_reply(
         "the stewards",
         "page ",
     )
-    body_text = text
-    enclosed_match = re.search(r"(?im)^Enclosed\b.*?(?:\n\s*\n)", text, flags=re.DOTALL)
-    if enclosed_match:
-        after_cover = text[enclosed_match.end() :].strip()
-        if after_cover:
-            body_text = after_cover
+    body_text = _strip_stewards_signatures(_strip_cover_page(text))
 
-    meaningful: list[str] = []
+    # Filter out header/metadata lines, keeping body lines to reflow into paragraphs/sentences
+    paragraphs: list[str] = []
+    current_para: list[str] = []
     for raw_line in body_text.splitlines():
         line = " ".join(raw_line.split())
-        if not line or len(line) < 6:
+        if not line:
+            if current_para:
+                paragraphs.append(" ".join(current_para))
+                current_para = []
+            continue
+        if len(line) < 6:
             continue
         low = line.lower()
-        if any(low.startswith(p) for p in skip_prefixes):
+        # Apply header skip-prefixes only to short header/metadata lines (< 60 chars)
+        if len(line) < 60 and any(low.startswith(p) for p in header_skip_prefixes):
             continue
-        if re.fullmatch(r"[\d\s.\-/:]+", line):
+        if re.fullmatch(r"[\d\s.\-–—/:]+", line):
             continue
         if doc.grand_prix.lower() in low and len(line) <= len(doc.grand_prix) + 10:
             continue
-        if re.fullmatch(r"\d{1,2}\s*-\s*\d{1,2}\s+[A-Za-z]+\s+\d{4}", line):
+        if re.fullmatch(r"\d{1,2}\s*[-–—]\s*\d{1,2}\s+[A-Za-z]+\s+\d{4}", line):
             continue
-        meaningful.append(line)
+        if _is_signature_name_line(line):
+            continue
+        current_para.append(line)
+    if current_para:
+        paragraphs.append(" ".join(current_para))
+
+    meaningful: list[str] = []
+    for para in paragraphs:
+        for sent in re.split(r"(?<=[.!?])\s+", para):
+            s = sent.strip()
+            if len(s) >= 12:
+                meaningful.append(enrich_car_numbers(s, car_map))
+            if len(meaningful) >= 4:
+                break
         if len(meaningful) >= 4:
             break
 
@@ -902,6 +1560,10 @@ def build_fia_reply(
 
     if not text:
         return f"<p>{_esc(UNAVAILABLE_SUMMARY)}</p>", UNAVAILABLE_SUMMARY
+
+    summons = _build_summons_reply(doc, text, car_map)
+    if summons:
+        return summons[0][:30000], summons[1][:4090]
 
     stewards = _build_stewards_reply(doc, text, car_map)
     if stewards:

@@ -1104,18 +1104,34 @@ def _advance_dry_run_state(
                         state.posted_strategies.append(sk)
 
     # Mirror grouped FIA summons threads & seen docs in dry-run
+    from bot.fia_documents import fia_doc_identity_key, normalize_fia_pdf_url
+
     seen = set(state.posted_fia_docs)
-    unseen_raw = [d for d in reversed(visible_fia) if d.pdf_url not in seen]
+    seen_keys = set(state.posted_fia_doc_keys)
+    unseen_raw = [
+        d
+        for d in reversed(visible_fia)
+        if d.pdf_url not in seen
+        and fia_doc_identity_key(d) not in seen_keys
+        and f"url:{normalize_fia_pdf_url(d.pdf_url)}" not in seen_keys
+    ]
     notable = []
     for doc in unseen_raw:
+        dk = fia_doc_identity_key(doc)
         if is_deleted_lap_times_doc(doc):
             if "deleted_laps_media_group" in types:
                 state.posted_fia_docs.append(doc.pdf_url)
                 seen.add(doc.pdf_url)
+                if dk not in seen_keys:
+                    state.posted_fia_doc_keys.append(dk)
+                    seen_keys.add(dk)
             continue
         if not is_notable_fia_document(doc):
             state.posted_fia_docs.append(doc.pdf_url)
             seen.add(doc.pdf_url)
+            if dk not in seen_keys:
+                state.posted_fia_doc_keys.append(dk)
+                seen_keys.add(dk)
         else:
             notable.append(doc)
     groups = group_incident_fia_docs(notable)
@@ -1126,7 +1142,11 @@ def _advance_dry_run_state(
             break
         gid = 1000 + len(state.posted_fia_docs)
         for doc in grp:
+            dk = fia_doc_identity_key(doc)
             state.posted_fia_docs.append(doc.pdf_url)
             seen.add(doc.pdf_url)
+            if dk not in seen_keys:
+                state.posted_fia_doc_keys.append(dk)
+                seen_keys.add(dk)
             record_summons_thread(doc, gid, state.fia_summons_threads)
             posted_here += 1
