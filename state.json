@@ -161,7 +161,7 @@
   "calendar_hash": "8e13b2379b585ca6ca99f76c6837c8478f10b869cd1d622437a4eedd51c0f432",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-10T22:30:42Z",
+  "last_run": "2026-12-11T10:45:39Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -231,7 +231,7 @@
     }
   },
   "health_stats": {
-    "runs": 7,
+    "runs": 8,
     "posts_silent": 9,
     "posts_loud": 1
   },
@@ -244,10 +244,10 @@
   "penalty_points": {},
   "last_penalty_summary_month": null,
   "source_last_checked": {
-    "calendar": "2026-12-10T22:30:42Z",
-    "jolpica": "2026-12-10T17:10:38Z",
-    "fia": "2026-12-10T22:30:42Z",
-    "youtube": "2026-12-10T22:30:42Z"
+    "calendar": "2026-12-11T10:45:39Z",
+    "jolpica": "2026-12-11T10:45:39Z",
+    "fia": "2026-12-11T10:45:39Z",
+    "youtube": "2026-12-11T10:45:39Z"
   },
   "cached_active_calendar": {
     "season": "2027",
@@ -904,5 +904,533 @@
       "code": "ANT",
       "points": 442.0
     }
-  }
+  },
+  "result_watch": {
+    "2026-R23-race": {
+      "season": "2026",
+      "round": 23,
+      "kind": "race",
+      "gp_name": "Abu Dhabi Grand Prix",
+      "message_id": null,
+      "posted_at": "2026-12-11T10:45:39Z",
+      "watch_until": "2026-12-13T13:00:00Z",
+      "rows": {
+        "max_verstappen": {
+          "code": "VER",
+          "name": "Max Verstappen",
+          "position": "1",
+          "points": "25",
+          "time": "1:27:36.635"
+        },
+        "piastri": {
+          "code": "PIA",
+          "name": "Oscar Piastri",
+          "position": "2",
+          "points": "18",
+          "time": "+1.672"
+        },
+        "antonelli": {
+          "code": "ANT",
+          "name": "Andrea Kimi Antonelli",
+          "position": "3",
+          "points": "15",
+          "time": "+2.315"
+        },
+        "russell": {
+          "code": "RUS",
+          "name": "George Russell",
+          "position": "4",
+          "points": "12",
+          "time": "+9.533"
+        },
+        "norris": {
+          "code": "NOR",
+          "name": "Lando Norris",
+          "position": "5",
+          "points": "10",
+          "time": "+13.790"
+        },
+        "hamilton": {
+          "code": "HAM",
+          "name": "Lewis Hamilton",
+          "position": "6",
+          "points": "8",
+          "time": "+15.802"
+        },
+        "leclerc": {
+          "code": "LEC",
+          "name": "Charles Leclerc",
+          "position": "7",
+          "points": "6",
+          "time": "+17.050"
+        },
+        "hadjar": {
+          "code": "HAD",
+          "name": "Isack Hadjar",
+          "position": "8",
+          "points": "4",
+          "time": "+23.772"
+        },
+        "gasly": {
+          "code": "GAS",
+          "name": "Pierre Gasly",
+          "position": "9",
+          "points": "2",
+          "time": "+1:14.443"
+        },
+        "bearman": {
+          "code": "BEA",
+          "name": "Oliver Bearman",
+          "position": "10",
+          "points": "1",
+          "time": "+1:23.174"
+        },
+        "colapinto": {
+          "code": "COL",
+          "name": "Franco Colapinto",
+          "position": "11",
+          "points": "0",
+          "time": "+1:25.366"
+        },
+        "hulkenberg": {
+          "code": "HUL",
+          "name": "Nico H\u00fclkenberg",
+          "position": "12",
+          "points": "0",
+          "time": "+1:26.310"
+        },
+        "lawson": {
+          "code": "LAW",
+          "name": "Liam Lawson",
+          "position": "13",
+          "points": "0",
+          "time": "+1:26.852"
+        },
+        "sainz": {
+          "code": "SAI",
+          "name": "Carlos Sainz",
+          "position": "14",
+          "points": "0",
+          "time": "+25.512"
+        },
+        "rafael_camara": {
+          "code": "CAM",
+          "name": "Rafael Camara",
+          "position": "15",
+          "points": "0",
+          "time": "+27.573"
+        },
+        "alonso": {
+          "code": "ALO",
+          "name": "Fernando Alonso",
+          "position": "16",
+          "points": "0",
+          "time": "+28.556"
+        },
+        "albon": {
+          "code": "ALB",
+          "name": "Alexander Albon",
+          "position": "17",
+          "points": "0",
+          "time": "+29.295"
+        },
+        "stroll": {
+          "code": "STR",
+          "name": "Lance Stroll",
+          "position": "18",
+          "points": "0",
+          "time": "+47.508"
+        },
+        "perez": {
+          "code": "PER",
+          "name": "Sergio P\u00e9rez",
+          "position": "19",
+          "points": "0",
+          "time": "+11.733"
+        },
+        "bortoleto": {
+          "code": "BOR",
+          "name": "Gabriel Bortoleto",
+          "position": "R",
+          "points": "0",
+          "time": "Retired"
+        },
+        "bottas": {
+          "code": "BOT",
+          "name": "Valtteri Bottas",
+          "position": "R",
+          "points": "0",
+          "time": "Retired"
+        },
+        "arvid_lindblad": {
+          "code": "LIN",
+          "name": "Arvid Lindblad",
+          "position": "R",
+          "points": "0",
+          "time": "Retired"
+        }
+      }
+    },
+    "2026-R23-qualifying": {
+      "season": "2026",
+      "round": 23,
+      "kind": "qualifying",
+      "gp_name": "Abu Dhabi Grand Prix",
+      "message_id": null,
+      "posted_at": "2026-12-11T10:45:39Z",
+      "watch_until": "2026-12-13T13:00:00Z",
+      "rows": {
+        "hadjar": {
+          "code": "HAD",
+          "name": "Isack Hadjar",
+          "position": "1",
+          "time": "1:23.956"
+        },
+        "antonelli": {
+          "code": "ANT",
+          "name": "Andrea Kimi Antonelli",
+          "position": "2",
+          "time": "1:24.073"
+        },
+        "russell": {
+          "code": "RUS",
+          "name": "George Russell",
+          "position": "3",
+          "time": "1:24.160"
+        },
+        "max_verstappen": {
+          "code": "VER",
+          "name": "Max Verstappen",
+          "position": "4",
+          "time": "1:24.164"
+        },
+        "piastri": {
+          "code": "PIA",
+          "name": "Oscar Piastri",
+          "position": "5",
+          "time": "1:24.222"
+        },
+        "hamilton": {
+          "code": "HAM",
+          "name": "Lewis Hamilton",
+          "position": "6",
+          "time": "1:24.225"
+        },
+        "norris": {
+          "code": "NOR",
+          "name": "Lando Norris",
+          "position": "7",
+          "time": "1:24.309"
+        },
+        "leclerc": {
+          "code": "LEC",
+          "name": "Charles Leclerc",
+          "position": "8",
+          "time": "1:24.390"
+        },
+        "arvid_lindblad": {
+          "code": "LIN",
+          "name": "Arvid Lindblad",
+          "position": "9",
+          "time": "1:24.966"
+        },
+        "lawson": {
+          "code": "LAW",
+          "name": "Liam Lawson",
+          "position": "10",
+          "time": "1:25.219"
+        },
+        "gasly": {
+          "code": "GAS",
+          "name": "Pierre Gasly",
+          "position": "11",
+          "time": "1:25.169"
+        },
+        "hulkenberg": {
+          "code": "HUL",
+          "name": "Nico H\u00fclkenberg",
+          "position": "12",
+          "time": "1:25.210"
+        },
+        "colapinto": {
+          "code": "COL",
+          "name": "Franco Colapinto",
+          "position": "13",
+          "time": "1:25.320"
+        },
+        "bearman": {
+          "code": "BEA",
+          "name": "Oliver Bearman",
+          "position": "14",
+          "time": "1:25.548"
+        },
+        "sainz": {
+          "code": "SAI",
+          "name": "Carlos Sainz",
+          "position": "15",
+          "time": "1:25.801"
+        },
+        "bortoleto": {
+          "code": "BOR",
+          "name": "Gabriel Bortoleto",
+          "position": "16",
+          "time": "1:25.476"
+        },
+        "albon": {
+          "code": "ALB",
+          "name": "Alexander Albon",
+          "position": "17",
+          "time": "1:26.102"
+        },
+        "rafael_camara": {
+          "code": "CAM",
+          "name": "Rafael Camara",
+          "position": "18",
+          "time": "1:26.458"
+        },
+        "alonso": {
+          "code": "ALO",
+          "name": "Fernando Alonso",
+          "position": "19",
+          "time": "1:26.513"
+        },
+        "stroll": {
+          "code": "STR",
+          "name": "Lance Stroll",
+          "position": "20",
+          "time": "1:26.810"
+        },
+        "bottas": {
+          "code": "BOT",
+          "name": "Valtteri Bottas",
+          "position": "21",
+          "time": "1:26.851"
+        },
+        "perez": {
+          "code": "PER",
+          "name": "Sergio P\u00e9rez",
+          "position": "22",
+          "time": "1:26.994"
+        }
+      }
+    }
+  },
+  "standings_watch": {
+    "season": "2026",
+    "round": 23,
+    "drivers": {
+      "antonelli": {
+        "code": "ANT",
+        "name": "Andrea Kimi Antonelli",
+        "position": "1",
+        "points": "442"
+      },
+      "max_verstappen": {
+        "code": "VER",
+        "name": "Max Verstappen",
+        "position": "2",
+        "points": "341"
+      },
+      "russell": {
+        "code": "RUS",
+        "name": "George Russell",
+        "position": "3",
+        "points": "294"
+      },
+      "norris": {
+        "code": "NOR",
+        "name": "Lando Norris",
+        "position": "4",
+        "points": "284"
+      },
+      "hamilton": {
+        "code": "HAM",
+        "name": "Lewis Hamilton",
+        "position": "5",
+        "points": "283"
+      },
+      "leclerc": {
+        "code": "LEC",
+        "name": "Charles Leclerc",
+        "position": "6",
+        "points": "262"
+      },
+      "piastri": {
+        "code": "PIA",
+        "name": "Oscar Piastri",
+        "position": "7",
+        "points": "200"
+      },
+      "hadjar": {
+        "code": "HAD",
+        "name": "Isack Hadjar",
+        "position": "8",
+        "points": "130"
+      },
+      "lawson": {
+        "code": "LAW",
+        "name": "Liam Lawson",
+        "position": "9",
+        "points": "91"
+      },
+      "gasly": {
+        "code": "GAS",
+        "name": "Pierre Gasly",
+        "position": "10",
+        "points": "54"
+      },
+      "arvid_lindblad": {
+        "code": "LIN",
+        "name": "Arvid Lindblad",
+        "position": "11",
+        "points": "38"
+      },
+      "colapinto": {
+        "code": "COL",
+        "name": "Franco Colapinto",
+        "position": "12",
+        "points": "35"
+      },
+      "bearman": {
+        "code": "BEA",
+        "name": "Oliver Bearman",
+        "position": "13",
+        "points": "24"
+      },
+      "bortoleto": {
+        "code": "BOR",
+        "name": "Gabriel Bortoleto",
+        "position": "14",
+        "points": "15"
+      },
+      "hulkenberg": {
+        "code": "HUL",
+        "name": "Nico H\u00fclkenberg",
+        "position": "15",
+        "points": "14"
+      },
+      "sainz": {
+        "code": "SAI",
+        "name": "Carlos Sainz",
+        "position": "16",
+        "points": "11"
+      },
+      "ocon": {
+        "code": "OCO",
+        "name": "Esteban Ocon",
+        "position": "17",
+        "points": "7"
+      },
+      "alonso": {
+        "code": "ALO",
+        "name": "Fernando Alonso",
+        "position": "18",
+        "points": "7"
+      },
+      "albon": {
+        "code": "ALB",
+        "name": "Alexander Albon",
+        "position": "19",
+        "points": "5"
+      },
+      "tsunoda": {
+        "code": "TSU",
+        "name": "Yuki Tsunoda",
+        "position": "20",
+        "points": "1"
+      },
+      "ryo_hirakawa": {
+        "code": "HIR",
+        "name": "Ryo Hirakawa",
+        "position": "21",
+        "points": "1"
+      },
+      "stroll": {
+        "code": "STR",
+        "name": "Lance Stroll",
+        "position": "22",
+        "points": "0"
+      },
+      "bottas": {
+        "code": "BOT",
+        "name": "Valtteri Bottas",
+        "position": "23",
+        "points": "0"
+      },
+      "perez": {
+        "code": "PER",
+        "name": "Sergio P\u00e9rez",
+        "position": "24",
+        "points": "0"
+      },
+      "rafael_camara": {
+        "code": "CAM",
+        "name": "Rafael Camara",
+        "position": "25",
+        "points": "0"
+      }
+    },
+    "constructors": {
+      "mercedes": {
+        "name": "Mercedes",
+        "position": "1",
+        "points": "736"
+      },
+      "ferrari": {
+        "name": "Ferrari",
+        "position": "2",
+        "points": "545"
+      },
+      "red_bull": {
+        "name": "Red Bull Racing",
+        "position": "3",
+        "points": "485"
+      },
+      "mclaren": {
+        "name": "McLaren",
+        "position": "4",
+        "points": "484"
+      },
+      "rb": {
+        "name": "Racing Bulls",
+        "position": "5",
+        "points": "116"
+      },
+      "alpine": {
+        "name": "Alpine",
+        "position": "6",
+        "points": "89"
+      },
+      "haas": {
+        "name": "Haas",
+        "position": "7",
+        "points": "32"
+      },
+      "audi": {
+        "name": "Audi",
+        "position": "8",
+        "points": "29"
+      },
+      "williams": {
+        "name": "Williams",
+        "position": "9",
+        "points": "16"
+      },
+      "aston_martin": {
+        "name": "Aston Martin",
+        "position": "10",
+        "points": "7"
+      },
+      "cadillac": {
+        "name": "Cadillac",
+        "position": "11",
+        "points": "0"
+      }
+    },
+    "target_season": "2026",
+    "target_round": 23,
+    "gp_name": "Abu Dhabi Grand Prix",
+    "watch_until": "2026-12-13T13:00:00Z"
+  },
+  "posted_amendments": {}
 }
