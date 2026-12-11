@@ -546,3 +546,58 @@ test("/api/share returns CORS headers even when upstream throws and sends rich_m
   assert.ok(capturedBody.result.input_message_content.rich_message.html.includes("<table"));
   assert.ok(!capturedBody.result.input_message_content.rich_message.html.includes("<pre>"));
 });
+
+test("Worker commands never resolve car numbers client-side and only render exported JSON names", async () => {
+  const customFiles = {
+    "last_race.json": {
+      season: "2027",
+      round: 1,
+      race_name: "Bahrain Grand Prix",
+      date: "2027-03-14",
+      results: [
+        {
+          position: 1,
+          code: "C01",
+          name: "Car 1",
+          team: "TBD",
+          time: "1:30:00.000",
+          points: 25,
+          fastest_lap: false,
+        },
+      ],
+      qualifying: [
+        {
+          position: 1,
+          code: "C01",
+          name: "Car 1",
+          team: "TBD",
+          q1: "1:30.100",
+          q2: "1:29.800",
+          q3: "1:29.500",
+        },
+      ],
+    },
+    "season_stats.json": { season: "2027", drivers: [] },
+    "standings.json": { season: "2027", drivers: [], constructors: [] },
+  };
+  const customFetch = async (url) => {
+    const fname = String(url).split("/").pop();
+    return new Response(JSON.stringify(customFiles[fname] || {}), { status: 200 });
+  };
+
+  // /results renders exported "Car 1" verbatim without injecting any 2026 driver name
+  const resReply = await handleCommand("results", "", TEST_ENV, { fetchImpl: customFetch });
+  assert.ok(resReply.richHtml.includes("Car 1"));
+  assert.ok(!resReply.richHtml.includes("Lando Norris"));
+  assert.ok(!resReply.text.includes("Lando Norris"));
+
+  // /quali renders exported "Car 1" verbatim without injecting any 2026 driver name
+  const qualiReply = await handleCommand("quali", "", TEST_ENV, { fetchImpl: customFetch });
+  assert.ok(qualiReply.richHtml.includes("Car 1"));
+  assert.ok(!qualiReply.richHtml.includes("Lando Norris"));
+
+  // /driver 1 with empty 2027 stats does NOT map car number 1 to a previous-season driver
+  const drvReply = await handleCommand("driver", "1", TEST_ENV, { fetchImpl: customFetch });
+  assert.ok(drvReply.text.includes("No driver found"));
+  assert.ok(!drvReply.text.includes("Lando Norris"));
+});

@@ -23,3 +23,6 @@ CI runs `tests/test_regressions_ledger.py`, which parses this table and fails if
 | 16 | Off-season calendar rollover leaving FIA `car_map` empty (Car 1 unmapped) | `tests/test_fia_fixes.py::test_fia_car_map_offseason_resolves_doc_season` |
 | 17 | FIA summonses referencing the same Document N (Car 1 + FIA) not grouped | `tests/test_fia_fixes.py::test_fia_grouping_by_reference_and_party_column` |
 | 18 | FIA `car_map` falling back to previous season (X-1) for a season X doc when season X has no driver data yet | `tests/test_fia_fixes.py::test_fia_car_map_strict_per_season_no_previous_season_fallback` |
+| 19 | Channel vs `fia.json` title/party/driver mismatch not detected or not alerting rate-limited `data mismatch fia` | `tests/test_fia_fixes.py::test_fia_consistency_check_reexports_and_alerts_on_persistent_mismatch` |
+| 20 | Mini App FIA tab resolving car numbers client-side instead of showing exported per-season JSON verbatim | `tests/test_ui_miniapp.py::test_miniapp_fia_tab_strict_per_season_car_names` |
+| 21 | Worker commands mapping car numbers client-side instead of rendering exported JSON verbatim | `worker/test/commands.test.js::Worker commands never resolve car numbers client-side and only render exported JSON names` |

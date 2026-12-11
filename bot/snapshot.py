@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -16,7 +17,7 @@ from bot.data_export import (
     build_live_export,
     export_site_data,
 )
-from bot.fia_documents import FIADocument
+from bot.fia_documents import FIADocument, fia_doc_identity_key, normalize_fia_pdf_url
 from bot.formatter import (
     _as_normalized_calendar,
     _event_end_utc,
@@ -307,6 +308,59 @@ def check_channel_site_consistency(
                 or float(l0.get("points") or 0) != float(exp_l.get("points") or 0)
             ):
                 mismatches.append("standings_leader")
+
+    # 5. Check latest FIA docs (title / party / driver names) against site/data/fia.json
+    fia_records = getattr(state, "fia_doc_records", None) or {}
+    if fia_records:
+        fia_json = _read_json_safe(site_data_dir / "fia.json")
+        if fia_json is None:
+            if snapshot.fia_docs:
+                mismatches.append("fia")
+        else:
+            j_docs = fia_json.get("documents") or []
+            j_gp = str(fia_json.get("grand_prix") or "")
+            fia_mismatch = False
+            for jdoc in j_docs:
+                if not isinstance(jdoc, dict):
+                    continue
+                j_url = str(jdoc.get("pdf_url") or "")
+                j_title = str(jdoc.get("title") or "").strip()
+                probe = FIADocument(
+                    title=j_title,
+                    grand_prix=str(jdoc.get("grand_prix") or j_gp),
+                    doc_number=str(jdoc.get("doc_number") or ""),
+                    published=str(jdoc.get("published") or ""),
+                    pdf_url=j_url,
+                )
+                id_key = fia_doc_identity_key(probe)
+                norm_key = f"url:{normalize_fia_pdf_url(j_url)}" if j_url else ""
+                rec = fia_records.get(id_key) or (fia_records.get(norm_key) if norm_key else None)
+                if not isinstance(rec, dict):
+                    continue
+                rec_title = str(rec.get("title") or "").strip()
+                if rec_title and j_title != rec_title:
+                    fia_mismatch = True
+                    break
+                rec_driver = str(rec.get("driver") or "").strip()
+                j_driver = str((jdoc.get("fields") or {}).get("driver") or "").strip()
+                if rec_driver and j_driver and j_driver.lower() != rec_driver.lower():
+                    fia_mismatch = True
+                    break
+                rec_party = str(rec.get("party") or "").strip()
+                if rec_party and re.search(r"\bCar\s+\d+\b", rec_party, re.IGNORECASE):
+                    if "(" in rec_party:
+                        if rec_party.lower() not in j_title.lower():
+                            fia_mismatch = True
+                            break
+                    else:
+                        m_car = re.search(r"\b(Car\s+\d+)\b", rec_party, re.IGNORECASE)
+                        if m_car and re.search(
+                            rf"\b{re.escape(m_car.group(1))}\s*\(", j_title, re.IGNORECASE
+                        ):
+                            fia_mismatch = True
+                            break
+            if fia_mismatch:
+                mismatches.append("fia")
 
     return mismatches
 

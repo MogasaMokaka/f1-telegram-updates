@@ -560,3 +560,148 @@ def test_fia_car_map_strict_per_season_no_previous_season_fallback(tmp_path: Pat
     assert "Car 1" in exported["documents"][0]["title"]
     assert "Lando Norris" not in exported["documents"][0]["title"]
     assert "Car 1 (" not in exported["documents"][0]["title"]
+
+
+def test_fia_consistency_check_reexports_and_alerts_on_persistent_mismatch(
+    tmp_path: Path,
+) -> None:
+    """Channel <-> fia.json mismatch re-exports; persistent mismatch alerts max once per hour."""
+    doc65 = _doc65()
+    pdf65 = (FIXTURES_DIR / "fia_doc_65_right_of_review_car1.pdf").read_bytes()
+    cal_2027 = {
+        "season": "2027",
+        "events": [
+            {
+                "round": 1,
+                "name": "Bahrain Grand Prix",
+                "start_date": "2027-03-12",
+                "end_date": "2027-03-14",
+                "sessions": {"gp": "2027-03-14T15:00:00Z"},
+            }
+        ],
+    }
+
+    def _stale_fia_json(exp_dir: Path) -> None:
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        stale = {
+            "season": "2026",
+            "grand_prix": "Abu Dhabi Grand Prix",
+            "documents": [
+                {
+                    "title": "Summons - Car 1 - Right of Review (Document 62)",
+                    "grand_prix": "Abu Dhabi Grand Prix",
+                    "doc_number": "65",
+                    "published": doc65.published,
+                    "pdf_url": doc65.pdf_url,
+                    "category": "summons",
+                    "session": "Weekend",
+                    "one_line_decision": "Stewards' summons",
+                    "fields": {},
+                    "what_it_means": None,
+                    "driver_rows": [],
+                }
+            ],
+            "updated_at": "2026-12-10T20:00:00Z",
+        }
+        (exp_dir / "fia.json").write_text(json.dumps(stale), encoding="utf-8")
+
+    def _recorded_state() -> BotState:
+        return BotState(
+            active_season="2026",
+            posted_fia_docs=[doc65.pdf_url],
+            posted_fia_doc_keys=["2026|abu-dhabi|doc:65"],
+            fia_doc_records={
+                "2026|abu-dhabi|doc:65": {
+                    "url": doc65.pdf_url,
+                    "message_id": 355,
+                    "text_hash": "abc",
+                    "title": "Summons - Car 1 (Lando Norris) - Right of Review (Document 62)",
+                    "party": "Car 1 (Lando Norris)",
+                    "driver": "Lando Norris",
+                    "updated_at": "2026-12-10T20:00:00Z",
+                }
+            },
+            last_race={"season": "2026", "round": 23},
+            last_qualifying={"season": "2026", "round": 23},
+            posted_season_reviews=["2026"],
+        )
+
+    # 1) Auto-heal: stale fia.json is re-exported with 2026 car_map -> zero mismatch alerts
+    exp_heal = tmp_path / "exp_heal"
+    _stale_fia_json(exp_heal)
+    alerts_1: list[tuple[str, bool]] = []
+    run_poll(
+        state_path=tmp_path / "state_heal.json",
+        initial_state_override=_recorded_state(),
+        now=datetime(2026, 12, 10, 22, 30, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        export_data_dir=exp_heal,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=lambda s: CAR_MAP_2026 if str(s) == "2026" else {},
+        fetch_openf1_car_map_fn=lambda _y: {},
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_driver_standings_fn=lambda: {},
+        fetch_constructor_standings_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [doc65],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf65, "doc65.pdf"),
+        send_plain_fn=lambda text, *, disable_notification=False, **_kw: (
+            alerts_1.append((text, disable_notification)),
+            SendResult(ok=True, message_id=950),
+        )[1],
+    )
+    assert alerts_1 == []
+    healed = json.loads((exp_heal / "fia.json").read_text(encoding="utf-8"))
+    assert "Car 1 (Lando Norris)" in healed["documents"][0]["title"]
+
+    # 2) Persistent mismatch (re-export still lacks driver name) -> silent alert max 1/hour
+    exp_bad = tmp_path / "exp_bad"
+    _stale_fia_json(exp_bad)
+    state_bad_path = tmp_path / "state_bad.json"
+    alerts_2: list[tuple[str, bool]] = []
+
+    def _run_persistent(ts: datetime, st_override: BotState | None) -> None:
+        run_poll(
+            state_path=state_bad_path,
+            initial_state_override=st_override,
+            now=ts,
+            respect_source_gates=False,
+            skip_calendar_change_check=True,
+            export_data_dir=exp_bad,
+            fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
+            fetch_calendar_fn=lambda _y: cal_2027,
+            fetch_drivers_fn=lambda _s: {},
+            fetch_openf1_car_map_fn=lambda _y: {},
+            fetch_race_fn=lambda: {},
+            fetch_qualifying_fn=lambda: {},
+            fetch_sprint_qualifying_fn=lambda: None,
+            fetch_sprint_fn=lambda: {},
+            fetch_driver_standings_fn=lambda: {},
+            fetch_constructor_standings_fn=lambda: {},
+            fetch_fia_docs_fn=lambda **_kw: [doc65],
+            fetch_youtube_fn=lambda: [],
+            download_pdf_fn=lambda _u: (pdf65, "doc65.pdf"),
+            send_plain_fn=lambda text, *, disable_notification=False, **_kw: (
+                alerts_2.append((text, disable_notification)),
+                SendResult(ok=True, message_id=960),
+            )[1],
+        )
+
+    _run_persistent(datetime(2026, 12, 10, 22, 30, tzinfo=UTC), _recorded_state())
+    assert len(alerts_2) == 1
+    assert "🛠 Bot status: data mismatch fia" in alerts_2[0][0]
+    assert alerts_2[0][1] is True
+
+    # 15 minutes later -> suppressed by 1-hour rate limit
+    _run_persistent(datetime(2026, 12, 10, 22, 45, tzinfo=UTC), None)
+    assert len(alerts_2) == 1
+
+    # 65 minutes later -> allowed again
+    _run_persistent(datetime(2026, 12, 10, 23, 35, tzinfo=UTC), None)
+    assert len(alerts_2) == 2
+    assert "🛠 Bot status: data mismatch fia" in alerts_2[1][0]

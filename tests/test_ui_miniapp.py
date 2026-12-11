@@ -532,3 +532,98 @@ def test_multi_share_without_closing_app(site_url: str) -> None:
         assert len(share_reqs) == 6
         assert errors == [], f"Unexpected errors: {errors}"
         browser.close()
+
+
+def test_miniapp_fia_tab_strict_per_season_car_names(site_url: str) -> None:
+    """FIA tab renders exported fia.json verbatim (2027 'Car 1', 2026 'Car 1 (Norris)')."""
+    fia_2027_empty = {
+        "season": "2027",
+        "grand_prix": "Bahrain Grand Prix",
+        "documents": [
+            {
+                "title": "Summons - Car 1 - Alleged unsafe release",
+                "grand_prix": "Bahrain Grand Prix",
+                "doc_number": "12",
+                "published": "12.03.27 14:00 AST",
+                "pdf_url": "https://www.fia.com/system/files/documents/doc_12_-_2027_bahrain_grand_prix_-_summons_-_car_1_-_alleged_unsafe_release.pdf",
+                "category": "summons",
+                "session": "FP1",
+                "one_line_decision": "Stewards' summons",
+                "fields": {},
+                "what_it_means": None,
+                "driver_rows": [],
+            }
+        ],
+        "updated_at": "2027-03-12T11:30:00Z",
+        "version": "test2027fia",
+    }
+    fia_2026_offseason = {
+        "season": "2026",
+        "grand_prix": "Abu Dhabi Grand Prix",
+        "documents": [
+            {
+                "title": "Summons - Car 1 (Lando Norris) - Right of Review (Document 62)",
+                "grand_prix": "Abu Dhabi Grand Prix",
+                "doc_number": "65",
+                "published": "09.12.26 11:30 CET",
+                "pdf_url": "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62.pdf",
+                "category": "summons",
+                "session": "Weekend",
+                "one_line_decision": "Stewards' summons",
+                "fields": {},
+                "what_it_means": None,
+                "driver_rows": [],
+            }
+        ],
+        "updated_at": "2026-12-10T22:30:00Z",
+        "version": "test2026fia",
+    }
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+
+        # 1) 2027 doc mentioning Car 1 with no 2027 driver data -> shows "Car 1" with no name
+        ctx_2027 = browser.new_context(viewport={"width": 390, "height": 844})
+        page1 = ctx_2027.new_page()
+        errors1 = _setup_page(page1, share_requests=[])
+        page1.route(
+            "**/data/fia.json*",
+            lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps(fia_2027_empty),
+            ),
+        )
+        page1.goto(f"{site_url}/index.html", wait_until="networkidle")
+        page1.click("[data-tab='fia']")
+        page1.wait_for_selector("text=Bahrain Grand Prix")
+        fia_text_2027 = page1.locator("#tab-root").inner_text()
+        assert "Summons - Car 1 - Alleged unsafe release" in fia_text_2027
+        assert "Lando Norris" not in fia_text_2027
+        assert "Car 1 (" not in fia_text_2027
+        assert errors1 == [], f"Unexpected errors in 2027 FIA view: {errors1}"
+        ctx_2027.close()
+
+        # 2) 2026 doc mentioning Car 1 -> shows "Car 1 (Lando Norris)"
+        ctx_2026 = browser.new_context(viewport={"width": 390, "height": 844})
+        page2 = ctx_2026.new_page()
+        errors2 = _setup_page(page2, share_requests=[])
+        page2.route(
+            "**/data/fia.json*",
+            lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps(fia_2026_offseason),
+            ),
+        )
+        page2.goto(f"{site_url}/index.html", wait_until="networkidle")
+        page2.click("[data-tab='fia']")
+        page2.wait_for_selector("[data-fia-season='2026']")
+        page2.click("[data-fia-season='2026']")
+        page2.wait_for_selector("text=Abu Dhabi Grand Prix")
+        fia_text_2026 = page2.locator("#tab-root").inner_text()
+        assert "Car 1 (Lando Norris)" in fia_text_2026
+        assert errors2 == [], f"Unexpected errors in 2026 FIA view: {errors2}"
+        ctx_2026.close()
+
+        browser.close()

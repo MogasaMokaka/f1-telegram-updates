@@ -54,6 +54,9 @@ from bot.f1_data import (
 from bot.fia_documents import (
     FIADocument,
     FIADocumentsError,
+    _extract_stewards_fields,
+    _extract_summons_fields,
+    _format_party_label,
     build_grouped_fia_reply,
     download_pdf,
     enrich_car_numbers,
@@ -1752,10 +1755,14 @@ def run_poll(
                             report.fia_docs_sent.append(
                                 f"Updated: {doc.title} [SILENT] (message_id={upd_res.message_id})"
                             )
+                    doc_cm = _car_map_for_doc(doc)
                     state.fia_doc_records[id_key] = {
                         "url": doc.pdf_url,
                         "message_id": prev_msg_id,
                         "text_hash": new_hash or prev_hash,
+                        "title": enrich_car_numbers(doc.title, doc_cm),
+                        "party": str((rec or {}).get("party") or ""),
+                        "driver": str((rec or {}).get("driver") or ""),
                         "updated_at": now_iso,
                     }
             else:
@@ -1927,6 +1934,23 @@ def run_poll(
                 )
             for (d, _, _, _), pdf_t in zip(downloaded, downloaded_texts, strict=False):
                 id_key = fia_doc_identity_key(d)
+                doc_cm = _car_map_for_doc(d)
+                raw_f = _extract_stewards_fields(pdf_t) if pdf_t else {}
+                summ_f = (
+                    _extract_summons_fields(d, pdf_t, doc_cm)
+                    if (pdf_t and "summons" in d.title.lower())
+                    else {}
+                )
+                posted_party = _format_party_label(d, raw_f, summ_f, doc_cm)
+                posted_driver = ""
+                no_drv = raw_f.get("no_driver", "")
+                if no_drv:
+                    import re as _re
+
+                    m_nd = _re.match(r"^(\d+)\s*[-–]\s*(.+)$", no_drv)
+                    posted_driver = m_nd.group(2).strip() if m_nd else no_drv.strip()
+                elif summ_f.get("driver"):
+                    posted_driver = str(summ_f["driver"]).strip()
                 state.posted_fia_docs.append(d.pdf_url)
                 state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
@@ -1937,6 +1961,9 @@ def run_poll(
                     "url": d.pdf_url,
                     "message_id": doc_res.message_id,
                     "text_hash": fia_pdf_text_hash(pdf_t),
+                    "title": enrich_car_numbers(d.title, doc_cm),
+                    "party": posted_party,
+                    "driver": posted_driver,
                     "updated_at": now_iso,
                 }
             state_changed = True
@@ -1957,6 +1984,23 @@ def run_poll(
         elif doc_res.delivery_uncertain:
             for (d, _, _, _), pdf_t in zip(downloaded, downloaded_texts, strict=False):
                 id_key = fia_doc_identity_key(d)
+                doc_cm = _car_map_for_doc(d)
+                raw_f = _extract_stewards_fields(pdf_t) if pdf_t else {}
+                summ_f = (
+                    _extract_summons_fields(d, pdf_t, doc_cm)
+                    if (pdf_t and "summons" in d.title.lower())
+                    else {}
+                )
+                posted_party = _format_party_label(d, raw_f, summ_f, doc_cm)
+                posted_driver = ""
+                no_drv = raw_f.get("no_driver", "")
+                if no_drv:
+                    import re as _re
+
+                    m_nd = _re.match(r"^(\d+)\s*[-–]\s*(.+)$", no_drv)
+                    posted_driver = m_nd.group(2).strip() if m_nd else no_drv.strip()
+                elif summ_f.get("driver"):
+                    posted_driver = str(summ_f["driver"]).strip()
                 state.posted_fia_docs.append(d.pdf_url)
                 state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
@@ -1967,6 +2011,9 @@ def run_poll(
                     "url": d.pdf_url,
                     "message_id": None,
                     "text_hash": fia_pdf_text_hash(pdf_t),
+                    "title": enrich_car_numbers(d.title, doc_cm),
+                    "party": posted_party,
+                    "driver": posted_driver,
                     "updated_at": now_iso,
                 }
             state_changed = True
