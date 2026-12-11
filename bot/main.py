@@ -44,6 +44,7 @@ from bot.fia_documents import (
     download_pdf,
     fetch_f1_documents,
     format_document_caption,
+    infer_fia_docs_season,
     summarize_fia_pdf,
 )
 from bot.formatter import (
@@ -53,7 +54,7 @@ from bot.formatter import (
     format_race_result_post,
     format_standings_post,
 )
-from bot.openf1_hook import make_openf1_hook
+from bot.openf1_hook import fetch_openf1_car_map_for_season, make_openf1_hook
 from bot.replay import ReplaySummary, cleanup_replay, run_replay
 from bot.runner import RunReport, run_poll, send_rate_limited_bot_status
 from bot.season_review import build_season_review_bundle, send_season_review_sequence
@@ -319,10 +320,15 @@ def _run_export_data_cli() -> int:
     except FIADocumentsError:
         fia_docs = []
 
-    try:
-        fia_car_map = fetch_season_drivers(season_str)
-    except F1DataError:
-        fia_car_map = {}
+    fia_car_map: dict[str, str] = {}
+    fia_season_for_map = infer_fia_docs_season(fia_docs) if fia_docs else None
+    if fia_season_for_map and fia_season_for_map.isdigit():
+        try:
+            fia_car_map = fetch_season_drivers(fia_season_for_map)
+        except F1DataError:
+            fia_car_map = {}
+        if not fia_car_map:
+            fia_car_map = fetch_openf1_car_map_for_season(int(fia_season_for_map))
 
     charts_map: dict[str, tuple[str, bytes]] = {}
     per_d = fetch_per_round_driver_standings(season_str, max_round)
@@ -353,6 +359,7 @@ def _run_export_data_cli() -> int:
         season_label=season_str,
         fia_docs=fia_docs or None,
         fia_car_map=fia_car_map or None,
+        fia_car_map_season=fia_season_for_map,
         download_pdf_fn=download_pdf,
         charts=charts_map or None,
     )

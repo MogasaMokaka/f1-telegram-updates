@@ -22,3 +22,4 @@ CI runs `tests/test_regressions_ledger.py`, which parses this table and fails if
 | 15 | FIA cover-page metadata & signatures bleeding into Stewards' Decision fields (Doc 40) | `tests/test_fia_fixes.py::test_fia_doc40_no_cover_bleed_and_no_signatures` |
 | 16 | Off-season calendar rollover leaving FIA `car_map` empty (Car 1 unmapped) | `tests/test_fia_fixes.py::test_fia_car_map_offseason_resolves_doc_season` |
 | 17 | FIA summonses referencing the same Document N (Car 1 + FIA) not grouped | `tests/test_fia_fixes.py::test_fia_grouping_by_reference_and_party_column` |
+| 18 | FIA `car_map` falling back to previous season (X-1) for a season X doc when season X has no driver data yet | `tests/test_fia_fixes.py::test_fia_car_map_strict_per_season_no_previous_season_fallback` |

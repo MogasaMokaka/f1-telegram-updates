@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+from bot.data_export import build_fia_export
 from bot.fia_documents import (
     FIADocument,
     build_fia_reply,
@@ -346,3 +348,215 @@ def test_fia_grouping_by_reference_and_party_column() -> None:
         "https://www.fia.com/tl2.pdf",
     )
     assert len(group_incident_fia_docs([tl1, tl2])) == 2
+
+
+def test_fia_car_map_strict_per_season_no_previous_season_fallback(tmp_path: Path) -> None:
+    """A season X FIA doc must ONLY use season X's driver list (never season X-1)."""
+    doc_2027 = FIADocument(
+        title="Summons - Car 1 - Alleged unsafe release",
+        grand_prix="Bahrain Grand Prix",
+        doc_number="12",
+        published="12.03.27 14:00 AST",
+        pdf_url="https://www.fia.com/system/files/documents/doc_12_-_2027_bahrain_grand_prix_-_summons_-_car_1_-_alleged_unsafe_release.pdf",
+    )
+    assert infer_fia_doc_season(doc_2027) == "2027"
+    pdf_bytes = (FIXTURES_DIR / "fia_doc_65_right_of_review_car1.pdf").read_bytes()
+    cal_2027 = {
+        "season": "2027",
+        "events": [
+            {
+                "round": 1,
+                "name": "Bahrain Grand Prix",
+                "start_date": "2027-03-12",
+                "end_date": "2027-03-14",
+                "sessions": {"gp": "2027-03-14T15:00:00Z"},
+            }
+        ],
+    }
+
+    def _base_state() -> BotState:
+        return BotState(
+            active_season="2026",
+            last_race={"season": "2026", "round": 23},
+            last_qualifying={"season": "2026", "round": 23},
+            posted_season_reviews=["2026"],
+        )
+
+    # 1) 2027 doc while 2027 data is empty -> MUST show "Car 1" (no name), never 2026's Norris
+    queried_j1: list[str] = []
+    queried_o1: list[int] = []
+    caps_1: list[str] = []
+    exp_1 = tmp_path / "exp_2027_empty"
+
+    run_poll(
+        state_path=tmp_path / "state_1.json",
+        initial_state_override=_base_state(),
+        now=datetime(2027, 3, 12, 11, 30, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        export_data_dir=exp_1,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2027", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=lambda s: (
+            queried_j1.append(str(s)),
+            CAR_MAP_2026 if str(s) == "2026" else {},
+        )[1],
+        fetch_openf1_car_map_fn=lambda y: (queried_o1.append(int(y)), {})[1],
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_driver_standings_fn=lambda: {},
+        fetch_constructor_standings_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [doc_2027],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf_bytes, "doc12.pdf"),
+        send_doc_fn=lambda _b, _fn, cap, **_kw: (
+            caps_1.append(cap),
+            SendResult(ok=True, message_id=801),
+        )[1],
+        send_rich_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=802, used_rich=True),
+        send_plain_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=803),
+    )
+    assert queried_j1 == ["2027"]
+    assert queried_o1 == [2027]
+    assert len(caps_1) == 1
+    assert "Car 1" in caps_1[0]
+    assert "Lando Norris" not in caps_1[0]
+    assert "Car 1 (" not in caps_1[0]
+    fia_json_1 = json.loads((exp_1 / "fia.json").read_text(encoding="utf-8"))
+    assert fia_json_1["season"] == "2027"
+    assert "Car 1" in fia_json_1["documents"][0]["title"]
+    assert "Lando Norris" not in fia_json_1["documents"][0]["title"]
+    assert "Car 1 (" not in fia_json_1["documents"][0]["title"]
+
+    # 2) 2026 doc in the 2026/27 off-season -> MUST show "Car 1 (Lando Norris)" in TG & fia.json
+    queried_j2: list[str] = []
+    caps_2: list[str] = []
+    exp_2 = tmp_path / "exp_2026_offseason"
+
+    run_poll(
+        state_path=tmp_path / "state_2.json",
+        initial_state_override=_base_state(),
+        now=datetime(2026, 12, 10, 22, 30, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        export_data_dir=exp_2,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=lambda s: (
+            queried_j2.append(str(s)),
+            CAR_MAP_2026 if str(s) == "2026" else {},
+        )[1],
+        fetch_openf1_car_map_fn=lambda _y: {},
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_driver_standings_fn=lambda: {},
+        fetch_constructor_standings_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [_doc65()],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf_bytes, "doc65.pdf"),
+        send_doc_fn=lambda _b, _fn, cap, **_kw: (
+            caps_2.append(cap),
+            SendResult(ok=True, message_id=811),
+        )[1],
+        send_rich_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=812, used_rich=True),
+        send_plain_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=813),
+    )
+    assert queried_j2 == ["2026"]
+    assert len(caps_2) == 1
+    assert "Car 1 (Lando Norris)" in caps_2[0]
+    fia_json_2 = json.loads((exp_2 / "fia.json").read_text(encoding="utf-8"))
+    assert fia_json_2["season"] == "2026"
+    assert "Car 1 (Lando Norris)" in fia_json_2["documents"][0]["title"]
+
+    # 3a) 2027 doc after 2027 Jolpica data exists -> uses 2027 name in TG & fia.json
+    car_map_2027 = {"1": "Oscar Piastri"}
+    caps_3: list[str] = []
+    exp_3 = tmp_path / "exp_2027_jolpica"
+
+    run_poll(
+        state_path=tmp_path / "state_3.json",
+        initial_state_override=_base_state(),
+        now=datetime(2027, 3, 12, 11, 30, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        export_data_dir=exp_3,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2027", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=lambda s: car_map_2027 if str(s) == "2027" else CAR_MAP_2026,
+        fetch_openf1_car_map_fn=lambda _y: {},
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_driver_standings_fn=lambda: {},
+        fetch_constructor_standings_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [doc_2027],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf_bytes, "doc12.pdf"),
+        send_doc_fn=lambda _b, _fn, cap, **_kw: (
+            caps_3.append(cap),
+            SendResult(ok=True, message_id=821),
+        )[1],
+        send_rich_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=822, used_rich=True),
+        send_plain_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=823),
+    )
+    assert len(caps_3) == 1
+    assert "Car 1 (Oscar Piastri)" in caps_3[0]
+    assert "Lando Norris" not in caps_3[0]
+    fia_json_3 = json.loads((exp_3 / "fia.json").read_text(encoding="utf-8"))
+    assert fia_json_3["season"] == "2027"
+    assert "Car 1 (Oscar Piastri)" in fia_json_3["documents"][0]["title"]
+
+    # 3b) 2027 doc when Jolpica 2027 is empty but OpenF1 2027 exists -> uses OpenF1 2027 name
+    caps_4: list[str] = []
+    exp_4 = tmp_path / "exp_2027_openf1"
+
+    run_poll(
+        state_path=tmp_path / "state_4.json",
+        initial_state_override=_base_state(),
+        now=datetime(2027, 3, 12, 11, 30, tzinfo=UTC),
+        respect_source_gates=False,
+        skip_calendar_change_check=True,
+        export_data_dir=exp_4,
+        fetch_schedule_fn=lambda _s: {"MRData": {"RaceTable": {"season": "2027", "Races": []}}},
+        fetch_calendar_fn=lambda _y: cal_2027,
+        fetch_drivers_fn=lambda s: CAR_MAP_2026 if str(s) == "2026" else {},
+        fetch_openf1_car_map_fn=lambda y: car_map_2027 if int(y) == 2027 else CAR_MAP_2026,
+        fetch_race_fn=lambda: {},
+        fetch_qualifying_fn=lambda: {},
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: {},
+        fetch_driver_standings_fn=lambda: {},
+        fetch_constructor_standings_fn=lambda: {},
+        fetch_fia_docs_fn=lambda **_kw: [doc_2027],
+        fetch_youtube_fn=lambda: [],
+        download_pdf_fn=lambda _u: (pdf_bytes, "doc12.pdf"),
+        send_doc_fn=lambda _b, _fn, cap, **_kw: (
+            caps_4.append(cap),
+            SendResult(ok=True, message_id=831),
+        )[1],
+        send_rich_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=832, used_rich=True),
+        send_plain_fn=lambda *_a, **_kw: SendResult(ok=True, message_id=833),
+    )
+    assert len(caps_4) == 1
+    assert "Car 1 (Oscar Piastri)" in caps_4[0]
+    fia_json_4 = json.loads((exp_4 / "fia.json").read_text(encoding="utf-8"))
+    assert fia_json_4["season"] == "2027"
+    assert "Car 1 (Oscar Piastri)" in fia_json_4["documents"][0]["title"]
+
+    # 4) Defense-in-depth: build_fia_export refuses mismatched car_map_season
+    exported = build_fia_export(
+        [doc_2027],
+        "2027-03-12T11:30:00Z",
+        car_map=CAR_MAP_2026,
+        car_map_season="2026",
+    )
+    assert exported is not None
+    assert exported["season"] == "2027"
+    assert "Car 1" in exported["documents"][0]["title"]
+    assert "Lando Norris" not in exported["documents"][0]["title"]
+    assert "Car 1 (" not in exported["documents"][0]["title"]

@@ -590,18 +590,38 @@ def build_fia_export(
     *,
     limit: int = 25,
     car_map: dict[str, str] | None = None,
+    car_map_season: str | None = None,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] | None = None,
 ) -> dict[str, Any] | None:
     """Build site/data/fia.json with rich PDF summary fields for the latest weekend."""
     if not fia_docs:
         return None
+    from bot.fia_documents import infer_fia_doc_season, infer_fia_docs_season
+
     latest_gp = fia_docs[0].grand_prix
     filtered = [d for d in fia_docs if d.grand_prix == latest_gp][:limit]
+    fia_season = infer_fia_docs_season(filtered) or ""
+    if not fia_season:
+        m_yr = re.search(r"\b(20\d{2})\b", latest_gp)
+        if m_yr:
+            fia_season = m_yr.group(1)
+        elif updated_at and len(updated_at) >= 4 and updated_at[:4].isdigit():
+            fia_season = updated_at[:4]
+
     items: list[dict[str, Any]] = []
 
     for d in filtered:
         cat = _classify_fia_category(d.title)
-        enriched_title = enrich_car_numbers(d.title, car_map)
+        doc_season = infer_fia_doc_season(d) or fia_season
+        effective_car_map = (
+            car_map
+            if (
+                car_map
+                and (not car_map_season or not doc_season or str(car_map_season) == str(doc_season))
+            )
+            else None
+        )
+        enriched_title = enrich_car_numbers(d.title, effective_car_map)
         fields_out: dict[str, str] = {}
         what_it_means: str | None = None
         one_line = ""
@@ -643,7 +663,9 @@ def build_fia_export(
                         fields_out["penalty_points"] = f"+{pp['added']}{tot_s}"
 
                 if "deleted lap" in d.title.lower():
-                    driver_rows = extract_deleted_lap_rows(pdf_bytes, car_map=car_map)[:30]
+                    driver_rows = extract_deleted_lap_rows(pdf_bytes, car_map=effective_car_map)[
+                        :30
+                    ]
                     if driver_rows and not one_line:
                         one_line = f"{len(driver_rows)} deleted lap time(s) recorded."
             except (FIADocumentsError, Exception):
@@ -674,16 +696,6 @@ def build_fia_export(
                 "driver_rows": driver_rows,
             }
         )
-    from bot.fia_documents import infer_fia_docs_season
-
-    fia_season = infer_fia_docs_season(filtered) or ""
-    if not fia_season:
-        m_yr = re.search(r"\b(20\d{2})\b", latest_gp)
-        if m_yr:
-            fia_season = m_yr.group(1)
-        elif updated_at and len(updated_at) >= 4 and updated_at[:4].isdigit():
-            fia_season = updated_at[:4]
-
     return {
         "season": fia_season,
         "grand_prix": latest_gp,
@@ -991,6 +1003,7 @@ def export_site_data(
     season_label: str | int | None = None,
     fia_docs: list[FIADocument] | None = None,
     fia_car_map: dict[str, str] | None = None,
+    fia_car_map_season: str | None = None,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] | None = None,
     charts: dict[str, tuple[str, bytes]] | None = None,
 ) -> list[str]:
@@ -1103,6 +1116,7 @@ def export_site_data(
         fia_docs,
         updated_at,
         car_map=fia_car_map,
+        car_map_season=fia_car_map_season,
         download_pdf_fn=download_pdf_fn,
     )
     if fia_payload is not None:

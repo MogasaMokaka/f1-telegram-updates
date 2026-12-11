@@ -65,6 +65,7 @@ from bot.fia_documents import (
     find_summons_thread_id,
     format_document_caption,
     group_incident_fia_docs,
+    infer_fia_doc_season,
     infer_fia_docs_season,
     is_deleted_lap_times_doc,
     is_loud_fia_document,
@@ -566,33 +567,45 @@ def run_poll(
             logger.info("Season rolled over to %s.", active_season)
             state_changed = True
 
-    # Part B #7: Car number -> driver mapping (only fetch if unseen FIA docs exist)
-    # Resolve season from FIA docs, then last_race season, then active_season - 1;
-    # never settle for an empty upcoming season after off-season calendar rollover.
-    car_map: dict[str, str] = {}
-    unseen_fia_candidates = [d for d in fia_docs if d.pdf_url not in set(state.posted_fia_docs)]
-    if unseen_fia_candidates and not _budget_exceeded():
-        candidate_seasons: list[str] = []
-        for s_cand in (
-            infer_fia_docs_season(unseen_fia_candidates),
-            infer_fia_docs_season(fia_docs),
-            str((state.last_race or {}).get("season") or "").strip() or None,
-            str(state.active_season or "").strip() or None,
-            active_season,
-            str(int(active_season) - 1) if active_season.isdigit() else None,
-        ):
-            if s_cand and s_cand.isdigit() and s_cand not in candidate_seasons:
-                candidate_seasons.append(s_cand)
+    # Part B #7: Strict per-season car number -> driver mapping.
+    # A document from season X must ONLY use season X's driver list (Jolpica X, then OpenF1 X).
+    # If season X has no data yet, return {} so captions/replies/exports show "Car N" with no name.
+    # Never fall back to season X-1 for a season X document.
+    car_maps_by_season: dict[str, dict[str, str]] = {}
 
-        for season_cand in candidate_seasons:
+    def _car_map_for_season(season: str | None) -> dict[str, str]:
+        if not season or not season.isdigit():
+            return {}
+        if season in car_maps_by_season:
+            return car_maps_by_season[season]
+        if _budget_exceeded():
+            return {}
+        resolved: dict[str, str] = {}
+        try:
+            resolved = fetch_drivers_fn(season) or {}
+        except F1DataError:
+            resolved = {}
+        if not resolved:
             try:
-                car_map = fetch_drivers_fn(season_cand)
-            except F1DataError:
-                car_map = {}
-            if not car_map:
-                car_map = fetch_openf1_car_map_fn(int(season_cand))
-            if car_map:
-                break
+                resolved = fetch_openf1_car_map_fn(int(season)) or {}
+            except Exception:
+                resolved = {}
+        car_maps_by_season[season] = resolved
+        return resolved
+
+    def _car_map_for_doc(doc: FIADocument) -> dict[str, str]:
+        doc_season = infer_fia_doc_season(doc)
+        if not doc_season:
+            doc_season = infer_fia_docs_season(fia_docs) or (
+                active_season if active_season.isdigit() else None
+            )
+        return _car_map_for_season(doc_season)
+
+    def _car_map_for_docs(docs: list[FIADocument]) -> dict[str, str]:
+        if not docs:
+            return {}
+        season = infer_fia_docs_season(docs) or (active_season if active_season.isdigit() else None)
+        return _car_map_for_season(season)
 
     def _emit_sticker(sticker_id: str, label: str) -> None:
         if not use_stickers:
@@ -1722,7 +1735,7 @@ def run_poll(
                         import html as _html
 
                         upd_title = _html.escape(
-                            enrich_car_numbers(doc.title, car_map), quote=False
+                            enrich_car_numbers(doc.title, _car_map_for_doc(doc)), quote=False
                         )
                         upd_text = _apply_prefix_to_html(
                             f"🔄 <b>Updated:</b> {upd_title}", message_prefix
@@ -1807,7 +1820,7 @@ def run_poll(
                     f"[DRY-RUN] [{notif}] {d.title} ({d.grand_prix}){thread_note}"
                 )
                 cap_prev = _apply_prefix_to_html(
-                    format_document_caption(d, car_map=car_map), message_prefix
+                    format_document_caption(d, car_map=_car_map_for_doc(d)), message_prefix
                 )
                 report.planned_posts.append(
                     TelegramPost(
@@ -1846,7 +1859,9 @@ def run_poll(
                 pdf_t = ""
             if is_loud_fia_document(d, pdf_text=pdf_t):
                 any_loud = True
-            cap = _apply_prefix_to_html(format_document_caption(d, car_map=car_map), message_prefix)
+            cap = _apply_prefix_to_html(
+                format_document_caption(d, car_map=_car_map_for_doc(d)), message_prefix
+            )
             if len(cap) >= 1024:
                 cap = cap[:1023] + "…"
             downloaded.append((d, pdf_b, fname, cap))
@@ -1856,8 +1871,9 @@ def run_poll(
             continue
 
         loud = any_loud and not is_quiet_hours_eat(now_utc)
+        group_car_map = _car_map_for_docs([d for d, _, _, _ in downloaded])
         rich_reply, plain_reply = build_grouped_fia_reply(
-            [(d, b) for d, b, _, _ in downloaded], car_map=car_map
+            [(d, b) for d, b, _, _ in downloaded], car_map=group_car_map
         )
         rich_reply = _apply_prefix_to_html(rich_reply, message_prefix)
         plain_reply = _apply_prefix_to_html(plain_reply, message_prefix)
@@ -2041,7 +2057,7 @@ def run_poll(
             dry_run,
             message_prefix,
             fia_docs=fia_docs,
-            car_map=car_map,
+            car_map=_car_map_for_docs(fia_docs),
         ):
             state_changed = True
         report.step_timings["openf1"] = f"{time.monotonic() - t0_of1:.2f}s"
@@ -2195,6 +2211,17 @@ def run_poll(
                 with contextlib.suppress(F1DataError):
                     exp_races, exp_qualis = _fetch_season_rq(exp_season, exp_round)
 
+        fia_export_season: str | None = None
+        fia_export_car_map: dict[str, str] | None = None
+        if fia_docs:
+            latest_gp_name = fia_docs[0].grand_prix
+            latest_gp_docs = [d for d in fia_docs if d.grand_prix == latest_gp_name]
+            fia_export_season = infer_fia_docs_season(latest_gp_docs)
+            if state_changed and target_export_dir is not None:
+                fia_export_car_map = _car_map_for_season(fia_export_season) or None
+            elif fia_export_season and fia_export_season in car_maps_by_season:
+                fia_export_car_map = car_maps_by_season[fia_export_season] or None
+
         run_snapshot = build_run_snapshot(
             now_utc=now_utc,
             calendar_data=active_cal,
@@ -2207,7 +2234,8 @@ def run_poll(
             season_qualis=exp_qualis,
             stats_season=exp_season,
             fia_docs=fia_docs or None,
-            fia_car_map=car_map or None,
+            fia_car_map=fia_export_car_map,
+            fia_car_map_season=fia_export_season,
             active_season=active_season,
         )
 
@@ -2247,6 +2275,9 @@ def run_poll(
                     with contextlib.suppress(F1DataError):
                         run_snapshot.driver_standings_data = fetch_driver_standings_fn()
                         run_snapshot.constructor_standings_data = fetch_constructor_standings_fn()
+                if run_snapshot.fia_docs and run_snapshot.fia_car_map is None and fia_export_season:
+                    run_snapshot.fia_car_map = _car_map_for_season(fia_export_season) or None
+                    run_snapshot.fia_car_map_season = fia_export_season
                 with contextlib.suppress(Exception):
                     export_from_snapshot(
                         run_snapshot,

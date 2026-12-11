@@ -45,6 +45,7 @@ class DataSnapshot:
     stats_season: str = ""
     fia_docs: list[FIADocument] | None = None
     fia_car_map: dict[str, str] | None = None
+    fia_car_map_season: str | None = None
     live: dict[str, Any] = field(default_factory=dict)
 
 
@@ -75,6 +76,7 @@ def build_run_snapshot(
     stats_season: str = "",
     fia_docs: list[FIADocument] | None = None,
     fia_car_map: dict[str, str] | None = None,
+    fia_car_map_season: str | None = None,
     active_season: str = "",
 ) -> DataSnapshot:
     """Build one normalized DataSnapshot for a single polling run."""
@@ -103,6 +105,7 @@ def build_run_snapshot(
         stats_season=str(stats_season or ""),
         fia_docs=fia_docs,
         fia_car_map=fia_car_map,
+        fia_car_map_season=fia_car_map_season,
         live=live_payload,
     )
 
@@ -129,6 +132,7 @@ def export_from_snapshot(
         season_label=snapshot.stats_season or None,
         fia_docs=snapshot.fia_docs,
         fia_car_map=snapshot.fia_car_map,
+        fia_car_map_season=snapshot.fia_car_map_season,
         download_pdf_fn=download_pdf_fn,
         charts=charts,
     )
