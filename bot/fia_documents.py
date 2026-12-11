@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -59,6 +60,49 @@ _TZ_OFFSETS: dict[str, tuple[str, int]] = {
     "local time": ("Local", 0),
 }
 _EAT_OFFSET = timezone(timedelta(hours=3))
+_GP_TIMEZONES: dict[str, tuple[str, int]] = {
+    "abu-dhabi": ("Asia/Dubai", 4),
+    "bahrain": ("Asia/Bahrain", 3),
+    "saudi-arabian": ("Asia/Riyadh", 3),
+    "saudi-arabia": ("Asia/Riyadh", 3),
+    "australian": ("Australia/Melbourne", 11),
+    "australia": ("Australia/Melbourne", 11),
+    "japanese": ("Asia/Tokyo", 9),
+    "japan": ("Asia/Tokyo", 9),
+    "chinese": ("Asia/Shanghai", 8),
+    "china": ("Asia/Shanghai", 8),
+    "miami": ("America/New_York", -4),
+    "emilia-romagna": ("Europe/Rome", 2),
+    "monaco": ("Europe/Monaco", 2),
+    "spanish": ("Europe/Madrid", 2),
+    "spain": ("Europe/Madrid", 2),
+    "madrid": ("Europe/Madrid", 2),
+    "canadian": ("America/Toronto", -4),
+    "canada": ("America/Toronto", -4),
+    "austrian": ("Europe/Vienna", 2),
+    "austria": ("Europe/Vienna", 2),
+    "british": ("Europe/London", 1),
+    "portuguese": ("Europe/Lisbon", 1),
+    "belgian": ("Europe/Brussels", 2),
+    "belgium": ("Europe/Brussels", 2),
+    "hungarian": ("Europe/Budapest", 2),
+    "hungary": ("Europe/Budapest", 2),
+    "dutch": ("Europe/Amsterdam", 2),
+    "netherlands": ("Europe/Amsterdam", 2),
+    "italian": ("Europe/Rome", 2),
+    "italy": ("Europe/Rome", 2),
+    "azerbaijan": ("Asia/Baku", 4),
+    "singapore": ("Asia/Singapore", 8),
+    "united-states": ("America/Chicago", -5),
+    "mexico-city": ("America/Mexico_City", -6),
+    "mexican": ("America/Mexico_City", -6),
+    "mexico": ("America/Mexico_City", -6),
+    "sao-paulo": ("America/Sao_Paulo", -3),
+    "brazilian": ("America/Sao_Paulo", -3),
+    "brazil": ("America/Sao_Paulo", -3),
+    "las-vegas": ("America/Los_Angeles", -8),
+    "qatar": ("Asia/Qatar", 3),
+}
 _CLASSIFICATION_ROW_RE = re.compile(
     r"^(\d{1,2})\s+(\d{1,3})\s+([A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ'’.\-]+)+)(?:\s*\*)?$"
 )
@@ -998,6 +1042,43 @@ def _convert_time_to_eat(
     return f"{hhmm} {tz_abbr} ({eat_dt.strftime('%H:%M')} EAT)"
 
 
+def _convert_local_time_to_eat(
+    hour: int,
+    minute: int,
+    grand_prix: str,
+    *,
+    date_str: str | None = None,
+) -> str:
+    """Convert an event's local hearing time to 'HH:MM local (HH:MM EAT)' using the GP timezone."""
+    hhmm = f"{hour:02d}:{minute:02d}"
+    gp_slug = slugify_grand_prix(grand_prix)
+    tz_entry = _GP_TIMEZONES.get(gp_slug)
+    if not tz_entry:
+        return f"{hhmm} local"
+
+    iana_name, fallback_offset = tz_entry
+    src_tz: ZoneInfo | timezone
+    try:
+        src_tz = ZoneInfo(iana_name)
+    except ZoneInfoNotFoundError:
+        src_tz = timezone(timedelta(hours=fallback_offset))
+
+    base_dt = datetime(2026, 6, 1, hour, minute, tzinfo=src_tz)
+    if date_str:
+        for fmt in ("%d %B %Y", "%d %b %Y", "%d.%m.%y"):
+            try:
+                parsed = datetime.strptime(date_str.strip(), fmt)
+                base_dt = datetime(
+                    parsed.year, parsed.month, parsed.day, hour, minute, tzinfo=src_tz
+                )
+                break
+            except ValueError:
+                continue
+
+    eat_dt = base_dt.astimezone(_EAT_OFFSET)
+    return f"{hhmm} local ({eat_dt.strftime('%H:%M')} EAT)"
+
+
 def _extract_summons_fields(
     doc: FIADocument,
     text: str,
@@ -1122,9 +1203,13 @@ def _extract_summons_fields(
             hr_i = int(m_hear_short.group(1))
             min_i = int(m_hear_short.group(2))
             tz_s = (m_hear_short.group(3) or "").strip()
-            fields["hearing"] = (
-                _convert_time_to_eat(hr_i, min_i, tz_s) if tz_s else f"{hr_i:02d}:{min_i:02d} local"
-            )
+            if tz_s:
+                fields["hearing"] = _convert_time_to_eat(hr_i, min_i, tz_s)
+            else:
+                date_hint = m_date.group(1) if m_date else (doc.published or "")[:8]
+                fields["hearing"] = _convert_local_time_to_eat(
+                    hr_i, min_i, doc.grand_prix, date_str=date_hint
+                )
 
     # Hearing format
     if re.search(r"\b(?:virtually|video\s+conference|remote)\b", flat, flags=re.IGNORECASE):

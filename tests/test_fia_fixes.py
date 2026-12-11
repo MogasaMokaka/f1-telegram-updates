@@ -228,7 +228,8 @@ def test_fia_summons_parser_right_of_review_and_standard() -> None:
     assert "<table bordered striped>" in rich36
     assert "Oracle Red Bull Racing" in rich36
     assert "Car 3 (Max Verstappen)" in rich36
-    assert "19:30 local" in rich36
+    assert "19:30 local (18:30 EAT)" in rich36
+    assert "19:30 local (18:30 EAT)" in plain36
     assert "Article B1.6.2a" in rich36
     assert "<th>Reason</th>" in rich36
     assert "Car 87 (Oliver Bearman)" in rich36

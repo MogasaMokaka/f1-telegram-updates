@@ -137,15 +137,15 @@
   "fia_doc_records": {
     "2026|abu-dhabi|doc:65": {
       "url": "https://www.fia.com/system/files/documents/doc_65_-_2026_abu_dhabi_grand_prix_-_summons_-_car_1_-_right_of_review_document_62_.pdf",
-      "message_id": 355,
+      "message_id": 375,
       "text_hash": "8ae1f67aa4afd13a",
-      "updated_at": "2026-12-11T01:23:34Z"
+      "updated_at": "2026-12-11T01:33:15Z"
     },
     "2026|abu-dhabi|doc:66": {
       "url": "https://www.fia.com/system/files/documents/doc_66_-_2026_abu_dhabi_grand_prix_-_summons_-_fia_-_right_of_review_document_62_.pdf",
-      "message_id": 357,
+      "message_id": 376,
       "text_hash": "f8e82e02d29ab34c",
-      "updated_at": "2026-12-11T01:23:34Z"
+      "updated_at": "2026-12-11T01:33:15Z"
     }
   },
   "last_race": {
@@ -173,7 +173,7 @@
   "pinned_standings_message_id": 351,
   "previous_season_pinned_standings_id": null,
   "fia_summons_threads": {
-    "abu dhabi|car:1": 355
+    "abu dhabi|car:1": 375
   },
   "session_status_messages": {},
   "posted_practices": [],
@@ -203,10 +203,6 @@
   ],
   "youtube_shorts_cache": {},
   "sent_message_ids": [
-    355,
-    356,
-    357,
-    358,
     359,
     360,
     361,
@@ -214,7 +210,10 @@
     363,
     364,
     367,
-    368
+    368,
+    375,
+    376,
+    377
   ],
   "error_alert_timestamps": {},
   "source_status": {
