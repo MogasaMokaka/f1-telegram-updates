@@ -988,6 +988,71 @@ def export_chart_png(
     return target
 
 
+def export_round_archive(
+    *,
+    output_dir: Path = DEFAULT_SITE_DATA_DIR,
+    race_data: dict[str, Any] | None,
+    quali_data: dict[str, Any] | None = None,
+    sprint_data: dict[str, Any] | None = None,
+    updated_at: str,
+    has_fia: bool = False,
+) -> str | None:
+    """(Re)write site/data/results/<season>/<round>.json for one race; return its relative path.
+
+    Qualifying/sprint payloads are only merged in when they belong to the same round. Existing
+    chart links in the round file are preserved.
+    """
+    race_list = (race_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    if not race_list:
+        return None
+    from .archive import (
+        build_round_archive_payload,
+        rebuild_season_index,
+        rebuild_seasons_manifest,
+    )
+
+    r_obj = race_list[0]
+    r_season = str(r_obj.get("season") or "")
+    r_round_s = str(r_obj.get("round") or "")
+    if not (r_season.isdigit() and r_round_s.isdigit()):
+        return None
+    q_list = (quali_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    s_list = (sprint_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
+
+    def _same_round(lst: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not lst:
+            return None
+        cand = lst[0]
+        if str(cand.get("round") or "") != r_round_s:
+            return None
+        if str(cand.get("season") or r_season) != r_season:
+            return None
+        return cand
+
+    round_path = output_dir / "results" / r_season / f"{r_round_s}.json"
+    existing_charts: list[dict[str, str]] = []
+    if round_path.exists():
+        with contextlib.suppress(Exception):
+            old_rd = json.loads(round_path.read_text(encoding="utf-8"))
+            if isinstance(old_rd.get("charts"), list):
+                existing_charts = old_rd["charts"]
+            has_fia = has_fia or bool(old_rd.get("has_fia"))
+    rd_payload = build_round_archive_payload(
+        r_season,
+        int(r_round_s),
+        r_obj,
+        _same_round(q_list),
+        _same_round(s_list),
+        updated_at=updated_at,
+        existing_charts=existing_charts,
+        has_fia=has_fia,
+    )
+    _write_json_atomic(round_path, rd_payload)
+    rebuild_season_index(r_season, output_dir)
+    rebuild_seasons_manifest(output_dir)
+    return f"results/{r_season}/{r_round_s}.json"
+
+
 def export_site_data(
     *,
     output_dir: Path = DEFAULT_SITE_DATA_DIR,
@@ -1032,52 +1097,16 @@ def export_site_data(
         _write_json_atomic(output_dir / "last_race.json", last_race_payload)
         written.append("last_race.json")
         # Incrementally update the race archive for this round
-        race_list = (last_race_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
-        if race_list:
-            from .archive import (
-                build_round_archive_payload,
-                rebuild_season_index,
-                rebuild_seasons_manifest,
-            )
-
-            r_obj = race_list[0]
-            r_season = str(r_obj.get("season") or "")
-            r_round_s = str(r_obj.get("round") or "")
-            if r_season.isdigit() and r_round_s.isdigit():
-                q_list = (
-                    (last_quali_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
-                )
-                s_list = (
-                    (last_sprint_data or {}).get("MRData", {}).get("RaceTable", {}).get("Races", [])
-                )
-                q_obj = (
-                    q_list[0] if q_list and str(q_list[0].get("round") or "") == r_round_s else None
-                )
-                s_obj = (
-                    s_list[0] if s_list and str(s_list[0].get("round") or "") == r_round_s else None
-                )
-                round_path = output_dir / "results" / r_season / f"{r_round_s}.json"
-                existing_charts: list[dict[str, str]] = []
-                if round_path.exists():
-                    with contextlib.suppress(Exception):
-                        old_rd = json.loads(round_path.read_text(encoding="utf-8"))
-                        if isinstance(old_rd.get("charts"), list):
-                            existing_charts = old_rd["charts"]
-                has_fia = bool(fia_docs)
-                rd_payload = build_round_archive_payload(
-                    r_season,
-                    int(r_round_s),
-                    r_obj,
-                    q_obj,
-                    s_obj,
-                    updated_at=updated_at,
-                    existing_charts=existing_charts,
-                    has_fia=has_fia,
-                )
-                _write_json_atomic(round_path, rd_payload)
-                rebuild_season_index(r_season, output_dir)
-                rebuild_seasons_manifest(output_dir)
-                written.append(f"results/{r_season}/{r_round_s}.json")
+        rd_written = export_round_archive(
+            output_dir=output_dir,
+            race_data=last_race_data,
+            quali_data=last_quali_data,
+            sprint_data=last_sprint_data,
+            updated_at=updated_at,
+            has_fia=bool(fia_docs),
+        )
+        if rd_written:
+            written.append(rd_written)
 
     cal_payload, next_payload = build_calendar_and_next_exports(
         calendar_data, now, updated_at, season_races=season_races

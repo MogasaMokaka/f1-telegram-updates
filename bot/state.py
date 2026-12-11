@@ -91,6 +91,10 @@ class BotState:
     pending_season_review: dict[str, Any] | None = None
     # Phase 6G: Last-posted canonical summary for channel <-> site/data consistency check
     last_posted_summary: dict[str, Any] = field(default_factory=dict)
+    # Amended-results detection: snapshots of posted results/standings watched for 7 days
+    result_watch: dict[str, dict[str, Any]] = field(default_factory=dict)
+    standings_watch: dict[str, Any] | None = None
+    posted_amendments: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.posted_fia_docs:
@@ -159,6 +163,11 @@ class BotState:
                 else None
             ),
             "last_posted_summary": dict(self.last_posted_summary),
+            "result_watch": {k: dict(v) for k, v in self.result_watch.items()},
+            "standings_watch": (
+                dict(self.standings_watch) if isinstance(self.standings_watch, dict) else None
+            ),
+            "posted_amendments": {k: dict(v) for k, v in self.posted_amendments.items()},
         }
 
     @classmethod
@@ -244,6 +253,21 @@ class BotState:
                 else None
             ),
             last_posted_summary=dict(data.get("last_posted_summary") or {}),
+            result_watch={
+                str(k): dict(v)
+                for k, v in (data.get("result_watch") or {}).items()
+                if isinstance(v, dict)
+            },
+            standings_watch=(
+                dict(data["standings_watch"])
+                if isinstance(data.get("standings_watch"), dict)
+                else None
+            ),
+            posted_amendments={
+                str(k): dict(v)
+                for k, v in (data.get("posted_amendments") or {}).items()
+                if isinstance(v, dict)
+            },
         )
 
 

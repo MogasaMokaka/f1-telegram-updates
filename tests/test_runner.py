@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -394,9 +394,34 @@ def test_keepalive_rule_only_writes_on_monday_once(tmp_path: Path) -> None:
 
     mock_send = MagicMock(return_value=SendResult(ok=True, message_id=1))
 
-    # Wednesday (quiet run) -> should NOT write state.json
     wed = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
     assert should_run_weekly_keepalive(base, wed) is False
+    quiet_kwargs: dict = dict(
+        state_path=state_file,
+        fetch_schedule_fn=lambda _: schedule,
+        fetch_calendar_fn=lambda _: cal_2027,
+        fetch_drivers_fn=lambda _: {},
+        fetch_openf1_car_map_fn=lambda _: {},
+        fetch_youtube_fn=lambda: [],
+        fetch_race_fn=lambda: race,
+        fetch_qualifying_fn=lambda: _sample_qualifying_payload(),
+        fetch_sprint_qualifying_fn=lambda: None,
+        fetch_sprint_fn=lambda: _sample_sprint_payload(),
+        fetch_fia_docs_fn=lambda **_: [],
+        send_plain_fn=mock_send,
+        send_rich_fn=mock_send,
+    )
+    # First Wednesday run inside the 7-day post-race window: one-off seeding of the amended-results
+    # watch for the already-posted R23 race/quali (no Telegram posts) is persisted once.
+    rep_seed = run_poll(now=wed - timedelta(minutes=5), **quiet_kwargs)
+    assert rep_seed.state_written is True
+    assert rep_seed.posts_sent == []
+    assert mock_send.call_count == 0
+    seeded = load_state(state_file)
+    assert seeded is not None
+    assert "2026-R23-race" in seeded.result_watch
+
+    # Wednesday (quiet run) -> should NOT write state.json
     rep_wed = run_poll(
         state_path=state_file,
         now=wed,

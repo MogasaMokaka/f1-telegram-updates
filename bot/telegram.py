@@ -57,6 +57,16 @@ def _load_credentials() -> tuple[str, str]:
     return token, channel_id
 
 
+def _reply_parameters(message_id: int) -> dict[str, Any]:
+    """Reply target that still delivers the post if the original message was deleted."""
+    return {"message_id": message_id, "allow_sending_without_reply": True}
+
+
+def _is_not_modified(error: str | None) -> bool:
+    """Telegram rejects edits whose content is identical; the message is already up to date."""
+    return "message is not modified" in str(error or "").lower()
+
+
 def _parse_telegram_response(response: requests.Response, *, used_rich: bool = False) -> SendResult:
     try:
         data = response.json()
@@ -120,7 +130,7 @@ def send_message(
         "link_preview_options": {"is_disabled": not bool(enable_link_preview)},
     }
     if reply_to_message_id is not None:
-        payload["reply_parameters"] = {"message_id": reply_to_message_id}
+        payload["reply_parameters"] = _reply_parameters(reply_to_message_id)
 
     client = session or _TELEGRAM_SESSION
     try:
@@ -157,7 +167,7 @@ def send_rich_message(
         "disable_notification": bool(disable_notification),
     }
     if reply_to_message_id is not None:
-        payload["reply_parameters"] = {"message_id": reply_to_message_id}
+        payload["reply_parameters"] = _reply_parameters(reply_to_message_id)
 
     client = session or _TELEGRAM_SESSION
     try:
@@ -230,21 +240,32 @@ def edit_rich_message(
         "message_id": message_id,
         "rich_message": {"html": rich_html},
     }
-    try:
-        resp = client.post(url, json=rich_payload, timeout=timeout)
-    except requests.Timeout:
-        return SendResult(
-            ok=False,
-            error=f"editMessageText timed out after {timeout}s — delivery uncertain.",
-            delivery_uncertain=True,
-        )
-    except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
+    import time as _time
 
-    rich_res = _parse_telegram_response(resp, used_rich=True)
-    if rich_res.ok:
-        return SendResult(ok=True, message_id=message_id, used_rich=True)
+    for attempt in range(2):
+        try:
+            resp = client.post(url, json=rich_payload, timeout=timeout)
+        except requests.Timeout:
+            return SendResult(
+                ok=False,
+                error=f"editMessageText timed out after {timeout}s — delivery uncertain.",
+                delivery_uncertain=True,
+            )
+        except requests.RequestException as exc:
+            safe_msg = str(exc).replace(token, "[REDACTED]")
+            return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
+
+        rich_res = _parse_telegram_response(resp, used_rich=True)
+        if rich_res.ok or _is_not_modified(rich_res.error):
+            # Identical content is already displayed: never downgrade it to the <pre> fallback.
+            return SendResult(ok=True, message_id=message_id, used_rich=True)
+        if rich_res.retry_after is None or attempt == 1:
+            break
+        logger.warning(
+            "Telegram 429 on rich editMessageText; sleeping %ss (retry_after).",
+            rich_res.retry_after,
+        )
+        _time.sleep(rich_res.retry_after)
 
     # Fallback: try editing with legacy HTML text
     fb_payload: dict[str, Any] = {
@@ -267,7 +288,7 @@ def edit_rich_message(
         return SendResult(ok=False, error=f"Network error editing message fallback: {safe_msg}")
 
     fb_res = _parse_telegram_response(fb_resp, used_rich=False)
-    if fb_res.ok:
+    if fb_res.ok or _is_not_modified(fb_res.error):
         return SendResult(
             ok=True,
             message_id=message_id,
@@ -364,7 +385,7 @@ def send_document(
     if reply_to_message_id is not None:
         import json as _json
 
-        data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
+        data["reply_parameters"] = _json.dumps(_reply_parameters(reply_to_message_id))
     files = {
         "document": (filename, pdf_bytes, "application/pdf"),
     }
@@ -419,6 +440,8 @@ def edit_message_text(
             return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
 
         res = _parse_telegram_response(resp, used_rich=False)
+        if not res.ok and _is_not_modified(res.error):
+            return SendResult(ok=True, message_id=message_id, used_rich=False)
         if res.ok or res.retry_after is None or attempt == 1:
             return res
         logger.warning(
@@ -481,7 +504,7 @@ def send_media_group(
         "disable_notification": "true" if disable_notification else "false",
     }
     if reply_to_message_id is not None:
-        data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
+        data["reply_parameters"] = _json.dumps(_reply_parameters(reply_to_message_id))
 
     client = session or _TELEGRAM_SESSION
     try:
@@ -587,7 +610,7 @@ def send_photo(
         data["caption"] = caption[:1023]
         data["parse_mode"] = "HTML"
     if reply_to_message_id is not None:
-        data["reply_parameters"] = _json.dumps({"message_id": reply_to_message_id})
+        data["reply_parameters"] = _json.dumps(_reply_parameters(reply_to_message_id))
 
     files = {"photo": (filename, photo_bytes, "image/png")}
     client = session or _TELEGRAM_SESSION

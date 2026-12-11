@@ -46,4 +46,4 @@ jobs:
         run: python -m pytest
 
       - name: Run Cloudflare Worker & Mini App unit tests
-        run: node --test worker/test/commands.test.js worker/test/h2h.test.js
+        run: node --test worker/test/commands.test.js worker/test/h2h.test.js worker/test/scheduler.test.js

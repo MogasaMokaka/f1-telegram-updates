@@ -661,6 +661,17 @@ def fetch_round_sprint(season: int | str, round_num: int | str) -> dict[str, Any
     return _fetch_json(f"{season}/{round_num}/sprint.json", params={"limit": 100})
 
 
+def fetch_round_session(season: int | str, round_num: int | str, kind: str) -> dict[str, Any]:
+    """Fetch one round's ``race``, ``sprint`` or ``qualifying`` classification."""
+    if kind == "race":
+        return fetch_round_results(season, round_num)
+    if kind == "sprint":
+        return fetch_round_sprint(season, round_num)
+    if kind == "qualifying":
+        return fetch_round_qualifying(season, round_num)
+    raise ValueError(f"Unknown session kind: {kind!r}")
+
+
 def fetch_round_driver_standings(season: int | str, round_num: int | str) -> dict[str, Any]:
     """Fetch driver championship standings after a specific season and round."""
     return _fetch_json(f"{season}/{round_num}/driverstandings.json", params={"limit": 100})

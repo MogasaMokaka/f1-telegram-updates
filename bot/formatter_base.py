@@ -134,6 +134,7 @@ QUIET_HOURS_LOUD_EXEMPT_TYPES = {
     "sprint_qualifying_sq1",
     "sprint_qualifying_sq2",
     "sprint_qualifying_sq3",
+    "results_amended",
 }
 
 

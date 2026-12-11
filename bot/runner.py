@@ -10,6 +10,19 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from bot.amendments import (
+    build_result_record,
+    build_standings_record,
+    deserialize_sections,
+    detect_amendments,
+    format_results_amended_post,
+    is_watch_active,
+    merge_sections,
+    prune_result_watch,
+    reply_target_for,
+    result_watch_key,
+    serialize_sections,
+)
 from bot.calendar_diff import (
     diff_calendars,
     format_schedule_change_post,
@@ -19,7 +32,7 @@ from bot.charts import (
     render_championship_progression_chart,
     render_constructors_progression_chart,
 )
-from bot.data_export import DEFAULT_SITE_DATA_DIR
+from bot.data_export import DEFAULT_SITE_DATA_DIR, export_round_archive
 from bot.extras import (
     build_channel_description,
     build_dotd_poll,
@@ -47,6 +60,7 @@ from bot.f1_data import (
     fetch_last_sprint_qualifying_results,
     fetch_last_sprint_results,
     fetch_open_meteo_weather,
+    fetch_round_session,
     fetch_season_calendar,
     fetch_season_drivers,
     fetch_season_schedule,
@@ -279,6 +293,7 @@ def run_poll(
     ]
     | None = None,
     openf1_hook_fn: Callable[..., bool] | None = None,
+    fetch_round_session_fn: Callable[[str, int, str], dict[str, Any] | None] = fetch_round_session,
 ) -> RunReport:
     """Execute one polling pass (or baseline initialization if state.json is missing)."""
     run_started_mono = time.monotonic()
@@ -1249,6 +1264,15 @@ def run_poll(
             except F1DataError as exc:
                 logger.warning("Could not fetch Open-Meteo weather: %s", exc)
 
+    def _watch_result(data: dict[str, Any] | None, kind: str, message_id: int | None) -> None:
+        """Snapshot a just-posted result so amended classifications are detected for 7 days."""
+        nonlocal state_changed
+        rec = build_result_record(data, kind, message_id=message_id, now_utc=now_utc)
+        if rec is None:
+            return
+        state.result_watch[result_watch_key(rec["season"], rec["round"], kind)] = rec
+        state_changed = True
+
     # New Sprint Qualifying result -> 3 split rich posts (SQ1/SQ2 SILENT, SQ3 LOUD + silent sticker)
     if is_newer_round(sq_ref, state.last_sprint_qualifying) and last_sq_data:
         sq_posts = format_qualifying_split_posts(last_sq_data, is_sprint_quali=True)
@@ -1287,6 +1311,7 @@ def run_poll(
             if ok_all and quali_ref is not None:
                 state.last_qualifying = quali_ref
                 state_changed = True
+                _watch_result(last_quali_data, "qualifying", q3_msg_id)
 
                 if use_phase5:
                     q_races = (
@@ -1392,6 +1417,29 @@ def run_poll(
             unpin_fn=unpin_fn,
             send_sticker_fn=send_sticker_fn,
         )
+        if state.pinned_standings_message_id is not None or dry_run:
+            r_season_s = str(round_ref["season"])
+            r_round_i = int(round_ref["round"])
+            src_rec = (
+                state.result_watch.get(
+                    result_watch_key(r_season_s, r_round_i, "sprint" if after_sprint else "race")
+                )
+                or {}
+            )
+            st_rec = build_standings_record(
+                d_standings,
+                c_standings,
+                target_season=r_season_s,
+                target_round=r_round_i,
+                gp_name=str(src_rec.get("gp_name") or gp_name.removesuffix(" Sprint")),
+                watch_until=str(
+                    src_rec.get("watch_until")
+                    or (now_utc + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                ),
+            )
+            if st_rec is not None:
+                state.standings_watch = st_rec
+                state_changed = True
         tf_key = (
             f"{round_ref['season']}-R{round_ref['round']}-{'sprint' if after_sprint else 'race'}"
         )
@@ -1409,6 +1457,7 @@ def run_poll(
         if ok_sp:
             state.last_sprint = sprint_ref
             state_changed = True
+            _watch_result(last_sprint_data, "sprint", sp_msg_id)
             s_races = last_sprint_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
             gp_name = f"{s_races[0].get('raceName', 'Grand Prix')} Sprint" if s_races else "Sprint"
             assert sprint_ref is not None
@@ -1442,6 +1491,7 @@ def run_poll(
             if ok_rc:
                 state.last_race = race_ref
                 state_changed = True
+                _watch_result(last_race_data, "race", rc_msg_id)
                 r_races = last_race_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
                 gp_name = str(r_races[0].get("raceName", "Grand Prix")) if r_races else "Grand Prix"
                 assert race_ref is not None
@@ -1579,6 +1629,225 @@ def run_poll(
                         "total_rounds": total_rounds,
                     }
                     state_changed = True
+
+    # Amended results: compare posted race/sprint/qualifying results + standings with Jolpica's
+    # current data for 7 days after each race (post-race penalties, Right of Review, DSQs, ...).
+    amended_rounds: list[tuple[str, int]] = []
+    last_by_kind: dict[str, dict[str, Any] | None] = {
+        "race": last_race_data,
+        "sprint": last_sprint_data,
+        "qualifying": last_quali_data,
+    }
+    session_cache: dict[tuple[str, int, str], dict[str, Any] | None] = {}
+
+    def _fetch_session_now(season: str, rnd: int, kind: str) -> dict[str, Any] | None:
+        ck = (str(season), int(rnd), kind)
+        if ck in session_cache:
+            return session_cache[ck]
+        data = last_by_kind.get(kind)
+        if _extract_race_ref(data) != {"season": str(season), "round": int(rnd)}:
+            data = None
+            if not _budget_exceeded():
+                try:
+                    data = fetch_round_session_fn(str(season), int(rnd), kind)
+                except F1DataError as exc:
+                    logger.warning("Could not fetch %s R%s %s: %s", season, rnd, kind, exc)
+        session_cache[ck] = data
+        return data
+
+    standings_now: list[tuple[dict[str, Any], dict[str, Any]] | None] = []
+
+    def _current_standings_now() -> tuple[dict[str, Any], dict[str, Any]] | None:
+        if not standings_now:
+            try:
+                standings_now.append(
+                    (fetch_driver_standings_fn(), fetch_constructor_standings_fn())
+                )
+            except F1DataError as exc:
+                logger.warning("Could not fetch standings for amendment check: %s", exc)
+                standings_now.append(None)
+        return standings_now[0]
+
+    # Expired watch records are inert; drop them lazily (persisted with the next real save).
+    prune_result_watch(state.result_watch, now_utc)
+    prune_result_watch(state.posted_amendments, now_utc)
+    if state.standings_watch is not None and prune_result_watch(
+        {"standings": state.standings_watch}, now_utc
+    ):
+        state.standings_watch = None
+
+    if "jolpica" in checked_sources_now and not is_baseline and not _budget_exceeded():
+        # Seed watch records for results posted before amendment tracking existed (no post).
+        seeded_latest: tuple[str, int] | None = None
+        for s_kind, s_ref in (
+            ("race", state.last_race),
+            ("sprint", state.last_sprint),
+            ("qualifying", state.last_qualifying),
+        ):
+            if not s_ref:
+                continue
+            s_data = last_by_kind.get(s_kind)
+            cur_ref = _extract_race_ref(s_data)
+            if cur_ref is None or cur_ref != s_ref:
+                continue
+            wk = result_watch_key(cur_ref["season"], cur_ref["round"], s_kind)
+            if wk in state.result_watch:
+                continue
+            s_rec = build_result_record(s_data, s_kind, message_id=None, now_utc=now_utc)
+            if s_rec is not None and is_watch_active(s_rec, now_utc):
+                state.result_watch[wk] = s_rec
+                state_changed = True
+                if s_kind in ("race", "sprint"):
+                    cand = (str(s_rec["season"]), int(s_rec["round"]))
+                    if seeded_latest is None or cand[1] > seeded_latest[1]:
+                        seeded_latest = cand
+        if (
+            seeded_latest is not None
+            and state.standings_watch is None
+            and state.pinned_standings_message_id is not None
+        ):
+            cur_st = _current_standings_now()
+            seed_src = (
+                state.result_watch.get(result_watch_key(seeded_latest[0], seeded_latest[1], "race"))
+                or state.result_watch.get(
+                    result_watch_key(seeded_latest[0], seeded_latest[1], "sprint")
+                )
+                or {}
+            )
+            if cur_st is not None:
+                seeded_st = build_standings_record(
+                    cur_st[0],
+                    cur_st[1],
+                    target_season=seeded_latest[0],
+                    target_round=seeded_latest[1],
+                    gp_name=str(seed_src.get("gp_name") or "Grand Prix"),
+                    watch_until=str(seed_src.get("watch_until") or ""),
+                )
+                if seeded_st is not None:
+                    state.standings_watch = seeded_st
+                    state_changed = True
+
+        scan = detect_amendments(
+            result_watch=state.result_watch,
+            standings_watch=state.standings_watch,
+            now_utc=now_utc,
+            fetch_session=_fetch_session_now,
+            current_standings=_current_standings_now,
+        )
+        standings_announced = False
+        for (a_season, a_round), ra in sorted(scan.rounds.items()):
+            am_key = f"{a_season}-R{a_round}"
+            prev_am = state.posted_amendments.get(am_key) or {}
+            only_standings = all(sec.kind in ("drivers", "constructors") for sec in ra.sections)
+            prev_mid: int | None = (
+                int(prev_am["message_id"]) if prev_am.get("message_id") is not None else None
+            )
+            prev_at = _parse_iso_utc(str(prev_am.get("posted_at") or ""))[0]
+            merge_into_prev = (
+                only_standings
+                and prev_mid is not None
+                and prev_at is not None
+                and (now_utc - prev_at) <= timedelta(hours=24)
+            )
+            if merge_into_prev:
+                # Standings caught up after an already-announced results amendment: fold the
+                # changes into that same message (silent edit) instead of a second loud post.
+                merged = merge_sections(deserialize_sections(prev_am.get("sections")), ra.sections)
+                m_posts = format_results_amended_post(ra.gp_name, a_season, merged)
+                if not m_posts:
+                    continue
+                m_post = _prefix_post(m_posts[0], message_prefix)
+                if dry_run:
+                    report.posts_sent.append(
+                        f"[DRY-RUN] results_amended [EDIT #{prev_mid}] ({len(m_post.text)} chars)"
+                    )
+                    report.planned_posts.append(m_post)
+                    ok_am = True
+                else:
+                    e_res = edit_rich_fn(
+                        int(prev_mid or 0), m_post.rich_html or m_post.text, m_post.text
+                    )
+                    ok_am = e_res.ok or e_res.delivery_uncertain
+                    report.posts_sent.append(
+                        f"results_amended [EDITED] (message_id={prev_mid})"
+                        if e_res.ok
+                        else f"results_amended [EDIT FAILED: {e_res.error}] (message_id={prev_mid})"
+                    )
+                if ok_am:
+                    state.posted_amendments[am_key] = {
+                        **prev_am,
+                        "sections": serialize_sections(merged),
+                    }
+            else:
+                am_posts = format_results_amended_post(ra.gp_name, a_season, ra.sections)
+                if not am_posts:
+                    continue
+                reply_id = reply_target_for(state.result_watch, a_season, a_round)
+                ok_am, am_mid = _emit_posts_with_id(am_posts, reply_to_message_id=reply_id)
+                if ok_am:
+                    first_rec = next(iter(ra.new_records.values()), None) or {}
+                    state.posted_amendments[am_key] = {
+                        "message_id": am_mid,
+                        "posted_at": now_iso,
+                        "watch_until": str(
+                            first_rec.get("watch_until")
+                            or (state.standings_watch or {}).get("watch_until")
+                            or now_iso
+                        ),
+                        "sections": serialize_sections(ra.sections),
+                    }
+            if not ok_am:
+                # Leave the watch records untouched so the next run retries the announcement.
+                continue
+            state.result_watch.update(ra.new_records)
+            if any(sec.kind in ("drivers", "constructors") for sec in ra.sections):
+                standings_announced = True
+            amended_rounds.append((a_season, a_round))
+            state_changed = True
+            # Cached per-round standings (points progression chart) are stale from this round on
+            season_cache = state.cached_per_round_standings.get(str(a_season))
+            if isinstance(season_cache, dict):
+                for rk in [k for k in season_cache if str(k).isdigit() and int(k) >= a_round]:
+                    season_cache.pop(rk, None)
+
+        if (
+            (scan.standings_changed and standings_announced) or scan.standings_silent_refresh
+        ) and scan.standings_data is not None:
+            st_posts = format_standings_post(scan.standings_data[0], scan.standings_data[1])
+            pinned_id = state.pinned_standings_message_id
+            st_ok = True
+            if st_posts and pinned_id is not None:
+                st_post = apply_quiet_hours(_prefix_post(st_posts[0], message_prefix), now_utc)
+                if dry_run:
+                    report.posts_sent.append(
+                        f"[DRY-RUN] standings [EDIT pinned #{pinned_id}] (amended)"
+                    )
+                    report.planned_posts.append(st_post)
+                else:
+                    st_res = edit_rich_fn(
+                        pinned_id, st_post.rich_html or st_post.text, st_post.text
+                    )
+                    st_ok = st_res.ok or st_res.delivery_uncertain
+                    if st_res.ok:
+                        mode = "RICH" if st_res.used_rich else "FALLBACK"
+                        report.posts_sent.append(
+                            f"standings [EDITED/{mode}] (amended, message_id={pinned_id})"
+                        )
+                    elif st_res.delivery_uncertain:
+                        report.posts_sent.append(
+                            f"standings [EDIT DELIVERY UNCERTAIN] (amended, message_id={pinned_id})"
+                        )
+                    else:
+                        report.errors.append(
+                            f"Failed editing pinned standings after amendment: {st_res.error}"
+                        )
+            if st_ok:
+                state.standings_watch = scan.new_standings_record
+                state_changed = True
+                if scan.standings_silent_refresh and state.last_race:
+                    amended_rounds.append(
+                        (str(state.last_race["season"]), int(state.last_race["round"]))
+                    )
 
     # Phase 6A: Fire scheduled Season Review once next-day 09:00 EAT arrives (LOUD, once/season)
     if state.pending_season_review and not _budget_exceeded():
@@ -2293,6 +2562,26 @@ def run_poll(
                 merged_summary.update(snap_summary)
                 state.last_posted_summary = merged_summary
             if target_export_dir is not None:
+                # Amended rounds that are not the latest race: rewrite their archive files too
+                latest_ref = _extract_race_ref(last_race_data)
+                for a_season, a_round in dict.fromkeys(amended_rounds):
+                    if latest_ref == {"season": a_season, "round": a_round}:
+                        continue
+                    a_race = _fetch_session_now(a_season, a_round, "race")
+                    if _extract_race_ref(a_race) != {"season": a_season, "round": a_round}:
+                        continue
+                    try:
+                        export_round_archive(
+                            output_dir=target_export_dir,
+                            race_data=a_race,
+                            quali_data=_fetch_session_now(a_season, a_round, "qualifying"),
+                            sprint_data=_fetch_session_now(a_season, a_round, "sprint"),
+                            updated_at=now_iso,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Could not re-export amended round %s R%s: %s", a_season, a_round, exc
+                        )
                 try:
                     export_from_snapshot(
                         run_snapshot,

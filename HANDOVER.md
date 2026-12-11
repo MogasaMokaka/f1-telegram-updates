@@ -13,6 +13,7 @@ f1-telegram-updates/
 │   ├── runner.py               # Core polling pass, source gating, quiet hours, step timings, 90s budget
 │   ├── watcher.py              # 60s live session watcher loop + --demo-countdown
 │   ├── f1_data.py              # Jolpica Ergast API, sportstimes/f1 calendar fallback, Open-Meteo weather, circuit lap stats
+│   ├── amendments.py           # Amended-results detection (post-race penalties / Right of Review) for 7 days after each race
 │   ├── fia_documents.py        # fia.com scraper, incident grouping, summons threading, Rich PDF summarizer
 │   ├── openf1.py               # OpenF1 REST client (<= 30 req/min rate limiter)
 │   ├── openf1_hook.py          # Practice results, session recaps + deleted laps, tyre strategy, testing, chart/map builders
@@ -31,7 +32,7 @@ f1-telegram-updates/
 │   ├── wrangler.toml           # Worker config, */5 cron trigger, and public vars (DATA_BASE_URL, BOT_USERNAME, GitHub repo)
 │   ├── src/                    # index.js, commands.js, scheduler.js, data.js (60s edge cache), telegram.js (Rich + HTML fallback)
 │   └── test/                   # Node built-in unit tests (commands.test.js, h2h.test.js, scheduler.test.js)
-├── tests/                      # Pytest suite (73 tests: unit + golden snapshots) + fixtures
+├── tests/                      # Pytest suite (108 tests: unit + golden snapshots + amended results) + fixtures
 ├── pyproject.toml              # Ruff & Mypy configuration
 ├── requirements.txt            # Exact pinned runtime Python packages
 ├── requirements-dev.txt        # Exact pinned dev tools (ruff, mypy, types-requests)
@@ -55,6 +56,7 @@ f1-telegram-updates/
 - **Season & Results:** `active_season`, `last_race`, `last_qualifying`, `last_sprint_qualifying`, `last_sprint`, `calendar_hash`, `calendar_structure_hash`.
 - **Deduplication Lists:** `posted_fia_docs`, `posted_fia_doc_keys`, `posted_youtube_videos`, `posted_previews`, `posted_weather`, `posted_grids`, `posted_recaps`, `posted_title_fights`, `posted_practices`, `posted_session_recaps`, `posted_strategies`, `posted_testing_days`, `posted_charts`, `posted_teammate_battles`.
 - **FIA Identity Dedup Rule:** Every FIA document is deduplicated by canonical identity key `(season, grand_prix_slug, doc_number)` (e.g. `2026|abu-dhabi|doc:65`), falling back to a normalized URL (lowercased, stripping trailing `_` and version suffixes before `.pdf`) when `doc_number` is absent. Seen keys are stored in `posted_fia_doc_keys` (auto-migrated from `posted_fia_docs`) and per-key metadata (`url`, `message_id`, `text_hash`, `updated_at`) in `fia_doc_records`. If a known document reappears under a renamed URL, the new URL is recorded silently; only if the normalized PDF text hash changed does the bot post one silent `🔄 Updated: <title>` reply under the original message instead of re-posting.
+- **Amended Results Rule:** Every posted race, sprint and qualifying classification is snapshotted in `result_watch` (`<season>-R<round>-<kind>` → result `message_id`, `watch_until` = race start + 7 days, per-driver position/points/time) and the pinned standings in `standings_watch`. On every Jolpica-due run within that window the bot compares them with Jolpica's current data (reusing `current/last/*`, per-round endpoints only for older rounds). If anything changed it posts ONE loud `📝 Results amended: <GP>` rich message (only the changed drivers/teams, old → new position/points/time) as a reply to the original result post, edits the pinned standings in place, and re-exports `site/data` (results, standings, stats, round archive). Standings that catch up within 24h are folded into the same message by a silent edit (`posted_amendments`). Results posted before this existed are seeded silently on the first run inside the window.
 - **Live UI State:** `pinned_standings_message_id`, `previous_season_pinned_standings_id`, `session_status_messages`, `fia_summons_threads`, `active_polls`, `last_channel_description`, `description_permission_missing`.
 - **Trackers & Caches:** `penalty_points`, `last_penalty_summary_month`, `cached_per_round_standings`, `cached_active_calendar`, `source_last_checked`, `fia_doc_timestamps`, `fia_doc_records`, `youtube_video_timestamps`.
 - **Health & Keepalive:** `last_run`, `last_weekly_post_date`, `last_countdown_date`, `last_health_post_date`, `health_stats`, `source_status`, `error_alert_timestamps`.
@@ -158,7 +160,9 @@ gh run watch
 
 ## 7. Common Failures & Fixes
 
-- **Telegram `429 Too Many Requests`:** `edit_message_text` automatically sleeps `retry_after` seconds and retries once.
+- **Telegram `429 Too Many Requests`:** `edit_message_text` and `edit_rich_message` automatically sleep `retry_after` seconds and retry once (rich edits no longer drop to the `<pre>` fallback on a 429).
+- **Telegram `message is not modified`:** Treated as a successful edit (content already up to date), never as a failure or a reason to downgrade a rich message.
+- **Reply target deleted:** All replies send `allow_sending_without_reply`, so a reply (e.g. `📝 Results amended`) still posts if the original message was removed.
 - **Telegram Rich Message rejected:** Automatically logs the error and falls back to the 34-char `<pre>` HTML post.
 - **Telegram timeout (`delivery uncertain`):** Intentionally does **not** retry to avoid duplicate channel posts; marks the item seen and logs a warning.
 - **`setChatDescription` permission error:** Logs once, sets `description_permission_missing: true` in `state.json`, and skips future description updates. To re-enable after granting *Change Channel Info*, set `description_permission_missing` to `false` in `state.json`.

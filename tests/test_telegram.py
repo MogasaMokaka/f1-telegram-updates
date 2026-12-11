@@ -93,4 +93,7 @@ def test_send_document_and_reply_message(monkeypatch: pytest.MonkeyPatch) -> Non
     assert reply_res.ok is True
     assert reply_res.message_id == 302
     reply_payload = session.post.call_args_list[1].kwargs["json"]
-    assert reply_payload["reply_parameters"] == {"message_id": 301}
+    assert reply_payload["reply_parameters"] == {
+        "message_id": 301,
+        "allow_sending_without_reply": True,
+    }
