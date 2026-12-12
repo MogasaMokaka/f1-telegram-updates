@@ -7,7 +7,7 @@
     "charts/2026/index.json": "93d7171d73681d76",
     "charts/index.json": "8a54f98054440d0c",
     "charts/seasons.json": "0dfdbc4285a08fd2",
-    "fia.json": "ae80cf951934507a",
+    "fia.json": "1faa55af49c25214",
     "last_race.json": "37f44a4b2a74fba2",
     "live.json": "9f6bbddda3fa53a4",
     "next.json": "de563e4a7b7161b7",
@@ -172,6 +172,6 @@
     "stats/2026.json": "12fa9fa0caa3b979",
     "stats/seasons.json": "1c2d02a6ff21ae44"
   },
-  "updated_at": "2026-12-11T19:05:41Z",
-  "version": "159bdd1ba79025fa"
+  "updated_at": "2026-12-12T09:55:42Z",
+  "version": "e22a57589b475d41"
 }

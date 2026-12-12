@@ -3,6 +3,21 @@
   "grand_prix": "Abu Dhabi Grand Prix",
   "documents": [
     {
+      "title": "Decision - McLaren Right of Review (Document 62)",
+      "grand_prix": "Abu Dhabi Grand Prix",
+      "doc_number": "67",
+      "published": "12.12.26 09:15 CET",
+      "pdf_url": "https://www.fia.com/system/files/documents/doc_67_-_2026_abu_dhai_grand_prix_-_decision_-_mclaren_right_of_review_document_62.pdf",
+      "category": "penalties",
+      "session": "Weekend",
+      "one_line_decision": "1: The petition of review is admissible.",
+      "fields": {
+        "decision": "1: The petition of review is admissible."
+      },
+      "what_it_means": null,
+      "driver_rows": []
+    },
+    {
       "title": "Summons - FIA - Right of Review (Document 62)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "66",
@@ -489,62 +504,8 @@
       "fields": {},
       "what_it_means": null,
       "driver_rows": []
-    },
-    {
-      "title": "Infringement - Qualifying Deleted Lap Times",
-      "grand_prix": "Abu Dhabi Grand Prix",
-      "doc_number": "41",
-      "published": "05.12.26 16:55 CET",
-      "pdf_url": "https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_infringement_-_qualifying_deleted_lap_times.pdf",
-      "category": "penalties",
-      "session": "Qualifying",
-      "one_line_decision": "Deletion of the lap times shown in accordance with Article 12.4.1.e of the FIA International Sporting Code.",
-      "fields": {
-        "session": "Qualifying",
-        "fact": "The F1 Cars below did not use the track at turns 1, 2, 6 and 16. No. Turn Car Driver Competitor Time of Day Lap Time 1 6 18 Lance Stroll Aston Martin Aramco F1 Team 18:02:48 1:29.441 2 1 51 Rafael Camara TGR Haas F1 Team 18:08:22 1:26.864 3 1 12 Kimi Antonelli",
-        "infringement": "Breach of Appendix L Chapter IV Article 2 c) of the FIA International Sporting Code and Article B1.8.6 of the FIA F1 Regulations.",
-        "decision": "Deletion of the lap times shown in accordance with Article 12.4.1.e of the FIA International Sporting Code."
-      },
-      "what_it_means": null,
-      "driver_rows": [
-        [
-          "#18",
-          "Lance Stroll",
-          "—",
-          "—",
-          "1:29.441"
-        ],
-        [
-          "#51",
-          "Rafael Camara",
-          "—",
-          "—",
-          "1:26.864"
-        ],
-        [
-          "#12",
-          "Andrea Kimi Antonelli",
-          "—",
-          "—",
-          "1:24.940"
-        ],
-        [
-          "#27",
-          "Nico Hülkenberg",
-          "—",
-          "—",
-          "1:25.196"
-        ],
-        [
-          "#6",
-          "Isack Hadjar",
-          "—",
-          "—",
-          "1:24.101"
-        ]
-      ]
     }
   ],
-  "updated_at": "2026-12-11T10:45:39Z",
-  "version": "ae80cf951934507a"
+  "updated_at": "2026-12-12T09:55:42Z",
+  "version": "1faa55af49c25214"
 }
