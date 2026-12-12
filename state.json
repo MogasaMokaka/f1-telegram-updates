@@ -134,7 +134,8 @@
     "url:https://www.fia.com/system/files/decision-document/2026_abu_dhabi_grand_prix_-_competition_visa.pdf",
     "2026|abu-dhabi|doc:65",
     "2026|abu-dhabi|doc:66",
-    "2026|abu-dhabi|doc:67"
+    "2026|abu-dhabi|doc:67",
+    "2026|abu-dhai|doc:67"
   ],
   "fia_doc_records": {
     "2026|abu-dhabi|doc:65": {
@@ -172,7 +173,7 @@
   "calendar_hash": "8e13b2379b585ca6ca99f76c6837c8478f10b869cd1d622437a4eedd51c0f432",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-12T09:55:42Z",
+  "last_run": "2026-12-12T14:30:48Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -215,7 +216,8 @@
     "8nMB5cFFooU",
     "60u78SUSP1s",
     "r8I-z77bQzA",
-    "pvYpJd-H7So"
+    "pvYpJd-H7So",
+    "CTqVSvFCos4"
   ],
   "youtube_shorts_cache": {},
   "sent_message_ids": [
@@ -249,7 +251,7 @@
     }
   },
   "health_stats": {
-    "runs": 13,
+    "runs": 14,
     "posts_silent": 11,
     "posts_loud": 1
   },
@@ -262,10 +264,10 @@
   "penalty_points": {},
   "last_penalty_summary_month": null,
   "source_last_checked": {
-    "calendar": "2026-12-12T09:55:42Z",
+    "calendar": "2026-12-12T14:30:48Z",
     "jolpica": "2026-12-12T09:55:42Z",
-    "fia": "2026-12-12T09:55:42Z",
-    "youtube": "2026-12-12T09:55:42Z"
+    "fia": "2026-12-12T14:30:48Z",
+    "youtube": "2026-12-12T14:30:48Z"
   },
   "cached_active_calendar": {
     "season": "2027",
@@ -896,7 +898,8 @@
     "8nMB5cFFooU": "2026-12-11T19:05:41Z",
     "60u78SUSP1s": "2026-12-11T19:05:41Z",
     "r8I-z77bQzA": "2026-12-11T19:05:41Z",
-    "pvYpJd-H7So": "2026-12-11T20:05:42Z"
+    "pvYpJd-H7So": "2026-12-11T20:05:42Z",
+    "CTqVSvFCos4": "2026-12-12T14:30:48Z"
   },
   "posted_season_reviews": [
     "2026"
