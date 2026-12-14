@@ -173,7 +173,7 @@
   "calendar_hash": "8e13b2379b585ca6ca99f76c6837c8478f10b869cd1d622437a4eedd51c0f432",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-14T00:00:39Z",
+  "last_run": "2026-12-14T06:00:52Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -181,7 +181,7 @@
   "posted_grids": [],
   "posted_recaps": [],
   "posted_title_fights": [],
-  "last_countdown_date": null,
+  "last_countdown_date": "2026-12-14",
   "pinned_standings_message_id": 351,
   "previous_season_pinned_standings_id": null,
   "fia_summons_threads": {
@@ -237,7 +237,8 @@
     376,
     377,
     378,
-    379
+    379,
+    380
   ],
   "error_alert_timestamps": {},
   "source_status": {
@@ -255,11 +256,12 @@
     }
   },
   "health_stats": {
-    "runs": 21,
-    "posts_silent": 11,
-    "posts_loud": 1
+    "runs": 0,
+    "posts_loud": 0,
+    "posts_silent": 0,
+    "errors": 0
   },
-  "last_health_post_date": null,
+  "last_health_post_date": "2026-12-14",
   "active_polls": {},
   "posted_charts": [],
   "posted_teammate_battles": [],
@@ -268,10 +270,10 @@
   "penalty_points": {},
   "last_penalty_summary_month": null,
   "source_last_checked": {
-    "calendar": "2026-12-14T00:00:39Z",
-    "jolpica": "2026-12-13T21:20:40Z",
-    "fia": "2026-12-14T00:00:39Z",
-    "youtube": "2026-12-14T00:00:39Z"
+    "calendar": "2026-12-14T06:00:52Z",
+    "jolpica": "2026-12-14T06:00:52Z",
+    "fia": "2026-12-14T06:00:52Z",
+    "youtube": "2026-12-14T06:00:52Z"
   },
   "cached_active_calendar": {
     "season": "2027",
