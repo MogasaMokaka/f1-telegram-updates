@@ -6,7 +6,7 @@
 f1-telegram-updates/
 ├── .github/
 │   ├── dependabot.yml          # Weekly pip & github-actions dependency updates (max 3 PRs)
-│   └── workflows/f1_bot.yml    # workflow_dispatch polling pass + live session watcher + state.json auto-commit + Pages deploy
+│   └── workflows/f1_bot.yml    # workflow_dispatch short polling pass + state.json auto-commit + Pages deploy
 ├── assets/tracks/              # Cached dark-mode circuit maps (<circuit_id>.png)
 ├── bot/
 │   ├── main.py                 # CLI entrypoint (--run, --watch, --dry-run, --simulate, --replay, etc.)
@@ -28,11 +28,11 @@ f1-telegram-updates/
 ├── site/                       # Telegram Mini App dashboard (GitHub Pages: https://mogasamokaka.github.io/f1-telegram-updates/)
 │   ├── index.html, styles.css, app.js
 │   └── data/                   # Auto-exported static JSON feeds (standings, last_race, next, calendar, season_stats)
-├── worker/                     # Cloudflare Worker for @jaqcusf1bot commands + 5-min f1_bot.yml scheduler & heartbeat
-│   ├── wrangler.toml           # Worker config, */5 cron trigger, and public vars (DATA_BASE_URL, BOT_USERNAME, GitHub repo)
-│   ├── src/                    # index.js, commands.js, scheduler.js, data.js (60s edge cache), telegram.js (Rich + HTML fallback)
-│   └── test/                   # Node built-in unit tests (commands.test.js, h2h.test.js, scheduler.test.js)
-├── tests/                      # Pytest suite (108 tests: unit + golden snapshots + amended results) + fixtures
+├── worker/                     # Cloudflare Worker for @jaqcusf1bot commands, 5-min scheduler, heartbeat & 60s LiveWatcherDO
+│   ├── wrangler.toml           # Worker config, */5 cron trigger, ALERTS_KV, SQLite LiveWatcherDO migration, public vars
+│   ├── src/                    # index.js, commands.js, scheduler.js, live_watcher.js, data.js, telegram.js
+│   └── test/                   # Node built-in unit tests (commands.test.js, h2h.test.js, scheduler.test.js, live_watcher.test.js)
+├── tests/                      # Pytest suite (110 tests: unit + golden snapshots + amended results + UI) + fixtures
 ├── pyproject.toml              # Ruff & Mypy configuration
 ├── requirements.txt            # Exact pinned runtime Python packages
 ├── requirements-dev.txt        # Exact pinned dev tools (ruff, mypy, types-requests)
@@ -123,8 +123,8 @@ $env:RUN_LIVE_GOLDEN="1"; .venv\Scripts\python.exe -m pytest tests/test_golden.p
 # Deep-link a specific archived race in the Mini App:
 # https://t.me/jaqcusf1bot/dashboard?startapp=race-2026-23&mode=fullscreen
 
-# Cloudflare Worker (@jaqcusf1bot commands + 5-min scheduler) — tests, deploy, secrets, live logs
-node --test worker/test/commands.test.js worker/test/h2h.test.js worker/test/scheduler.test.js
+# Cloudflare Worker (@jaqcusf1bot commands + 5-min scheduler + LiveWatcherDO) — tests, deploy, secrets, live logs
+node --test worker/test/commands.test.js worker/test/h2h.test.js worker/test/scheduler.test.js worker/test/live_watcher.test.js
 cd worker; npx wrangler deploy
 cd worker; npx wrangler secret put TELEGRAM_BOT_TOKEN
 cd worker; npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
@@ -137,7 +137,9 @@ cd worker; npx wrangler tail
 ## 6. Scheduling, Token Renewal, Pausing & Resuming Automation
 
 Scheduling is driven by the **Cloudflare Worker cron** (`f1-telegram-bot-worker`, `*/5 * * * *`), which replaces GitHub's unreliable `on.schedule` cron:
-- Every 5 minutes, `scheduled()` in `worker/src/scheduler.js` checks active `f1_bot.yml` runs (`in_progress`/`queued`). If one is active (e.g., the live session watcher), it skips; otherwise it dispatches `f1_bot.yml` on `master` (expecting HTTP `204`, up to 3 retries with exponential backoff).
+- Every 5 minutes, `scheduled()` in `worker/src/scheduler.js` checks active `f1_bot.yml` runs (`in_progress`/`queued`). If one is active, it skips; otherwise it dispatches `f1_bot.yml` on `master` (expecting HTTP `204`, up to 3 retries with exponential backoff). It also calls `ensureLiveWatcherArmed()` so the `LiveWatcherDO` alarm stays armed without adding any extra cron slot.
+- **60s Live Watcher (Durable Object):** `LiveWatcherDO` (`worker/src/live_watcher.js`, SQLite-backed free tier) runs an alarm every 60 s ONLY from 75 min before a session until end + 15 min tail, and sleeps otherwise (up to 7 days, reconciled by the 5-min cron). It handles pinned countdown/LIVE/finished edits, live channel description, and incremental OpenF1 `race_control`, `pit`, and `position` (lead change) alerts with `date>` filtering and persistent dedup. At session end it dispatches the short `f1_bot.yml` job (`timeout-minutes: 15`, no `--watch`) for heavy post-session work (charts, telemetry, strategy, results/standings, FIA PDFs, YouTube highlights).
+- **Inspecting Live Watcher status:** `GET /live/status` with `X-Dispatch-Secret` header.
 - **Heartbeat monitor:** If no `f1_bot.yml` run has succeeded in the last 20 minutes (and none is active), the Worker posts a silent `🛠 Bot status: no successful run for N min` alert to the channel, rate-limited to max once per hour via `ALERTS_KV` (`heartbeat:last_alert_at`). Only the cron tick runs it automatically; `POST /dispatch` runs it only with `?force_heartbeat=1`, and the 1-hour cooldown applies to forced tests too — call `?reset_heartbeat=1` first to re-test (and never test within a minute of a cron tick, since KV writes take up to ~60 s to reach other locations). The cooldown slot is claimed in KV before sending and released if the send fails.
 - **Renewing `GITHUB_TOKEN`:** Create a new fine-grained PAT on GitHub scoped to `MogasaMokaka/f1-telegram-updates` with **Actions: Read and write**, then run:
   ```powershell

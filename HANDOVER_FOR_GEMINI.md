@@ -18,8 +18,8 @@ There are no dedicated servers to manage — everything runs on free serverless/
 
 | Piece | Tech & Location | Role |
 |---|---|---|
-| **Polling bot & watcher** | Python 3.12 (`bot/`), runs on **GitHub Actions** (`.github/workflows/f1_bot.yml`) | Fetches data, posts to the Telegram channel, commits `state.json` + `site/data/` back to `master`. Stays alive as a 60s live watcher near sessions (up to 5.5 hours inside GitHub's 6h limit). |
-| **Cron & interactive bot** | JavaScript **Cloudflare Worker** (`worker/`, named `f1-telegram-bot-worker`) | Fires every 5 minutes (`*/5 * * * *`) to trigger `f1_bot.yml` (replaces GitHub's unreliable cron). Skips if a run is already active. Also serves `@jaqcusf1bot` webhook commands, Mini App share/alerts APIs, and a 20-minute **heartbeat** alert (max 1/hour via KV). |
+| **Heavy jobs & post-session** | Python 3.12 (`bot/`), runs on **GitHub Actions** (`.github/workflows/f1_bot.yml`) | Short polling jobs (`timeout-minutes: 15`, no `--watch`): charts, telemetry, strategy, results/standings, FIA PDFs, YouTube highlights, `site/data/` export, and `state.json` commits back to `master`. |
+| **Cron, live watcher & bot** | JavaScript **Cloudflare Worker** (`worker/`, named `f1-telegram-bot-worker`) | Keeps the single `*/5 * * * *` cron trigger (no extra cron slots) to dispatch `f1_bot.yml` and run the 20-min **heartbeat**. Also hosts **`LiveWatcherDO`** (free SQLite-backed Durable Object alarm): runs every 60 s from 75 min before a session until end + 15 min tail (countdowns, LIVE status, race control, pits, lead changes), sleeps between sessions, and dispatches `f1_bot.yml` at session end. Also serves `@jaqcusf1bot` webhook commands and Mini App APIs. |
 | **Mini App dashboard** | Static HTML/CSS/JS (`site/`), hosted on **GitHub Pages** (`https://mogasamokaka.github.io/f1-telegram-updates/`) | Reads pre-exported JSON files and PNG charts from `site/data/`. Deployed by `pages.yml` on `site/**` pushes and by `f1_bot.yml` when `site/data/` changes. |
 | **Persistent state** | `state.json` in repo + Cloudflare KV (`ALERTS_KV`) | `state.json` tracks posted items, dedup keys, result/standings watches, and health. `ALERTS_KV` stores alert opt-ins and heartbeat cooldown timestamps. |
 | **Telegram** | Bot `@jaqcusf1bot` + target channel (ID kept in secrets only) | Delivers Rich Messages with automatic plain-HTML/`<pre>` fallback, PDFs, charts, polls, pins, and live channel description updates. |
@@ -38,7 +38,7 @@ There are no dedicated servers to manage — everything runs on free serverless/
 
 - **`README.md`** — Post schedule, loud/silent rules, quiet hours, and live watcher overview.
 - **`HANDOVER.md`** — Technical map: full file tree, API limits, `state.json` fields, CLI commands, Worker deploy/pause steps, and troubleshooting.
-- **`tests/REGRESSIONS.md`** — Regression ledger mapping **24 fixed bugs** to exact automated tests. CI enforces it (`tests/test_regressions_ledger.py` fails if a guarding test is renamed or removed).
+- **`tests/REGRESSIONS.md`** — Regression ledger mapping **25 fixed bugs** to exact automated tests. CI enforces it (`tests/test_regressions_ledger.py` fails if a guarding test is renamed or removed).
 - **CI checks (`.github/workflows/tests.yml`)** — Runs on PRs and pushes to `master` (ignoring `state.json` commits): `ruff check`, `ruff format --check`, `mypy bot`, `pytest` (**110 tests**, including Playwright Mini App UI tests), and `node --test` for Worker/Mini App tests.
 - **Core data rules enforced in code/tests:**
   - *Strict per-season isolation:* Never fall back from season `X` to `X-1` for standings, stats, charts, or FIA `car_map` driver names.
@@ -61,7 +61,6 @@ There are no dedicated servers to manage — everything runs on free serverless/
 - **`GITHUB_TOKEN` PAT expiry:** The Worker's fine-grained GitHub PAT must be renewed periodically via `wrangler secret put GITHUB_TOKEN` or scheduled dispatches stop (the heartbeat alert should flag this within 20 minutes).
 - **Cloudflare KV propagation:** KV writes take up to ~60s to propagate globally; avoid testing heartbeat endpoints right next to a 5-minute cron tick.
 - **External API flakiness:** OpenF1 data can be delayed (bot retries up to 6h post-session); FIA occasionally times out (falls back to direct championship URL); Telegram rate-limits (`429`) are retried once automatically.
-- **Stale count note:** `HANDOVER.md` currently mentions 108 pytest tests; the suite has grown to 110 tests.
 
 ## 6. How I Work With You
 

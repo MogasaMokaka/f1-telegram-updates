@@ -13,7 +13,7 @@ permissions:
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 15
     outputs:
       site_changed: ${{ steps.commit.outputs.site_changed }}
     steps:
@@ -38,12 +38,12 @@ jobs:
         id: pre_poll
         run: echo "before_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Run F1 polling pass (with session watcher)
+      - name: Run F1 polling pass (short job; 60s live loop runs on Cloudflare Worker DO)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           ENABLE_STICKERS: ${{ vars.ENABLE_STICKERS }}
-        run: python -m bot.main --run --watch --auto-git-push
+        run: python -m bot.main --run
 
       - name: Commit state.json and site/data if changed
         id: commit

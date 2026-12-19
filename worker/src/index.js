@@ -9,8 +9,11 @@
 
 import { validateTelegramInitData } from "./auth.js";
 import { handleCommand, parseCommand } from "./commands.js";
+import { ensureLiveWatcherArmed, LiveWatcherDO } from "./live_watcher.js";
 import { resetHeartbeatCooldown, runScheduledTick } from "./scheduler.js";
 import { sendRichOrHtml } from "./telegram.js";
+
+export { LiveWatcherDO };
 
 export const RATE_LIMIT_MAX_REQUESTS = 20;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -288,6 +291,30 @@ async function handleManualDispatch(
   }
 }
 
+async function handleLiveStatus(request, env) {
+  const expectedSecret = env?.DISPATCH_SECRET;
+  if (!expectedSecret) {
+    return jsonResponse({ ok: false, error: "Server misconfigured" }, 500);
+  }
+  const providedSecret = request.headers.get("X-Dispatch-Secret") || "";
+  if (!providedSecret || !timingSafeEqualStr(providedSecret, expectedSecret)) {
+    return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
+  }
+  if (!env?.LIVE_WATCHER) {
+    return jsonResponse({ ok: false, error: "LIVE_WATCHER binding not configured" }, 503);
+  }
+  const id = env.LIVE_WATCHER.idFromName("global");
+  const stub = env.LIVE_WATCHER.get(id);
+  const url = new URL(request.url);
+  const isTick = request.method === "POST" && url.searchParams.get("tick") === "1";
+  const res = await stub.fetch(
+    isTick ? "https://live-watcher/tick" : "https://live-watcher/status",
+    { method: isTick ? "POST" : "GET" }
+  );
+  const data = await res.json().catch(() => ({ ok: false, error: "Invalid DO response" }));
+  return jsonResponse(data, res.status);
+}
+
 /**
  * Core request router (injectable fetchImpl & nowMs for unit tests).
  */
@@ -299,6 +326,9 @@ export async function handleWebhookRequest(
   const url = new URL(request.url);
   if (url.pathname === "/dispatch") {
     return handleManualDispatch(request, env, { fetchImpl, sleepImpl, nowMs });
+  }
+  if (url.pathname === "/live/status") {
+    return handleLiveStatus(request, env);
   }
   if (url.pathname === "/api/share") {
     return handleApiShare(request, env, { fetchImpl, nowMs });
@@ -381,7 +411,10 @@ export default {
     const scheduledAt = new Date(controller.scheduledTime || Date.now()).toISOString();
     console.log(`[cron] Fired cron="${controller.cron}" scheduledTime=${scheduledAt}`);
     ctx.waitUntil(
-      runScheduledTick(env, { source: "cron" }).catch((err) => {
+      Promise.all([
+        runScheduledTick(env, { source: "cron" }),
+        ensureLiveWatcherArmed(env),
+      ]).catch((err) => {
         console.error(`[cron] Scheduled tick failed: ${err instanceof Error ? err.message : err}`);
         throw err;
       })

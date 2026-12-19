@@ -23,6 +23,14 @@ GITHUB_REF = "master"
 binding = "ALERTS_KV"
 id = "c3cafa9baa09475096c56f4d0aa43dba"
 
+[[durable_objects.bindings]]
+name = "LIVE_WATCHER"
+class_name = "LiveWatcherDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveWatcherDO"]
+
 # Secrets (set via `npx wrangler secret put <NAME>`, never committed):
 # - TELEGRAM_BOT_TOKEN
 # - TELEGRAM_WEBHOOK_SECRET

@@ -6,5 +6,6 @@ state_replay.json
 .run_cache.json
 worker/node_modules/
 worker/.wrangler/
+.wrangler/
 
 debug.log
