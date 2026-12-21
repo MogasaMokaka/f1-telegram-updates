@@ -9,3 +9,4 @@ worker/.wrangler/
 .wrangler/
 
 debug.log
+.heartbeat/

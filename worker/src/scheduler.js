@@ -18,6 +18,58 @@ export const BASE_BACKOFF_MS = 1000;
 export const HEARTBEAT_STALE_MINUTES = 20;
 export const HEARTBEAT_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour
 export const HEARTBEAT_KV_KEY = "heartbeat:last_alert_at";
+// Second watchdog (Phase 3): one KV write per cron tick, read by GET /health and heartbeat.yml.
+export const HEALTH_KV_KEY = "health:tick";
+export const PAUSE_KV_KEY = "control:paused";
+export const TICK_STALE_MINUTES = 20;
+export const DISPATCH_STALE_MINUTES = 30;
+
+/** A short, secret-free description of an error (GitHub bodies are cut to their message). */
+export function shortError(err) {
+  const raw = err instanceof Error ? err.message : String(err || "");
+  const status = /HTTP (\d{3})/.exec(raw)?.[1];
+  let msg = "";
+  const json = raw.indexOf("{");
+  if (json >= 0) {
+    try {
+      msg = String(JSON.parse(raw.slice(json)).message || "");
+    } catch {
+      msg = "";
+    }
+  }
+  if (!msg) msg = raw.replace(/\{.*$/s, "").replace(/Bearer\s+\S+/gi, "Bearer ***");
+  return `${status ? `HTTP ${status} ` : ""}${msg}`.trim().slice(0, 120);
+}
+
+export async function readHealth(env) {
+  const kv = env?.ALERTS_KV;
+  if (!kv) return {};
+  try {
+    const raw = await kv.get(HEALTH_KV_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function readPaused(env) {
+  const kv = env?.ALERTS_KV;
+  if (!kv) return null;
+  try {
+    const raw = await kv.get(PAUSE_KV_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The dispatch path is failing when the newest dispatch result is an error. */
+export function dispatchFailing(health) {
+  if (!health?.lastDispatchErrorAt) return false;
+  const errMs = Date.parse(health.lastDispatchErrorAt);
+  const okMs = health.lastDispatchOkAt ? Date.parse(health.lastDispatchOkAt) : 0;
+  return errMs > okMs;
+}
 
 const ACTIVE_RUN_STATUSES = new Set([
   "in_progress",
@@ -318,7 +370,35 @@ export async function runScheduledTick(
     nowMs = Date.now(),
   } = {}
 ) {
-  const runs = await fetchWorkflowRuns(env, { fetchImpl, query: "per_page=20" });
+  const isCron = source === "cron";
+  const prevHealth = isCron ? await readHealth(env) : {};
+  const paused = await readPaused(env);
+  const nowIso = new Date(nowMs).toISOString();
+  const health = { ...prevHealth, lastTickAt: nowIso, paused: Boolean(paused) };
+  const saveHealth = async () => {
+    if (!isCron || !env?.ALERTS_KV) return;
+    try {
+      await env.ALERTS_KV.put(HEALTH_KV_KEY, JSON.stringify(health));
+    } catch (err) {
+      console.error(`[health] KV write failed: ${err instanceof Error ? err.message : err}`);
+    }
+  };
+
+  // Paused by the owner (/pause): no dispatch and no heartbeat alert; the tick is still recorded.
+  if (paused && !dryRun) {
+    await saveHealth();
+    return { ok: true, source, skipped: true, reason: "paused", dispatched: false, heartbeat: { checked: false, reason: "paused", alerted: false } };
+  }
+
+  let runs;
+  try {
+    runs = await fetchWorkflowRuns(env, { fetchImpl, query: "per_page=20" });
+  } catch (err) {
+    health.lastDispatchErrorAt = nowIso;
+    health.lastDispatchError = shortError(err);
+    await saveHealth();
+    throw err;
+  }
 
   const activeRun = runs.find((r) => r && ACTIVE_RUN_STATUSES.has(r.status)) || null;
   const hasActiveRun = Boolean(activeRun);
@@ -327,16 +407,23 @@ export async function runScheduledTick(
   // overlapping a cron tick would otherwise be a second alerter racing the same KV key.
   const heartbeat =
     source === "cron" || forceHeartbeat
-      ? await checkHeartbeat(env, runs, {
-          hasActiveRun,
-          force: forceHeartbeat,
-          dryRun,
-          fetchImpl,
-          nowMs,
-        })
+      ? dispatchFailing(prevHealth) && !forceHeartbeat
+        ? // The dispatch path itself is broken: heartbeat.yml owns that alert, so the
+          // two watchdogs never report the same problem.
+          { checked: false, reason: "dispatch_failing_owned_by_heartbeat_yml", alerted: false }
+        : await checkHeartbeat(env, runs, {
+            hasActiveRun,
+            force: forceHeartbeat,
+            dryRun,
+            fetchImpl,
+            nowMs,
+          })
       : { checked: false, reason: "manual_without_force", alerted: false };
 
   if (hasActiveRun) {
+    // GitHub answered with a running job: the dispatch path works.
+    health.lastDispatchOkAt = nowIso;
+    await saveHealth();
     console.log(
       `[scheduler] Skipping dispatch (source=${source}): run #${activeRun.id} is ${activeRun.status}`
     );
@@ -356,6 +443,7 @@ export async function runScheduledTick(
   }
 
   if (skipDispatch || dryRun) {
+    await saveHealth();
     return {
       ok: true,
       source,
@@ -367,12 +455,22 @@ export async function runScheduledTick(
     };
   }
 
-  const dispatchResult = await dispatchWorkflow(env, {
-    source,
-    fetchImpl,
-    sleepImpl,
-    nowMs,
-  });
+  let dispatchResult;
+  try {
+    dispatchResult = await dispatchWorkflow(env, {
+      source,
+      fetchImpl,
+      sleepImpl,
+      nowMs,
+    });
+  } catch (err) {
+    health.lastDispatchErrorAt = nowIso;
+    health.lastDispatchError = shortError(err);
+    await saveHealth();
+    throw err;
+  }
+  health.lastDispatchOkAt = nowIso;
+  await saveHealth();
 
   return {
     ok: true,

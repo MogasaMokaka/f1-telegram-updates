@@ -906,6 +906,24 @@ export class LiveWatcherDO {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/alarm") {
+      // Read-only (GET /health, /status command): never runs a tick.
+      const alarmMs = await this.state.storage.getAlarm();
+      const last = (await this.state.storage.get("lastStatus")) || {};
+      const ws = (await this.state.storage.get("watcherState")) || {};
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          nextAlarmMs: alarmMs ?? null,
+          mode: last.mode || null,
+          lastTickAt: last.lastTickAt || null,
+          activeSession: last.activeSession || null,
+          nextSession: last.nextSession || null,
+          delivery: outboxCounts(ws.delivery),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
+      );
+    }
     if (url.pathname === "/status") {
       let status = await this.state.storage.get("lastStatus");
       if (!status || !status.nextAlarmMs || status.nextAlarmMs < Date.now() - 5 * 60_000) {

@@ -10,7 +10,15 @@
 import { validateTelegramInitData } from "./auth.js";
 import { handleCommand, parseCommand } from "./commands.js";
 import { ensureLiveWatcherArmed, LiveWatcherDO } from "./live_watcher.js";
-import { resetHeartbeatCooldown, runScheduledTick } from "./scheduler.js";
+import {
+  DISPATCH_STALE_MINUTES,
+  dispatchFailing,
+  HEARTBEAT_KV_KEY,
+  readHealth,
+  resetHeartbeatCooldown,
+  runScheduledTick,
+  TICK_STALE_MINUTES,
+} from "./scheduler.js";
 import { sendRichOrHtml } from "./telegram.js";
 
 export { LiveWatcherDO };
@@ -315,6 +323,78 @@ async function handleLiveStatus(request, env) {
   return jsonResponse(data, res.status);
 }
 
+/** Live watcher alarm/mode, read without running a tick. */
+export async function liveWatcherInfo(env) {
+  if (!env?.LIVE_WATCHER) return null;
+  try {
+    const stub = env.LIVE_WATCHER.get(env.LIVE_WATCHER.idFromName("global"));
+    const res = await stub.fetch("https://live-watcher/alarm", { method: "GET" });
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build the public health report: times and ok/false only, never secrets or IDs.
+ */
+export async function buildHealth(env, nowMs = Date.now()) {
+  const h = await readHealth(env);
+  const ageMin = (iso) => (iso ? Math.floor((nowMs - Date.parse(iso)) / 60_000) : null);
+  const tickAge = ageMin(h.lastTickAt);
+  const okAge = ageMin(h.lastDispatchOkAt);
+  const live = await liveWatcherInfo(env);
+  let workerAlertAt = null;
+  try {
+    const raw = env?.ALERTS_KV ? await env.ALERTS_KV.get(HEARTBEAT_KV_KEY) : null;
+    workerAlertAt = raw && Number.isFinite(Number(raw)) ? new Date(Number(raw)).toISOString() : null;
+  } catch {
+    workerAlertAt = null;
+  }
+  const tickOk = tickAge !== null && tickAge < TICK_STALE_MINUTES;
+  const dispatchOk = Boolean(h.paused) || (!dispatchFailing(h) && okAge !== null && okAge < DISPATCH_STALE_MINUTES);
+  const liveOk = Boolean(live?.ok) && live.nextAlarmMs != null && live.nextAlarmMs > nowMs - 5 * 60_000;
+  return {
+    ok: tickOk && dispatchOk && liveOk,
+    now: new Date(nowMs).toISOString(),
+    paused: Boolean(h.paused),
+    cron: { ok: tickOk, lastTickAt: h.lastTickAt || null, ageMin: tickAge },
+    dispatch: {
+      ok: dispatchOk,
+      lastOkAt: h.lastDispatchOkAt || null,
+      ageMin: okAge,
+      lastErrorAt: h.lastDispatchErrorAt || null,
+      lastError: dispatchFailing(h) ? h.lastDispatchError || "error" : null,
+    },
+    liveWatcher: {
+      ok: liveOk,
+      mode: live?.mode || null,
+      nextAlarmAt: live?.nextAlarmMs != null ? new Date(live.nextAlarmMs).toISOString() : null,
+      lastTickAt: live?.lastTickAt || null,
+      delivery: live?.delivery || null,
+    },
+    workerWatchdogAlertAt: workerAlertAt,
+  };
+}
+
+async function handleHealth(request, env, nowMs) {
+  if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
+  // Cached for 60 s at the edge so a public URL cannot burn the free KV/DO quotas.
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request("https://health.cache/f1-health");
+  if (cache) {
+    const hit = await cache.match(cacheKey).catch(() => null);
+    if (hit) return hit;
+  }
+  const body = await buildHealth(env, nowMs);
+  const res = new Response(JSON.stringify(body), {
+    status: body.ok ? 200 : 503,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "max-age=60" },
+  });
+  if (cache) await cache.put(cacheKey, res.clone()).catch(() => {});
+  return res;
+}
+
 /**
  * Core request router (injectable fetchImpl & nowMs for unit tests).
  */
@@ -324,6 +404,9 @@ export async function handleWebhookRequest(
   { fetchImpl = fetch, sleepImpl, nowMs = Date.now() } = {}
 ) {
   const url = new URL(request.url);
+  if (url.pathname === "/health") {
+    return handleHealth(request, env, nowMs);
+  }
   if (url.pathname === "/dispatch") {
     return handleManualDispatch(request, env, { fetchImpl, sleepImpl, nowMs });
   }
