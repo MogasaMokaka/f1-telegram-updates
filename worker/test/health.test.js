@@ -31,7 +31,7 @@ function liveStub(nextAlarmMs, mode = "sleeping") {
     get: () => ({
       fetch: async (url) => {
         assert.ok(String(url).endsWith("/alarm"), "health never runs a tick");
-        return new Response(JSON.stringify({ ok: true, nextAlarmMs, mode, lastTickAt: null, delivery: { checking: 0, unclear: 0, queued: 0 } }));
+        return new Response(JSON.stringify({ ok: true, nextAlarmMs, mode, lastTickAt: null, nextSession: { gpName: "Pre-Season Testing Day 1 (Sakhir)", sessionKey: "fp1", startIso: "2027-02-24T07:00:00.000Z" }, delivery: { checking: 0, unclear: 0, queued: 0 } }));
       },
     }),
   };
@@ -110,6 +110,7 @@ test("GET /health: times and ok flags only, no secrets; stale tick = 503", async
   assert.equal(body.ok, true);
   assert.equal(body.cron.ageMin, 2);
   assert.equal(body.liveWatcher.ok, true);
+  assert.deepEqual(body.liveWatcher.nextSession, { name: "Pre-Season Testing Day 1 (Sakhir) fp1", startAt: "2027-02-24T07:00:00.000Z" });
   const raw = JSON.stringify(body);
   for (const secret of ["gh-secret-token", "-100", "tg"]) assert.ok(!raw.includes(`"${secret}"`), secret);
 

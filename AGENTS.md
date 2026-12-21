@@ -9,6 +9,7 @@ These rules apply to every coding agent (Claude, Gemini, Codex, ...). `HANDOVER.
 - Before every commit run all checks and fix every failure:
   `ruff check`, `ruff format --check`, `mypy bot`, `pytest`, `cd worker && npm test` (runs ALL `worker/test/*.test.js`).
 - Commit each logical step separately with a clear message. Automated `state.json` commits stay `[skip ci]`.
+  Never push a `[skip ci]` commit as the newest commit on top of code or `site/` changes: GitHub then skips every workflow for that push (tests AND the Pages deploy). Push the change first, or run `gh workflow run pages.yml`.
 - Every bug fix gets a row in `tests/REGRESSIONS.md` naming its guarding test (CI fails if that test is renamed or removed).
 - **Deploy the Worker only with `cd worker && npm run deploy`.** It runs every test first and refuses to deploy when one fails. Never run `wrangler deploy` directly. No deploys while a session is live.
 - 100% free: no paid plans. Workers Free: 10 ms CPU, 50 subrequests per run (the live watcher keeps 40), KV 1,000 writes/day: never write KV per button tap or per live tick (the cron writes one health record per 5-min tick).

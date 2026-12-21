@@ -373,6 +373,7 @@ export async function buildHealth(env, nowMs = Date.now()) {
       mode: live?.mode || null,
       nextAlarmAt: live?.nextAlarmMs != null ? new Date(live.nextAlarmMs).toISOString() : null,
       lastTickAt: live?.lastTickAt || null,
+      nextSession: live?.nextSession ? { name: `${live.nextSession.gpName} ${live.nextSession.sessionKey}`, startAt: live.nextSession.startIso } : null,
       delivery: live?.delivery || null,
     },
     workerWatchdogAlertAt: workerAlertAt,
