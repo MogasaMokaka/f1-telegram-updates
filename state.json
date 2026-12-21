@@ -173,7 +173,7 @@
   "calendar_hash": "8e13b2379b585ca6ca99f76c6837c8478f10b869cd1d622437a4eedd51c0f432",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-21T06:01:02Z",
+  "last_run": "2026-12-21T21:00:43Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -277,7 +277,7 @@
     }
   },
   "health_stats": {
-    "runs": 0,
+    "runs": 1,
     "posts_loud": 0,
     "posts_silent": 0,
     "errors": 0
@@ -286,15 +286,15 @@
   "active_polls": {},
   "posted_charts": [],
   "posted_teammate_battles": [],
-  "last_channel_description": "\ud83c\udfce F1 Updates \u00b7 Next: Bahrain GP (Sprint) in 81d \u00b7 Leader: ANT 442 pts",
+  "last_channel_description": "\ud83c\udfce F1 Updates \u00b7 Next: Bahrain GP (Sprint) in 80d \u00b7 Leader: ANT 442 pts",
   "description_permission_missing": false,
   "penalty_points": {},
   "last_penalty_summary_month": null,
   "source_last_checked": {
-    "calendar": "2026-12-21T06:01:02Z",
-    "jolpica": "2026-12-21T06:01:02Z",
-    "fia": "2026-12-21T06:01:02Z",
-    "youtube": "2026-12-21T06:01:02Z"
+    "calendar": "2026-12-21T21:00:43Z",
+    "jolpica": "2026-12-21T21:00:43Z",
+    "fia": "2026-12-21T21:00:43Z",
+    "youtube": "2026-12-21T21:00:43Z"
   },
   "cached_active_calendar": {
     "season": "2027",
@@ -985,5 +985,7 @@
   },
   "result_watch": {},
   "standings_watch": null,
-  "posted_amendments": {}
+  "posted_amendments": {},
+  "pending_posts": [],
+  "telegram_outage": {}
 }
