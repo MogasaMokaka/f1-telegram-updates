@@ -10,11 +10,19 @@
       "pdf_url": "https://www.fia.com/system/files/documents/doc_67_-_2026_abu_dhai_grand_prix_-_decision_-_mclaren_right_of_review_document_62.pdf",
       "category": "penalties",
       "session": "Weekend",
-      "one_line_decision": "1: The petition of review is admissible.",
+      "one_line_decision": "Petition rejected - Norris's 5s penalty stands, Red Bull keeps P3 in the constructors'",
       "fields": {
-        "decision": "1: The petition of review is admissible."
+        "rulings": [
+          "Ruling 1: Petition admissible (only for sporting fairness, Art 14.4.2 time-zone wording unclear, no precedent). Can be appealed.",
+          "Ruling 2: Petition rejected on the merits: the 360° onboard footage is new and relevant but not significant, and it was available before the original decision; all four criteria must be met. Document 62 stands. Not appealable (Art 14.3)."
+        ],
+        "decision": "Petition rejected on the merits: the 360° onboard footage is new and relevant but not significant, and it was available before the original decision; all four criteria must be met. Document 62 stands. Not appealable (Art 14.3).",
+        "subject": "Car 1 (Lando Norris)",
+        "petitioner": "McLaren",
+        "opponent": "Red Bull",
+        "driver": "Lando Norris"
       },
-      "what_it_means": null,
+      "what_it_means": "Petition rejected - Norris's 5s penalty stands, Red Bull keeps P3 in the constructors'",
       "driver_rows": []
     },
     {
@@ -506,6 +514,6 @@
       "driver_rows": []
     }
   ],
-  "updated_at": "2026-12-12T09:55:42Z",
-  "version": "1faa55af49c25214"
+  "updated_at": "2026-12-21T09:39:10Z",
+  "version": "9bdfd8253d35e5c3"
 }

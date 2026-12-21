@@ -805,3 +805,112 @@ def test_grouped_summons_different_summaries_keep_summary_column(
     assert "<th>Summary</th>" in rich and "<th>Role</th>" not in rich
     assert "Subject:" not in rich
     assert "Alleged impeding of Car 63 (George Russell) at Turn 9." in rich
+
+
+def _doc67() -> FIADocument:
+    return FIADocument(
+        title="Decision - McLaren Right of Review (Document 62)",
+        grand_prix="Abu Dhabi Grand Prix",
+        doc_number="67",
+        published="12.12.26 09:15 CET",
+        pdf_url="https://www.fia.com/system/files/documents/doc_67_-_2026_abu_dhai_grand_prix_-_decision_-_mclaren_right_of_review_document_62.pdf",
+    )
+
+
+_CONSTRUCTORS_2026 = [
+    {"position": 2, "name": "Ferrari"},
+    {"position": 3, "name": "Red Bull Racing"},
+    {"position": 4, "name": "McLaren"},
+]
+
+
+def test_fia_doc67_right_of_review_all_rulings_and_final_outcome() -> None:
+    """Doc 67: Ruling 1 admissible, Ruling 2 REJECTED. Both show; the end result is "no"."""
+    from bot.fia_documents import _format_party_label, extract_pdf_text
+
+    pdf67 = (FIXTURES_DIR / "fia_doc_67_right_of_review_decision.pdf").read_bytes()
+    ctx = {"reviewed_decision": "5 second time penalty.", "constructors": _CONSTRUCTORS_2026}
+    rich, plain = build_grouped_fia_reply([(_doc67(), pdf67)], car_map=CAR_MAP_2026, context=ctx)
+
+    assert "— Rejected</h1>" in rich
+    assert "<tr><th>Subject</th><td>Car 1 (Lando Norris)</td></tr>" in rich
+    assert "<tr><th>Petitioner</th><td>McLaren</td></tr>" in rich
+    assert "<tr><th>Opposing party</th><td>Red Bull</td></tr>" in rich
+    assert (
+        "<th>Ruling 1</th><td>Petition admissible (only for sporting fairness, Art 14.4.2" in rich
+    )
+    assert "no precedent). Can be appealed." in rich
+    r2 = rich.split("<th>Ruling 2</th>")[1]
+    assert r2.startswith("<td>Petition rejected on the merits")
+    for bit in (
+        "360° onboard footage is new and relevant but not significant",
+        "it was available before the original decision",
+        "all four criteria must be met",
+        "Document 62 stands",
+        "Not appealable (Art 14.3)",
+    ):
+        assert bit in r2
+    want = (
+        "<b>What it means:</b> Petition rejected - Norris's 5s penalty stands, "
+        "Red Bull keeps P3 in the constructors'"
+    )
+    assert want in rich and want in plain
+    assert "Ruling 2" in plain and "Ruling 1" in plain
+    for name in STEWARD_NAMES:
+        assert name not in rich
+    # Without context it still never says "yes": the end result is the rejection.
+    rich_nc, _ = build_fia_reply(_doc67(), pdf67, car_map=CAR_MAP_2026)
+    assert "Petition rejected - Document 62 stands" in rich_nc
+    # Party recorded for state / fia.json: the subject car, never the title fragment.
+    party = _format_party_label(_doc67(), {}, {}, CAR_MAP_2026, text=extract_pdf_text(pdf67))
+    assert party == "Car 1 (Lando Norris)"
+
+
+def test_fia_ruling_negative_wording_never_reads_as_yes() -> None:
+    from bot.fia_documents import ruling_outcome
+
+    for no in (
+        "The petition is not admissible.",
+        "The petition of review is inadmissible.",
+        "The protest is rejected.",
+        "The appeal is dismissed.",
+        "No further action.",
+        "The petition does not meet the standard required.",
+        "The request is refused.",
+        "The protest is not upheld.",
+    ):
+        assert ruling_outcome(no) == "no", no
+    for yes in ("The petition of review is admissible.", "The protest is upheld."):
+        assert ruling_outcome(yes) == "yes", yes
+    assert ruling_outcome("The Stewards heard the team.") is None
+
+
+def test_fia_doc67_export_lists_every_ruling_with_context() -> None:
+    pdf67 = (FIXTURES_DIR / "fia_doc_67_right_of_review_decision.pdf").read_bytes()
+    pdf62 = (FIXTURES_DIR / "fia_sample_decision.pdf").read_bytes()
+    doc62 = FIADocument(
+        title="Infringement - Car 1 - Leaving the track and gaining an advantage",
+        grand_prix="Abu Dhabi Grand Prix",
+        doc_number="62",
+        published="06.12.26 18:35 CET",
+        pdf_url="https://www.fia.com/system/files/decision-document/doc62.pdf",
+    )
+    texts = {_doc67().pdf_url: pdf67, doc62.pdf_url: pdf62}
+    payload = build_fia_export(
+        [_doc67(), doc62],
+        "2026-12-12T10:00:00Z",
+        car_map=CAR_MAP_2026,
+        car_map_season="2026",
+        download_pdf_fn=lambda url: (texts[url], "x.pdf"),
+        constructors_by_season=lambda season: _CONSTRUCTORS_2026 if season == "2026" else None,
+    )
+    assert payload is not None
+    d67 = payload["documents"][0]
+    assert d67["fields"]["driver"] == "Lando Norris"
+    assert d67["fields"]["subject"] == "Car 1 (Lando Norris)"
+    assert len(d67["fields"]["rulings"]) == 2
+    assert d67["fields"]["rulings"][0].startswith("Ruling 1: Petition admissible")
+    assert d67["fields"]["rulings"][1].startswith("Ruling 2: Petition rejected")
+    assert d67["fields"]["decision"].startswith("Petition rejected")
+    assert d67["what_it_means"].startswith("Petition rejected - Norris's")
+    assert "Red Bull keeps P3 in the constructors'" in d67["what_it_means"]

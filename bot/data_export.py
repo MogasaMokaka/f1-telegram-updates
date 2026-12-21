@@ -584,6 +584,63 @@ def _classify_fia_category(title: str) -> str:
     return "notes"
 
 
+def _review_summary_for_export(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+    docs: list[FIADocument],
+    season: str | None,
+    download_pdf_fn: Callable[[str], tuple[bytes, str]] | None,
+    constructors_by_season: Callable[[str], list[dict[str, Any]] | None] | None,
+) -> dict[str, Any] | None:
+    """review_decision_summary plus context: reviewed doc's Decision, same-season standings."""
+    from bot.fia_documents import build_review_context, review_decision_summary, reviewed_doc_number
+
+    if not extract_rulings_present(text):
+        return None
+    reviewed_text = None
+    num = reviewed_doc_number(doc)
+    if num and download_pdf_fn is not None:
+        ref = next(
+            (x for x in docs if x.doc_number == num and x.grand_prix == doc.grand_prix), None
+        )
+        if ref is not None:
+            with contextlib.suppress(Exception):
+                reviewed_text = extract_pdf_text(download_pdf_fn(ref.pdf_url)[0])
+    constructors = constructors_by_season(season) if (constructors_by_season and season) else None
+    ctx = build_review_context(reviewed_text, constructors)
+    return review_decision_summary(
+        doc,
+        text,
+        car_map,
+        reviewed_decision=str(ctx.get("reviewed_decision") or ""),
+        constructors=constructors,
+    )
+
+
+def extract_rulings_present(text: str) -> bool:
+    from bot.fia_documents import extract_rulings
+
+    return bool(extract_rulings(text))
+
+
+def load_season_constructors(
+    season: str | None, output_dir: Path = DEFAULT_SITE_DATA_DIR
+) -> list[dict[str, Any]] | None:
+    """Constructors' standings of exactly this season from site/data (never another season)."""
+    if not season or not str(season).isdigit():
+        return None
+    path = output_dir / "standings" / f"{season}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if str(data.get("season") or "") != str(season):
+        return None
+    rows = data.get("constructors")
+    return rows if isinstance(rows, list) and rows else None
+
+
 def build_fia_export(
     fia_docs: list[FIADocument] | None,
     updated_at: str,
@@ -592,6 +649,7 @@ def build_fia_export(
     car_map: dict[str, str] | None = None,
     car_map_season: str | None = None,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] | None = None,
+    constructors_by_season: Callable[[str], list[dict[str, Any]] | None] | None = None,
 ) -> dict[str, Any] | None:
     """Build site/data/fia.json with rich PDF summary fields for the latest weekend."""
     if not fia_docs:
@@ -622,7 +680,7 @@ def build_fia_export(
             else None
         )
         enriched_title = enrich_car_numbers(d.title, effective_car_map)
-        fields_out: dict[str, str] = {}
+        fields_out: dict[str, Any] = {}
         what_it_means: str | None = None
         one_line = ""
         driver_rows: list[list[str]] = []
@@ -649,7 +707,32 @@ def build_fia_export(
                     fields_out["fact"] = raw_fields["fact"][:260]
                 if raw_fields.get("infringement"):
                     fields_out["infringement"] = raw_fields["infringement"][:220]
-                if raw_fields.get("decision"):
+                rulings = (
+                    _review_summary_for_export(
+                        d,
+                        text,
+                        effective_car_map,
+                        filtered,
+                        doc_season,
+                        download_pdf_fn,
+                        constructors_by_season,
+                    )
+                    if text
+                    else None
+                )
+                if rulings:
+                    # Decisions with several rulings: every ruling, and the END result.
+                    fields_out["rulings"] = [f"{k}: {v}" for k, v in rulings["rulings"]]
+                    final_text = str(rulings["rulings"][-1][1])
+                    fields_out["decision"] = final_text[:280]
+                    for key in ("subject", "petitioner", "opponent"):
+                        if rulings.get(key):
+                            fields_out[key] = str(rulings[key])
+                    if rulings.get("driver"):
+                        fields_out["driver"] = str(rulings["driver"])
+                    what_it_means = str(rulings.get("meaning") or "") or None
+                    one_line = (what_it_means or final_text)[:140]
+                elif raw_fields.get("decision"):
                     fields_out["decision"] = raw_fields["decision"][:280]
                     what_it_means = what_it_means_from_decision(raw_fields["decision"])
                     one_line = raw_fields["decision"][:140]
@@ -1147,6 +1230,7 @@ def export_site_data(
         car_map=fia_car_map,
         car_map_season=fia_car_map_season,
         download_pdf_fn=download_pdf_fn,
+        constructors_by_season=lambda season: load_season_constructors(season, output_dir),
     )
     if fia_payload is not None:
         _write_json_atomic(output_dir / "fia.json", fia_payload)

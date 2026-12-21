@@ -1537,14 +1537,25 @@ function renderFia() {
           const key = doc.pdf_url || `${doc.doc_number}-${doc.title}`;
           const expanded = state.expandedFia.has(key);
           const f = doc.fields || {};
+          // Decisions with several rulings (e.g. Right of Review): one row per ruling, exported verbatim.
+          const rulingRows = Array.isArray(f.rulings)
+            ? f.rulings.map((r) => {
+                const m = /^(Ruling \d+):\s*(.*)$/.exec(String(r));
+                return m ? [m[1], m[2]] : ["Ruling", String(r)];
+              })
+            : [];
           const kvEntries = [
-            ["Driver", f.driver],
+            ["Subject", f.subject],
+            ["Petitioner", f.petitioner],
+            ["Opposing party", f.opponent],
+            ["Driver", f.subject ? "" : f.driver],
             ["Car", f.car],
             ["Team", f.team],
             ["Session", f.session],
             ["Fact", f.fact],
             ["Infringement", f.infringement],
-            ["Decision", f.decision],
+            ...rulingRows,
+            ["Decision", rulingRows.length ? "" : f.decision],
             ["Penalty pts", f.penalty_points],
           ].filter(([, v]) => Boolean(v));
 

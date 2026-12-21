@@ -471,8 +471,18 @@ def _format_party_label(
     fields: dict[str, str],
     summons_fields: dict[str, str],
     car_map: dict[str, str] | None,
+    *,
+    text: str = "",
 ) -> str:
-    """Format a Party column label: 'Car 1 (Lando Norris)', 'FIA', or team/person name."""
+    """Format a Party column label: 'Car 1 (Lando Norris)', 'FIA', or team/person name.
+
+    A decision with numbered rulings about a Right of Review names its subject car
+    (from the PDF text), never the '<Team> Right of Review (Document N)' title fragment.
+    """
+    if text and "right of review" in (doc.title or "").lower():
+        s_rev = review_decision_summary(doc, text, car_map)
+        if s_rev and s_rev.get("subject"):
+            return str(s_rev["subject"])
     pdf_car_no = ""
     pdf_drv = ""
     if "no_driver" in fields:
@@ -558,11 +568,12 @@ def build_grouped_fia_reply(
     docs_and_pdfs: list[tuple[FIADocument, bytes]],
     *,
     car_map: dict[str, str] | None = None,
+    context: dict[str, object] | None = None,
 ) -> tuple[str, str]:
     """Build ONE rich reply (and plain fallback) for a grouped incident (1 row per party)."""
     if len(docs_and_pdfs) == 1:
         doc, pdf_b = docs_and_pdfs[0]
-        return build_fia_reply(doc, pdf_b, car_map=car_map)
+        return build_fia_reply(doc, pdf_b, car_map=car_map, context=context)
 
     first_doc = docs_and_pdfs[0][0]
     is_summons_group = "summons" in first_doc.title.lower()
@@ -583,7 +594,18 @@ def build_grouped_fia_reply(
             _extract_summons_fields(doc, text, car_map) if (text and is_summons_group) else {}
         )
 
-        party = _format_party_label(doc, fields, s_fields, car_map)
+        party = _format_party_label(doc, fields, s_fields, car_map, text=text)
+        rulings_s = (
+            review_decision_summary(
+                doc,
+                text,
+                car_map,
+                reviewed_decision=str((context or {}).get("reviewed_decision") or ""),
+                constructors=(context or {}).get("constructors"),  # type: ignore[arg-type]
+            )
+            if text
+            else None
+        )
         if party and party != "—" and party not in parties_for_header:
             parties_for_header.append(party)
 
@@ -594,7 +616,8 @@ def build_grouped_fia_reply(
 
         when_col = s_fields.get("hearing") or fields.get("session") or "—"
         summary_col = (
-            fields.get("decision")
+            (str(rulings_s["rulings"][-1][1]) if rulings_s else "")  # type: ignore[index]
+            or fields.get("decision")
             or s_fields.get("reason")
             or s_fields.get("subject")
             or fields.get("fact")
@@ -604,6 +627,8 @@ def build_grouped_fia_reply(
         role = _grouped_row_role(party, s_fields, is_summons_group=is_summons_group)
         row_data.append((doc_tag, party, when_col, summary_col[:140], role))
 
+        if not meaning_note and rulings_s and rulings_s.get("meaning"):
+            meaning_note = str(rulings_s["meaning"])
         if not meaning_note:
             if is_summons_group:
                 meaning_note = _what_it_means_from_summons(s_fields, car_map)
@@ -758,6 +783,312 @@ def what_it_means_from_decision(decision_text: str) -> str | None:
         return f"Financial fine ({amt}), no sporting penalty."
 
     return None
+
+
+# --- Decisions with several numbered rulings (Right of Review, protests, appeals) -------------
+# "Decision 1: ...", "Decision 2: ..." each start a ruling; the LAST one is the end result.
+_RULING_HEAD_RE = re.compile(r"(?m)^\s*Decision\s+(\d+)\s*:\s*")
+_NEGATIVE_RE = re.compile(
+    r"\b(?:not\s+admissible|inadmissible|rejected|dismissed|refused|denied|not\s+upheld|"
+    r"not\s+accepted|does\s+not\s+meet|do\s+not\s+meet|fails?\s+to|no\s+further\s+action|"
+    r"withdrawn|not\s+granted|is\s+not\s+a\s+significant)\b",
+    re.IGNORECASE,
+)
+_POSITIVE_RE = re.compile(
+    r"\b(?:admissible|upheld|accepted|granted|meets\s+the\s+standard|is\s+successful)\b",
+    re.IGNORECASE,
+)
+
+
+def ruling_outcome(text: str) -> str | None:
+    """'no' if a ruling says no (rejected / not admissible / dismissed / NFA), 'yes' if it says yes.
+
+    Negatives are checked first, so 'not admissible' can never read as 'admissible'.
+    """
+    t = " ".join((text or "").split())
+    if _NEGATIVE_RE.search(t):
+        return "no"
+    if _POSITIVE_RE.search(t):
+        return "yes"
+    return None
+
+
+def _first_sentence(text: str) -> str:
+    t = " ".join(text.split())
+    m = re.match(r"(.+?[.!?])(\s|$)", t)
+    return (m.group(1) if m else t).strip()
+
+
+def extract_rulings(text: str) -> list[dict[str, str]]:
+    """Every numbered ruling: number, statement, surrounding reasons and appealability."""
+    body = _strip_stewards_signatures(_strip_cover_page(text or ""))
+    heads = list(_RULING_HEAD_RE.finditer(body))
+    out: list[dict[str, str]] = []
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(body)
+        # The statement runs to the first blank line or the next "Reason:" / numbered paragraph.
+        rest = body[m.end() : end]
+        stmt = re.split(r"(?m)\n\s*\n|^\s*Reasons?\s*:|^\s*\d{1,2}\.\s", rest, maxsplit=1)[0]
+        # The reasons can come before a ruling (merits) or after it (admissibility), so each
+        # ruling sees the text from the previous ruling's heading to the next one's.
+        start = heads[i - 1].start() if i > 0 else 0
+        section = " ".join(body[start:end].split())
+        appeal = ""
+        num = m.group(1)
+        m_ap = re.search(
+            rf"\bDecision\s+{num}\b[^.]*?\b(?:is\s+)?(?:not\s+appealable|not\s+subject\s+to\s+appeal)",
+            section,
+            re.IGNORECASE,
+        )
+        if m_ap:
+            window = section[max(0, m_ap.start() - 160) : m_ap.end()]
+            arts = re.findall(r"Article\s+(\d+(?:\.\d+)*)", window)
+            appeal = f"Not appealable{f' (Art {arts[-1]})' if arts else ''}"
+        elif re.search(
+            rf"\bDecision\s+{num}\b[^.]*\b(?:subject\s+to\s+appeal|may\s+be\s+appealed|is\s+appealable)",
+            section,
+            re.IGNORECASE,
+        ):
+            appeal = "Can be appealed"
+        out.append(
+            {
+                "number": num,
+                "statement": " ".join(stmt.split()).strip(),
+                "section": section,
+                "appeal": appeal,
+            }
+        )
+    return out
+
+
+def _petitioner_from_text(text: str, title: str) -> str:
+    m = re.search(r"petition\s+from\s+([^,(\n]+)", text, re.IGNORECASE)
+    if m:
+        return _fia_team_short(m.group(1).strip())
+    party, _ = _extract_title_party_and_subject(title)
+    m2 = re.match(r"(.+?)\s+Right of Review", party, re.IGNORECASE)
+    return _fia_team_short(m2.group(1)) if m2 else ""
+
+
+def _opposing_team_from_text(text: str, petitioner: str) -> str:
+    """The team that argued against the petition, e.g. Oracle Red Bull Racing ("RBR")."""
+    flat = " ".join(text.split())
+    for m in re.finditer(
+        r"([A-Z][A-Za-z0-9&\- ]{2,60}?)\s*\(\W{0,3}([A-Z][A-Za-z]{1,10})\W{0,3}\)", flat
+    ):
+        name, abbr = m.group(1), m.group(2)
+        team = _fia_team_short(name)
+        if not team or team == petitioner or team == _fia_team_short(abbr) == petitioner:
+            continue
+        if re.search(rf"\b{re.escape(abbr)}\s+(?:argued|submitted|stated|contended)\b", flat):
+            return team
+    return ""
+
+
+def _criteria_phrase(section: str, title: str) -> str:
+    """Plain words for a Right of Review merits ruling, from the stewards' own 'In summary'."""
+    low = section.lower()
+    m_sum = re.search(r"in summary(.+)", section, re.IGNORECASE)
+    summ = (m_sum.group(1) if m_sum else section).lower()
+    element = "the 360° onboard footage" if "360-degree" in low else "the new evidence"
+    good = [
+        w for w in ("new", "relevant") if re.search(rf"\b{w}\b", summ) and f"not {w}" not in summ
+    ]
+    bad: list[str] = []
+    if re.search(r"\bnot\s+(?:a\s+)?significant\b", summ) or "not significant" in low:
+        bad.append("not significant")
+    was_available = re.search(r"\bwas\s+available\b", summ) or re.search(
+        r"\bwas\s+available\b", low
+    )
+    parts = []
+    if good and bad:
+        parts.append(f"{element} is {' and '.join(good)} but {' and '.join(bad)}")
+    elif bad:
+        parts.append(f"{element} is {' and '.join(bad)}")
+    if was_available:
+        parts.append("it was available before the original decision")
+    text = ", and ".join(parts)
+    if "all four criteria" in low:
+        text += ("; " if text else "") + "all four criteria must be met"
+    return text
+
+
+def _admissibility_phrase(section: str) -> str:
+    low = section.lower()
+    bits = []
+    if "sporting fairness" in low:
+        bits.append("only for sporting fairness")
+    if "time zone" in low and "14.4.2" in low:
+        bits.append("Art 14.4.2 time-zone wording unclear")
+    if "precedent" in low:
+        bits.append("no precedent")
+    return ", ".join(bits)
+
+
+def _ruling_plain(r: dict[str, str], *, is_review: bool, reviewed_ref: str) -> str:
+    stmt, section = r["statement"], r["section"]
+    outcome = ruling_outcome(stmt)
+    if "admissib" in stmt.lower():
+        head = "Petition admissible" if outcome == "yes" else "Petition not admissible"
+        why = _admissibility_phrase(section) if outcome == "yes" else ""
+        text = f"{head} ({why})" if why else head
+    elif is_review and outcome == "no":
+        why = _criteria_phrase(section, "")
+        text = "Petition rejected on the merits" + (f": {why}" if why else "")
+        if reviewed_ref:
+            text += f". {reviewed_ref} stands"
+    elif is_review and outcome == "yes":
+        text = "Petition accepted: the stewards will review the original decision"
+    else:
+        text = _first_sentence(stmt)
+    if r["appeal"]:
+        text += f". {r['appeal']}"
+    return text.rstrip(".") + "."
+
+
+def _penalty_short(decision: str) -> str:
+    low = decision.lower()
+    m = re.search(r"(\d+)\s*[- ]?second", low)
+    if m:
+        return f"{m.group(1)}s penalty"
+    m = re.search(r"(\d+)\s*[- ]?place\s+grid", low) or re.search(r"drop\s+of\s+(\d+)\s+grid", low)
+    if m:
+        return f"{m.group(1)}-place grid penalty"
+    if "reprimand" in low:
+        return "reprimand"
+    if "drive" in low and "through" in low:
+        return "drive-through penalty"
+    return "penalty"
+
+
+def review_decision_summary(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+    *,
+    reviewed_decision: str = "",
+    constructors: list[dict[str, object]] | None = None,
+) -> dict[str, object] | None:
+    """Parse a decision with numbered rulings. None if the document has no 'Decision N:' rulings.
+
+    reviewed_decision: the Decision line of the document under review (e.g. Doc 62's
+    '5 second time penalty.'). constructors: that season's constructors' standings
+    (position, name) for the stakes line. Both optional.
+    """
+    rulings = extract_rulings(text)
+    if not rulings:
+        return None
+    title = doc.title or ""
+    is_review = "right of review" in title.lower() or "petition" in (text or "").lower()
+    refs = sorted(_extract_title_doc_refs(title))
+    reviewed_ref = f"Document {refs[0].split(':')[1]}" if refs else ""
+
+    body = _strip_cover_page(text or "")
+    cars = extract_cars_from_text(body)
+    subject = ""
+    driver = ""
+    if cars:
+        driver = (car_map or {}).get(cars[0], "")
+        subject = f"Car {cars[0]} ({driver})" if driver else f"Car {cars[0]}"
+    petitioner = _petitioner_from_text(body, title) if is_review else ""
+    opponent = _opposing_team_from_text(body, petitioner) if is_review else ""
+
+    rows = [
+        (f"Ruling {r['number']}", _ruling_plain(r, is_review=is_review, reviewed_ref=reviewed_ref))
+        for r in rulings
+    ]
+    final = ruling_outcome(rulings[-1]["statement"])
+
+    meaning = ""
+    if is_review and final == "no":
+        bits = []
+        if driver and reviewed_decision:
+            surname = driver.split()[-1]
+            bits.append(f"{surname}'s {_penalty_short(reviewed_decision)} stands")
+        elif reviewed_ref:
+            bits.append(f"{reviewed_ref} stands")
+        if opponent and petitioner and constructors:
+            pos = {
+                _fia_team_short(str(c.get("name") or "")): int(str(c.get("position") or 0))
+                for c in constructors
+            }
+            p_opp, p_pet = pos.get(opponent), pos.get(petitioner)
+            if p_opp and p_pet and p_opp + 1 == p_pet:
+                bits.append(f"{opponent} keeps P{p_opp} in the constructors'")
+        meaning = "Petition rejected" + (f" - {', '.join(bits)}" if bits else "")
+    elif is_review and final == "yes":
+        meaning = "Petition accepted - the original decision will be looked at again"
+    elif final == "no":
+        meaning = "Request rejected - nothing changes"
+    return {
+        "rulings": rows,
+        "final": final or "",
+        "subject": subject,
+        "driver": driver,
+        "petitioner": petitioner,
+        "opponent": opponent,
+        "meaning": meaning,
+        "is_review": is_review,
+        "reviewed_ref": reviewed_ref,
+    }
+
+
+def reviewed_doc_number(doc: FIADocument) -> str | None:
+    """Reviewed document number of a Right of Review decision, e.g. "(Document 62)" -> "62"."""
+    if "right of review" not in (doc.title or "").lower():
+        return None
+    refs = sorted(_extract_title_doc_refs(doc.title))
+    return refs[0].split(":", 1)[1] if refs else None
+
+
+def build_review_context(
+    reviewed_text: str | None, constructors: list[dict[str, object]] | None
+) -> dict[str, object]:
+    """Context for review_decision_summary: the reviewed document's Decision + standings."""
+    ctx: dict[str, object] = {}
+    if reviewed_text:
+        dec = _extract_stewards_fields(reviewed_text).get("decision", "")
+        if dec:
+            ctx["reviewed_decision"] = dec
+    if constructors:
+        ctx["constructors"] = constructors
+    return ctx
+
+
+def _build_rulings_reply(
+    doc: FIADocument,
+    text: str,
+    car_map: dict[str, str] | None,
+    context: dict[str, object] | None = None,
+) -> tuple[str, str] | None:
+    ctx = context or {}
+    s = review_decision_summary(
+        doc,
+        text,
+        car_map,
+        reviewed_decision=str(ctx.get("reviewed_decision") or ""),
+        constructors=ctx.get("constructors") if isinstance(ctx.get("constructors"), list) else None,  # type: ignore[arg-type]
+    )
+    if not s:
+        return None
+    verdict = {"no": "Rejected", "yes": "Accepted"}.get(str(s["final"]), "")
+    title = enrich_car_numbers(doc.title, car_map)
+    header = f"📄 {title}" + (f" — {verdict}" if verdict else "")
+    kv: list[tuple[str, str]] = []
+    if s["subject"]:
+        kv.append(("Subject", str(s["subject"])))
+    if s["petitioner"]:
+        kv.append(("Petitioner", str(s["petitioner"])))
+    if s["opponent"]:
+        kv.append(("Opposing party", str(s["opponent"])))
+    kv.extend(s["rulings"])  # type: ignore[arg-type]
+    meaning = str(s["meaning"])
+    rich = [f"<h1>{_esc(header)}</h1>", _render_rich_kv_table(kv)]
+    plain = [f"<b>{_esc(header)}</b>"] + [f"<b>{_esc(k)}:</b> {_esc(v)}" for k, v in kv]
+    if meaning:
+        rich.append(f"<p><b>What it means:</b> {_esc(meaning)}</p>")
+        plain.append(f"<b>What it means:</b> {_esc(meaning)}")
+    return "\n".join(rich), "\n".join(plain)
 
 
 def find_starting_grid_doc(
@@ -1706,6 +2037,7 @@ def build_fia_reply(
     pdf_bytes: bytes,
     *,
     car_map: dict[str, str] | None = None,
+    context: dict[str, object] | None = None,
 ) -> tuple[str, str]:
     """Return (rich_html, plain_fallback_html) for an FIA document reply."""
     try:
@@ -1719,6 +2051,10 @@ def build_fia_reply(
     summons = _build_summons_reply(doc, text, car_map)
     if summons:
         return summons[0][:30000], summons[1][:4090]
+
+    rulings = _build_rulings_reply(doc, text, car_map, context)
+    if rulings:
+        return rulings[0][:30000], rulings[1][:4090]
 
     stewards = _build_stewards_reply(doc, text, car_map)
     if stewards:

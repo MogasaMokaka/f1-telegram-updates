@@ -347,7 +347,12 @@ def check_channel_site_consistency(
                     fia_mismatch = True
                     break
                 rec_party = str(rec.get("party") or "").strip()
-                if rec_party and re.search(r"\bCar\s+\d+\b", rec_party, re.IGNORECASE):
+                m_rec_car = re.search(r"\b(Car\s+\d+)\b", rec_party, re.IGNORECASE)
+                # Only compare when the title itself names that car: a Right of Review decision
+                # ("Decision - McLaren Right of Review (Document 62)") has the car only in the PDF.
+                if m_rec_car and re.search(
+                    rf"\b{re.escape(m_rec_car.group(1))}\b", j_title, re.IGNORECASE
+                ):
                     if "(" in rec_party:
                         if rec_party.lower() not in j_title.lower():
                             fia_mismatch = True

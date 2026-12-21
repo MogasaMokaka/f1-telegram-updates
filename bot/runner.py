@@ -32,7 +32,7 @@ from bot.charts import (
     render_championship_progression_chart,
     render_constructors_progression_chart,
 )
-from bot.data_export import DEFAULT_SITE_DATA_DIR, export_round_archive
+from bot.data_export import DEFAULT_SITE_DATA_DIR, export_round_archive, load_season_constructors
 from bot.extras import (
     build_channel_description,
     build_dotd_poll,
@@ -72,6 +72,7 @@ from bot.fia_documents import (
     _extract_summons_fields,
     _format_party_label,
     build_grouped_fia_reply,
+    build_review_context,
     download_pdf,
     enrich_car_numbers,
     extract_pdf_text,
@@ -90,6 +91,7 @@ from bot.fia_documents import (
     normalize_fia_pdf_url,
     parse_starting_grid_pdf,
     record_summons_thread,
+    reviewed_doc_number,
 )
 from bot.formatter import (
     EAT_TZ,
@@ -624,6 +626,25 @@ def run_poll(
             return {}
         season = infer_fia_docs_season(docs) or (active_season if active_season.isdigit() else None)
         return _car_map_for_season(season)
+
+    def _fia_review_context(docs: list[FIADocument]) -> dict[str, object] | None:
+        """For a Right of Review decision: the reviewed document's Decision (from its recorded
+        PDF) and the same season's constructors' standings. None for every other document."""
+        for d in docs:
+            num = reviewed_doc_number(d)
+            if not num:
+                continue
+            season = infer_fia_doc_season(d) or (active_season if active_season.isdigit() else None)
+            key = fia_doc_identity_key(d).rsplit("|", 1)[0] + f"|doc:{num}"
+            rec = state.fia_doc_records.get(key) or {}
+            reviewed_text = None
+            if rec.get("url"):
+                try:
+                    reviewed_text = extract_pdf_text(download_pdf_fn(str(rec["url"]))[0])
+                except Exception:
+                    reviewed_text = None
+            return build_review_context(reviewed_text, load_season_constructors(season))
+        return None
 
     def _emit_sticker(sticker_id: str, label: str) -> None:
         if not use_stickers:
@@ -2149,7 +2170,9 @@ def run_poll(
         loud = any_loud and not is_quiet_hours_eat(now_utc)
         group_car_map = _car_map_for_docs([d for d, _, _, _ in downloaded])
         rich_reply, plain_reply = build_grouped_fia_reply(
-            [(d, b) for d, b, _, _ in downloaded], car_map=group_car_map
+            [(d, b) for d, b, _, _ in downloaded],
+            car_map=group_car_map,
+            context=_fia_review_context([d for d, _, _, _ in downloaded]),
         )
         rich_reply = _apply_prefix_to_html(rich_reply, message_prefix)
         plain_reply = _apply_prefix_to_html(plain_reply, message_prefix)
@@ -2210,7 +2233,7 @@ def run_poll(
                     if (pdf_t and "summons" in d.title.lower())
                     else {}
                 )
-                posted_party = _format_party_label(d, raw_f, summ_f, doc_cm)
+                posted_party = _format_party_label(d, raw_f, summ_f, doc_cm, text=pdf_t)
                 posted_driver = ""
                 no_drv = raw_f.get("no_driver", "")
                 if no_drv:
@@ -2220,6 +2243,10 @@ def run_poll(
                     posted_driver = m_nd.group(2).strip() if m_nd else no_drv.strip()
                 elif summ_f.get("driver"):
                     posted_driver = str(summ_f["driver"]).strip()
+                elif reviewed_doc_number(d):
+                    # Right of Review decision: the driver is the subject car's driver.
+                    m_sub = _re.match(r"^Car\s+\d+\s+\((.+)\)$", posted_party)
+                    posted_driver = m_sub.group(1).strip() if m_sub else ""
                 state.posted_fia_docs.append(d.pdf_url)
                 state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
@@ -2260,7 +2287,7 @@ def run_poll(
                     if (pdf_t and "summons" in d.title.lower())
                     else {}
                 )
-                posted_party = _format_party_label(d, raw_f, summ_f, doc_cm)
+                posted_party = _format_party_label(d, raw_f, summ_f, doc_cm, text=pdf_t)
                 posted_driver = ""
                 no_drv = raw_f.get("no_driver", "")
                 if no_drv:
@@ -2270,6 +2297,10 @@ def run_poll(
                     posted_driver = m_nd.group(2).strip() if m_nd else no_drv.strip()
                 elif summ_f.get("driver"):
                     posted_driver = str(summ_f["driver"]).strip()
+                elif reviewed_doc_number(d):
+                    # Right of Review decision: the driver is the subject car's driver.
+                    m_sub = _re.match(r"^Car\s+\d+\s+\((.+)\)$", posted_party)
+                    posted_driver = m_sub.group(1).strip() if m_sub else ""
                 state.posted_fia_docs.append(d.pdf_url)
                 state.fia_doc_timestamps[d.pdf_url] = now_iso
                 seen_set.add(d.pdf_url)
