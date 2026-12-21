@@ -33,6 +33,7 @@ const MONTHS_SHORT = [
 const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export const BOT_COMMANDS_LIST = [
+  { command: "menu", description: "Open the button menu" },
   { command: "start", description: "Intro and available commands" },
   { command: "next", description: "Next Grand Prix, EAT schedule & countdown" },
   { command: "standings", description: "Drivers' Championship standings" },

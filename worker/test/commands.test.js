@@ -316,7 +316,7 @@ test("webhook falls back from sendRichMessage to plain HTML sendMessage", async 
   assert.equal(calls[1].body.parse_mode, "HTML");
 });
 
-test("rate limiter caps each user at 20 commands/min", async () => {
+test("rate limiter caps each user at 20 commands/min in groups (private chats: see menu.test.js)", async () => {
   resetRateLimiter();
   const calls = [];
   const fetchImpl = makeMockFetch(calls);
@@ -332,7 +332,7 @@ test("rate limiter caps each user at 20 commands/min", async () => {
       body: JSON.stringify({
         message: {
           message_id: i + 1,
-          chat: { id: 12345, type: "private" },
+          chat: { id: -12345, type: "group" },
           from: { id: 999 },
           text: "/help",
         },

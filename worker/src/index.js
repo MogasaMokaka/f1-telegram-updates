@@ -20,7 +20,8 @@ import {
   TICK_STALE_MINUTES,
 } from "./scheduler.js";
 import { sendRichOrHtml } from "./telegram.js";
-import { handleOwnerCommand, isOwner, OWNER_COMMANDS } from "./owner.js";
+import { buildStatus, handleOwnerCommand, isOwner, OWNER_COMMANDS } from "./owner.js";
+import { handleMenuCallback, handleMenuMessage } from "./menu.js";
 
 export { LiveWatcherDO };
 
@@ -438,6 +439,23 @@ export async function handleWebhookRequest(
     return new Response("Bad Request", { status: 400 });
   }
 
+  // Button taps in the private-chat menu.
+  const cq = update?.callback_query;
+  if (cq) {
+    try {
+      const owner = String(cq.from?.id ?? "") === String(env?.OWNER_ID || "-") && cq.message?.chat?.type === "private";
+      await handleMenuCallback(cq, env, {
+        fetchImpl,
+        nowMs,
+        owner,
+        ownerStatus: owner ? () => buildStatus(env, { fetchImpl, nowMs, liveInfo: liveWatcherInfo }) : null,
+      });
+    } catch (err) {
+      console.error("Menu callback error:", err instanceof Error ? err.message : err);
+    }
+    return new Response("OK", { status: 200 });
+  }
+
   const message = update?.message;
   if (!message || typeof message.text !== "string") {
     return new Response("OK", { status: 200 });
@@ -449,12 +467,13 @@ export async function handleWebhookRequest(
   }
 
   const parsed = parseCommand(message.text, env?.BOT_USERNAME || "jaqcusf1bot");
-  if (!parsed) {
+  const isPrivate = chatType === "private";
+  if (!parsed && !isPrivate) {
     return new Response("OK", { status: 200 });
   }
 
   // Owner controls: anyone else gets no answer at all (nothing reveals that they exist).
-  if (OWNER_COMMANDS.has(parsed.command)) {
+  if (parsed && OWNER_COMMANDS.has(parsed.command)) {
     if (!isOwner(env, message)) return new Response("OK", { status: 200 });
     try {
       const reply = await handleOwnerCommand(parsed.command, env, { fetchImpl, nowMs, sleepImpl, liveInfo: liveWatcherInfo });
@@ -465,6 +484,23 @@ export async function handleWebhookRequest(
       console.error("Owner command error:", err instanceof Error ? err.message : err);
     }
     return new Response("OK", { status: 200 });
+  }
+
+  // Private chat: the button menu (typed commands open the same screens as a new message).
+  if (isPrivate) {
+    const owner = isOwner(env, message);
+    try {
+      const handled = await handleMenuMessage(message, parsed, env, {
+        fetchImpl,
+        nowMs,
+        owner,
+        ownerStatus: owner ? () => buildStatus(env, { fetchImpl, nowMs, liveInfo: liveWatcherInfo }) : null,
+      });
+      if (handled || !parsed) return new Response("OK", { status: 200 });
+    } catch (err) {
+      console.error("Menu error:", err instanceof Error ? err.message : err);
+      return new Response("OK", { status: 200 });
+    }
   }
 
   const userId = message.from?.id ?? message.chat?.id;
