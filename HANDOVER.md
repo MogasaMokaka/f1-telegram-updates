@@ -124,8 +124,8 @@ $env:RUN_LIVE_GOLDEN="1"; .venv\Scripts\python.exe -m pytest tests/test_golden.p
 # https://t.me/jaqcusf1bot/dashboard?startapp=race-2026-23&mode=fullscreen
 
 # Cloudflare Worker (@jaqcusf1bot commands + 5-min scheduler + LiveWatcherDO) — tests, deploy, secrets, live logs
-node --test worker/test/commands.test.js worker/test/h2h.test.js worker/test/scheduler.test.js worker/test/live_watcher.test.js
-cd worker; npx wrangler deploy
+cd worker; npm test          # ALL worker/test/*.test.js
+cd worker; npm run deploy    # tests first; refuses to deploy if any test fails. Never run `wrangler deploy` directly.
 cd worker; npx wrangler secret put TELEGRAM_BOT_TOKEN
 cd worker; npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 cd worker; npx wrangler secret put TELEGRAM_CHANNEL_ID
@@ -153,7 +153,7 @@ gh workflow disable f1_bot.yml
 gh workflow enable f1_bot.yml
 
 # Option B: Pause via Cloudflare Worker cron (comment out [triggers] crons in worker/wrangler.toml and redeploy)
-cd worker; npx wrangler deploy
+cd worker; npm run deploy
 
 # Trigger a single manual run and watch it
 gh workflow run f1_bot.yml
