@@ -521,6 +521,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Print what would be posted without sending to Telegram or changing state.json.",
     )
     parser.add_argument(
+        "--skip-posts",
+        action="store_true",
+        help="First run after /resume: record new items as seen without posting anything.",
+    )
+    parser.add_argument(
         "--simulate",
         type=str,
         default=None,
@@ -691,6 +696,7 @@ def main(argv: list[str] | None = None) -> int:
                 force_baseline=False,
                 dry_run=args.dry_run,
                 openf1_hook_fn=make_openf1_hook(),
+                skip_posts=args.skip_posts,
             )
             _print_run_report(report)
             return 0

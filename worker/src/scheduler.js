@@ -21,6 +21,8 @@ export const HEARTBEAT_KV_KEY = "heartbeat:last_alert_at";
 // Second watchdog (Phase 3): one KV write per cron tick, read by GET /health and heartbeat.yml.
 export const HEALTH_KV_KEY = "health:tick";
 export const PAUSE_KV_KEY = "control:paused";
+// Set by /resume: the next dispatch runs f1_bot.yml with skip_posts=true (pause items skipped for good).
+export const SKIP_RUN_KV_KEY = "control:skip_next_run";
 export const TICK_STALE_MINUTES = 20;
 export const DISPATCH_STALE_MINUTES = 30;
 
@@ -127,7 +129,7 @@ export async function fetchWorkflowRuns(env, { fetchImpl = fetch, query = "per_p
  */
 export async function dispatchWorkflow(
   env,
-  { source = "cron", fetchImpl = fetch, sleepImpl = defaultSleep, nowMs = Date.now() } = {}
+  { source = "cron", fetchImpl = fetch, sleepImpl = defaultSleep, nowMs = Date.now(), inputs = null } = {}
 ) {
   if (!env?.GITHUB_TOKEN) {
     throw new Error("GITHUB_TOKEN secret is not configured");
@@ -150,7 +152,7 @@ export async function dispatchWorkflow(
           ...githubHeaders(env.GITHUB_TOKEN),
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ ref }),
+        body: JSON.stringify(inputs ? { ref, inputs } : { ref }),
       });
 
       if (res.status === 204) {
@@ -455,6 +457,11 @@ export async function runScheduledTick(
     };
   }
 
+  // First run after /resume: record what arrived during the pause as seen, post nothing.
+  let skipRun = null;
+  if (env?.ALERTS_KV) {
+    skipRun = await env.ALERTS_KV.get(SKIP_RUN_KV_KEY).catch(() => null);
+  }
   let dispatchResult;
   try {
     dispatchResult = await dispatchWorkflow(env, {
@@ -462,7 +469,12 @@ export async function runScheduledTick(
       fetchImpl,
       sleepImpl,
       nowMs,
+      inputs: skipRun ? { skip_posts: "true" } : null,
     });
+    if (skipRun) {
+      await env.ALERTS_KV.delete(SKIP_RUN_KV_KEY).catch(() => {});
+      dispatchResult = { ...dispatchResult, skipPosts: true };
+    }
   } catch (err) {
     health.lastDispatchErrorAt = nowIso;
     health.lastDispatchError = shortError(err);

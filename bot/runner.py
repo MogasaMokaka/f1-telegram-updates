@@ -300,6 +300,7 @@ def run_poll(
     fetch_round_session_fn: Callable[[str, int, str], dict[str, Any] | None] = fetch_round_session,
     probe_fn: Callable[[int], tuple[str, str]] | None = probe_channel_message,
     delivery_sleep_fn: Callable[[float], None] = time.sleep,
+    skip_posts: bool = False,
 ) -> RunReport:
     """Execute one polling pass (or baseline initialization if state.json is missing)."""
     run_started_mono = time.monotonic()
@@ -585,6 +586,7 @@ def run_poll(
         alert_fn=None if dry_run else raw_plain_fn,
         sleep=delivery_sleep_fn,
         enabled=not dry_run,
+        skip_posts=skip_posts and not dry_run,
     )
     send_rich_fn = guard.wrap("rich", send_rich_fn)
     send_plain_fn = guard.wrap("plain", send_plain_fn)
@@ -597,7 +599,19 @@ def run_poll(
     edit_rich_fn = guard.wrap("edit_rich", edit_rich_fn)
     pin_fn = guard.wrap("pin", pin_fn)
     unpin_fn = guard.wrap("unpin", unpin_fn)
-    if not dry_run and any(p.get("status") == "checking" for p in state.pending_posts):
+    delete_msg_fn = guard.wrap("delete", delete_msg_fn)
+    _stop_poll = guard.wrap("delete", _stop_poll)
+    _set_desc = guard.wrap("delete", _set_desc)
+    if skip_posts and not dry_run:
+        logger.info(
+            "Skip run after /resume: items from the pause are recorded as seen, not posted."
+        )
+        state_changed = True
+    if (
+        not dry_run
+        and not skip_posts
+        and any(p.get("status") == "checking" for p in state.pending_posts)
+    ):
         for line in resolve_pending(
             state,
             now_utc,

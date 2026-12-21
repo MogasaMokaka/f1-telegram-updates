@@ -313,3 +313,17 @@ def test_pending_posts_survive_state_round_trip(tmp_path: Path) -> None:
     back = load_state(tmp_path / "s.json")
     assert back is not None
     assert back.pending_posts == st.pending_posts and back.telegram_outage == st.telegram_outage
+
+
+def test_skip_run_after_resume_records_but_never_sends() -> None:
+    """Phase 4: the first run after /resume marks pause items as seen; Telegram is never called."""
+    st = BotState()
+
+    def must_not_send(*a: Any, **k: Any) -> SendResult:
+        raise AssertionError("nothing may reach Telegram in a skip run")
+
+    g = DeliveryGuard(st, T0, alert_fn=must_not_send, skip_posts=True)
+    for kind in ("rich", "plain", "document", "media_group", "edit_rich", "pin", "delete"):
+        res = g.wrap(kind, must_not_send)("x", "y")
+        assert res.ok and res.message_id is None
+    assert g.skipped == 7 and st.pending_posts == []

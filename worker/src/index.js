@@ -20,6 +20,7 @@ import {
   TICK_STALE_MINUTES,
 } from "./scheduler.js";
 import { sendRichOrHtml } from "./telegram.js";
+import { handleOwnerCommand, isOwner, OWNER_COMMANDS } from "./owner.js";
 
 export { LiveWatcherDO };
 
@@ -449,6 +450,20 @@ export async function handleWebhookRequest(
 
   const parsed = parseCommand(message.text, env?.BOT_USERNAME || "jaqcusf1bot");
   if (!parsed) {
+    return new Response("OK", { status: 200 });
+  }
+
+  // Owner controls: anyone else gets no answer at all (nothing reveals that they exist).
+  if (OWNER_COMMANDS.has(parsed.command)) {
+    if (!isOwner(env, message)) return new Response("OK", { status: 200 });
+    try {
+      const reply = await handleOwnerCommand(parsed.command, env, { fetchImpl, nowMs, sleepImpl, liveInfo: liveWatcherInfo });
+      if (reply) {
+        await sendRichOrHtml(env, message.chat.id, { text: reply.text, richHtml: reply.richHtml || null, command: parsed.command }, fetchImpl);
+      }
+    } catch (err) {
+      console.error("Owner command error:", err instanceof Error ? err.message : err);
+    }
     return new Response("OK", { status: 200 });
   }
 

@@ -2,6 +2,11 @@ name: F1 Telegram Updates Bot
 
 on:
   workflow_dispatch:
+    inputs:
+      skip_posts:
+        description: "First run after /resume: record new items as seen, post nothing"
+        type: string
+        default: "false"
 
 concurrency:
   group: f1-bot
@@ -44,7 +49,13 @@ jobs:
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           OWNER_ID: ${{ secrets.OWNER_ID }}
           ENABLE_STICKERS: ${{ vars.ENABLE_STICKERS }}
-        run: python -m bot.main --run
+          SKIP_POSTS: ${{ inputs.skip_posts }}
+        run: |
+          if [ "$SKIP_POSTS" = "true" ]; then
+            python -m bot.main --run --skip-posts
+          else
+            python -m bot.main --run
+          fi
 
       - name: Commit state.json and site/data if changed
         id: commit

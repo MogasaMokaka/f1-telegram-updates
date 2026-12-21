@@ -199,6 +199,7 @@ async function attempt(ctx, item, text) {
  * slot: optional { statusKey, stage, lastEditMin } for the pinned status message.
  */
 export async function post(ctx, text, { silent = true, slot = null, tag = "post" } = {}) {
+  if (ctx.paused) return { ok: false, skipped: true }; // owner /pause: skipped for good
   const d = ctx.d;
   const item = {
     id: `${ctx.nowMs.toString(36)}${(d.seq++).toString(36)}`,

@@ -121,6 +121,7 @@ class DeliveryGuard:
         clock: Callable[[], float] = time.monotonic,
         budget_s: float = RETRY_BUDGET_S,
         enabled: bool = True,
+        skip_posts: bool = False,
     ) -> None:
         self.state = state
         self.now_utc = now_utc
@@ -130,6 +131,9 @@ class DeliveryGuard:
         self.budget_s = budget_s
         self.waited_s = 0.0
         self.enabled = enabled
+        # First run after /resume: everything is recorded as seen, nothing reaches Telegram.
+        self.skip_posts = skip_posts
+        self.skipped = 0
         self.changed = False
 
     # ---- outage memory -------------------------------------------------------------------
@@ -189,7 +193,7 @@ class DeliveryGuard:
 
     # ---- the wrapper ---------------------------------------------------------------------
     def wrap(self, kind: str, fn: Callable[..., SendResult]) -> Callable[..., SendResult]:
-        if not self.enabled:
+        if not self.enabled and not self.skip_posts:
             return fn
 
         def guarded(*args: Any, **kwargs: Any) -> SendResult:
@@ -201,6 +205,9 @@ class DeliveryGuard:
     def call(
         self, kind: str, fn: Callable[..., SendResult], *args: Any, **kwargs: Any
     ) -> SendResult:
+        if self.skip_posts:
+            self.skipped += 1
+            return SendResult(ok=True, message_id=None)
         retries = 0
         repeats = 0
         while True:

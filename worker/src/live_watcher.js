@@ -11,7 +11,7 @@
  *   heavy work (charts, telemetry, strategy, results/standings, FIA PDFs, YouTube highlights).
  */
 
-import { dispatchWorkflow } from "./scheduler.js";
+import { dispatchWorkflow, PAUSE_KV_KEY } from "./scheduler.js";
 import { normalizeDelivery, outboxBusy, outboxCounts, post, processOutbox, tgSend } from "./delivery.js";
 
 export const WATCH_LEAD_MINUTES = 75;
@@ -423,13 +423,23 @@ export async function runLiveWatcherTick(
 
   // Phase 2: safe delivery. Posts that wait (429) or may have arrived (5xx/timeout) are kept in
   // state.delivery and handled here first, before anything new is posted.
-  const dctx = { env, fetchImpl: trackedFetch, channelId, nowMs, d: state.delivery, changed: false };
+  // Owner /pause: nothing is sent to the channel; what happens meanwhile is skipped for good.
+  let paused = false;
+  if (env?.ALERTS_KV) {
+    try {
+      paused = Boolean(await env.ALERTS_KV.get(PAUSE_KV_KEY));
+    } catch {
+      paused = false;
+    }
+  }
+  const tgc = (...args) => (paused ? Promise.resolve({ ok: false, paused: true }) : tgCall(...args));
+  const dctx = { env, fetchImpl: trackedFetch, channelId, nowMs, d: state.delivery, changed: false, paused };
   const onPosted = async (item, messageId) => {
     const slot = item.slot;
     if (!slot?.statusKey || messageId == null) return;
     const cur = state.sessionStatus[slot.statusKey];
     if (cur && cur.messageId != null) return;
-    const pinRes = await tgCall(
+    const pinRes = await tgc(
       env,
       "pinChatMessage",
       { chat_id: channelId, message_id: messageId, disable_notification: true },
@@ -447,7 +457,8 @@ export async function runLiveWatcherTick(
     stateDirty = true;
     actions.push(`delivered_late:${slot.stage}`);
   };
-  if (channelId) {
+  if (paused) actions.push("paused");
+  if (channelId && !paused) {
     await processOutbox(dctx, onPosted);
     if (dctx.changed) stateDirty = true;
   }
@@ -523,7 +534,7 @@ export async function runLiveWatcherTick(
     if (!channelId || state.descPermissionMissing || !desc || desc === state.lastChannelDesc) {
       return;
     }
-    const res = await tgCall(env, "setChatDescription", { chat_id: channelId, description: desc }, trackedFetch);
+    const res = await tgc(env, "setChatDescription", { chat_id: channelId, description: desc }, trackedFetch);
     if (res.ok) {
       state.lastChannelDesc = desc;
       stateDirty = true;
@@ -545,13 +556,17 @@ export async function runLiveWatcherTick(
         tag: "reminder",
         slot: { statusKey, stage: "reminder", lastEditMin: minsRem },
       });
-      if (sendRes.pending) {
+      if (sendRes.skipped) {
+        state.sessionStatus[statusKey] = { messageId: null, stage: "reminder", lastText: text, pinned: false, skipped: true };
+        stateDirty = true;
+        actions.push("reminder_skipped_paused");
+      } else if (sendRes.pending) {
         // Waiting or being checked: never post a second one; delivery fills in messageId.
         state.sessionStatus[statusKey] = { messageId: null, stage: "reminder", lastText: text, pinned: false, lastEditMin: minsRem, pendingId: sendRes.id };
         stateDirty = true;
         actions.push("reminder_pending");
       } else if (sendRes.ok && sendRes.messageId != null) {
-        const pinRes = await tgCall(
+        const pinRes = await tgc(
           env,
           "pinChatMessage",
           { chat_id: channelId, message_id: sendRes.messageId, disable_notification: true },
@@ -568,7 +583,7 @@ export async function runLiveWatcherTick(
         actions.push("reminder_sent_pinned");
       }
     } else if (entry && entry.stage === "reminder" && entry.lastText !== text && entry.messageId != null) {
-      const editRes = await tgCall(
+      const editRes = await tgc(
         env,
         "editMessageText",
         {
@@ -615,12 +630,16 @@ export async function runLiveWatcherTick(
         tag: "live",
         slot: { statusKey, stage: "live", lastEditMin: minsIn },
       });
-      if (sendRes.pending) {
+      if (sendRes.skipped) {
+        state.sessionStatus[statusKey] = { messageId: null, stage: "live", lastText: text, pinned: false, skipped: true };
+        stateDirty = true;
+        actions.push("live_skipped_paused");
+      } else if (sendRes.pending) {
         state.sessionStatus[statusKey] = { messageId: null, stage: "live", lastText: text, pinned: false, lastEditMin: minsIn, pendingId: sendRes.id };
         stateDirty = true;
         actions.push("live_pending");
       } else if (sendRes.ok && sendRes.messageId != null) {
-        const pinRes = await tgCall(
+        const pinRes = await tgc(
           env,
           "pinChatMessage",
           { chat_id: channelId, message_id: sendRes.messageId, disable_notification: true },
@@ -637,7 +656,7 @@ export async function runLiveWatcherTick(
         actions.push("live_sent_pinned");
       }
     } else if (entry && (entry.stage !== "live" || entry.lastText !== text) && entry.messageId != null) {
-      const editRes = await tgCall(
+      const editRes = await tgc(
         env,
         "editMessageText",
         {
@@ -805,7 +824,7 @@ export async function runLiveWatcherTick(
   else if (nowMs >= active.endMs && !isPlaceholder) {
     if (entry && entry.stage !== "finished" && entry.messageId != null && channelId) {
       const finText = formatSessionFinishedText(active.gpName, active.sessionKey);
-      const editRes = await tgCall(
+      const editRes = await tgc(
         env,
         "editMessageText",
         {
@@ -821,7 +840,7 @@ export async function runLiveWatcherTick(
         entry.stage = "finished";
         entry.lastText = finText;
         if (entry.pinned) {
-          await tgCall(env, "unpinChatMessage", { chat_id: channelId, message_id: entry.messageId }, trackedFetch);
+          await tgc(env, "unpinChatMessage", { chat_id: channelId, message_id: entry.messageId }, trackedFetch);
           entry.pinned = false;
         }
         stateDirty = true;
@@ -834,7 +853,11 @@ export async function runLiveWatcherTick(
       await maybeUpdateDesc(buildLiveChannelDescription({ nextGp: next.gpName, daysUntil }));
     }
 
-    if (!state.dispatchedEnds[statusKey] && env?.GITHUB_TOKEN) {
+    if (!state.dispatchedEnds[statusKey] && paused) {
+      state.dispatchedEnds[statusKey] = `skipped_paused:${new Date(nowMs).toISOString()}`;
+      stateDirty = true;
+      actions.push("gha_dispatch_skipped_paused");
+    } else if (!state.dispatchedEnds[statusKey] && env?.GITHUB_TOKEN) {
       try {
         await dispatchFn(env, { source: `session_end:${statusKey}`, fetchImpl: trackedFetch, nowMs });
         state.dispatchedEnds[statusKey] = new Date(nowMs).toISOString();
