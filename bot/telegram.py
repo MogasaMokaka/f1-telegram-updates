@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from dataclasses import dataclass
@@ -43,6 +44,8 @@ class SendResult:
     used_rich: bool = False
     fallback_reason: str | None = None
     retry_after: int | None = None
+    # True when Telegram certainly did NOT post (429 / never connected): safe to retry.
+    retryable: bool = False
     poll_options: tuple[dict[str, Any], ...] = ()
 
 
@@ -57,6 +60,31 @@ def _load_credentials() -> tuple[str, str]:
     return token, channel_id
 
 
+_NEVER_CONNECTED = (
+    "NewConnectionError",
+    "NameResolutionError",
+    "Failed to resolve",
+    "getaddrinfo failed",
+    "Connection refused",
+    "ConnectTimeout",
+)
+
+
+def _network_error(exc: Exception, token: str, what: str) -> SendResult:
+    """A transport error: 'retry' if the connection never opened, otherwise delivery is unknown."""
+    safe_msg = str(exc).replace(token, "[REDACTED]") if token else str(exc)
+    never = isinstance(exc, requests.ConnectTimeout) or any(m in safe_msg for m in _NEVER_CONNECTED)
+    if never:
+        return SendResult(
+            ok=False, error=f"Could not connect to Telegram ({what}).", retryable=True
+        )
+    return SendResult(
+        ok=False,
+        error=f"Network error on {what}: {safe_msg} — delivery uncertain.",
+        delivery_uncertain=True,
+    )
+
+
 def _reply_parameters(message_id: int) -> dict[str, Any]:
     """Reply target that still delivers the post if the original message was deleted."""
     return {"message_id": message_id, "allow_sending_without_reply": True}
@@ -68,13 +96,16 @@ def _is_not_modified(error: str | None) -> bool:
 
 
 def _parse_telegram_response(response: requests.Response, *, used_rich: bool = False) -> SendResult:
+    server_error = int(getattr(response, "status_code", 200) or 200) >= 500
     try:
         data = response.json()
     except ValueError:
+        # A 5xx (or an unreadable 200) never proves that nothing was posted.
         return SendResult(
             ok=False,
             error=f"Telegram returned HTTP {response.status_code} with non-JSON body.",
             used_rich=used_rich,
+            delivery_uncertain=server_error or response.ok,
         )
 
     if not response.ok or not data.get("ok"):
@@ -88,6 +119,8 @@ def _parse_telegram_response(response: requests.Response, *, used_rich: bool = F
             error=str(description),
             used_rich=used_rich,
             retry_after=retry_after,
+            retryable=retry_after is not None or response.status_code == 429,
+            delivery_uncertain=server_error,
         )
 
     result_obj = data.get("result")
@@ -135,6 +168,8 @@ def send_message(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -142,8 +177,7 @@ def send_message(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error contacting Telegram: {safe_msg}")
+        return _network_error(exc, token, "Network error contacting Telegram")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -172,6 +206,8 @@ def send_rich_message(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -179,27 +215,15 @@ def send_rich_message(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        reason = f"Network error on sendRichMessage: {safe_msg}"
-        logger.warning("Rich message failed (%s); falling back to <pre> HTML.", reason)
-        fb = send_message(
-            fallback_html,
-            reply_to_message_id=reply_to_message_id,
-            disable_notification=disable_notification,
-            timeout=timeout,
-            session=session,
-        )
-        return SendResult(
-            ok=fb.ok,
-            message_id=fb.message_id,
-            error=fb.error,
-            delivery_uncertain=fb.delivery_uncertain,
-            used_rich=False,
-            fallback_reason=reason,
-        )
+        # Never fall back here: the rich message may already be in the channel (or nothing
+        # works at all). The delivery guard retries or checks it.
+        return _network_error(exc, token, "sendRichMessage")
 
     rich_result = _parse_telegram_response(response, used_rich=True)
     if rich_result.ok:
+        return rich_result
+    if rich_result.retryable or rich_result.delivery_uncertain:
+        # 429 / 5xx: a plain copy now could double the post.
         return rich_result
 
     reason = rich_result.error or "Unknown sendRichMessage error"
@@ -245,6 +269,8 @@ def edit_rich_message(
     for attempt in range(2):
         try:
             resp = client.post(url, json=rich_payload, timeout=timeout)
+        except requests.ConnectTimeout as exc:
+            return _network_error(exc, token, "connect")
         except requests.Timeout:
             return SendResult(
                 ok=False,
@@ -252,14 +278,18 @@ def edit_rich_message(
                 delivery_uncertain=True,
             )
         except requests.RequestException as exc:
-            safe_msg = str(exc).replace(token, "[REDACTED]")
-            return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
+            return _network_error(exc, token, "Network error editing message")
 
         rich_res = _parse_telegram_response(resp, used_rich=True)
         if rich_res.ok or _is_not_modified(rich_res.error):
             # Identical content is already displayed: never downgrade it to the <pre> fallback.
             return SendResult(ok=True, message_id=message_id, used_rich=True)
+        if rich_res.delivery_uncertain:
+            # A 5xx may have applied the rich edit: the guard repeats it instead of downgrading.
+            return rich_res
         if rich_res.retry_after is None or attempt == 1:
+            if rich_res.retry_after is not None:
+                return rich_res
             break
         logger.warning(
             "Telegram 429 on rich editMessageText; sleeping %ss (retry_after).",
@@ -277,6 +307,8 @@ def edit_rich_message(
     }
     try:
         fb_resp = client.post(url, json=fb_payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -284,8 +316,7 @@ def edit_rich_message(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error editing message fallback: {safe_msg}")
+        return _network_error(exc, token, "Network error editing message fallback")
 
     fb_res = _parse_telegram_response(fb_resp, used_rich=False)
     if fb_res.ok or _is_not_modified(fb_res.error):
@@ -318,6 +349,8 @@ def pin_chat_message(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -325,8 +358,7 @@ def pin_chat_message(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error pinning message: {safe_msg}")
+        return _network_error(exc, token, "Network error pinning message")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -349,6 +381,8 @@ def unpin_chat_message(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -356,8 +390,7 @@ def unpin_chat_message(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error unpinning message: {safe_msg}")
+        return _network_error(exc, token, "Network error unpinning message")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -393,6 +426,8 @@ def send_document(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, data=data, files=files, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -400,8 +435,7 @@ def send_document(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error contacting Telegram: {safe_msg}")
+        return _network_error(exc, token, "Network error contacting Telegram")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -429,6 +463,8 @@ def edit_message_text(
     for attempt in range(2):
         try:
             resp = client.post(url, json=payload, timeout=timeout)
+        except requests.ConnectTimeout as exc:
+            return _network_error(exc, token, "connect")
         except requests.Timeout:
             return SendResult(
                 ok=False,
@@ -436,8 +472,7 @@ def edit_message_text(
                 delivery_uncertain=True,
             )
         except requests.RequestException as exc:
-            safe_msg = str(exc).replace(token, "[REDACTED]")
-            return SendResult(ok=False, error=f"Network error editing message: {safe_msg}")
+            return _network_error(exc, token, "Network error editing message")
 
         res = _parse_telegram_response(resp, used_rich=False)
         if not res.ok and _is_not_modified(res.error):
@@ -509,6 +544,8 @@ def send_media_group(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, data=data, files=files, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -516,8 +553,7 @@ def send_media_group(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error contacting Telegram: {safe_msg}")
+        return _network_error(exc, token, "Network error contacting Telegram")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -542,6 +578,8 @@ def send_sticker(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -549,8 +587,7 @@ def send_sticker(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error sending sticker: {safe_msg}")
+        return _network_error(exc, token, "Network error sending sticker")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -573,6 +610,8 @@ def delete_message(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -580,8 +619,7 @@ def delete_message(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error deleting message: {safe_msg}")
+        return _network_error(exc, token, "Network error deleting message")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -616,6 +654,8 @@ def send_photo(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, data=data, files=files, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -623,8 +663,7 @@ def send_photo(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error sending photo: {safe_msg}")
+        return _network_error(exc, token, "Network error sending photo")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -658,6 +697,8 @@ def send_poll(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False,
@@ -665,8 +706,7 @@ def send_poll(
             delivery_uncertain=True,
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error sending poll: {safe_msg}")
+        return _network_error(exc, token, "Network error sending poll")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -685,13 +725,14 @@ def stop_poll(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(
             ok=False, error="stopPoll timed out — delivery uncertain.", delivery_uncertain=True
         )
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error stopping poll: {safe_msg}")
+        return _network_error(exc, token, "Network error stopping poll")
 
     try:
         data = response.json()
@@ -724,11 +765,12 @@ def set_chat_description(
     client = session or _TELEGRAM_SESSION
     try:
         response = client.post(url, json=payload, timeout=timeout)
+    except requests.ConnectTimeout as exc:
+        return _network_error(exc, token, "connect")
     except requests.Timeout:
         return SendResult(ok=False, error="setChatDescription timed out.", delivery_uncertain=True)
     except requests.RequestException as exc:
-        safe_msg = str(exc).replace(token, "[REDACTED]")
-        return SendResult(ok=False, error=f"Network error setting description: {safe_msg}")
+        return _network_error(exc, token, "Network error setting description")
 
     return _parse_telegram_response(response, used_rich=False)
 
@@ -779,3 +821,62 @@ def pin_and_try_delete_service_message(
         del_res = d_fn(message_id + 1)
         service_deleted = bool(del_res.ok)
     return pin_res, service_deleted
+
+
+def probe_channel_message(
+    message_id: int,
+    *,
+    timeout: int = SEND_TIMEOUT_SECONDS,
+    session: requests.Session | None = None,
+) -> tuple[str, str]:
+    """Look at one channel message without posting anything in the channel.
+
+    Forwards it silently to the owner's private chat (OWNER_ID) and deletes the copy at once.
+    Returns ("found", text) | ("absent", "") | ("down", "") | ("unclear", "").
+    """
+    token, channel_id = _load_credentials()
+    owner = os.getenv("OWNER_ID", "").strip()
+    if not owner:
+        return "unclear", ""
+    client = session or _TELEGRAM_SESSION
+    base = f"{TELEGRAM_API_BASE}/bot{token}"
+    try:
+        resp = client.post(
+            f"{base}/forwardMessage",
+            json={
+                "chat_id": owner,
+                "from_chat_id": channel_id,
+                "message_id": int(message_id),
+                "disable_notification": True,
+            },
+            timeout=timeout,
+        )
+        data = resp.json()
+    except (requests.RequestException, ValueError):
+        return "down", ""
+    if data.get("ok"):
+        msg = data.get("result") or {}
+        copy_id = msg.get("message_id")
+        if copy_id is not None:
+            with contextlib.suppress(requests.RequestException):
+                client.post(
+                    f"{base}/deleteMessage",
+                    json={"chat_id": owner, "message_id": copy_id},
+                    timeout=timeout,
+                )
+        import json as _json
+
+        body = (
+            msg.get("text")
+            or msg.get("caption")
+            or _json.dumps(msg.get("rich_message") or msg.get("poll") or {}, ensure_ascii=False)
+        )
+        return "found", str(body)
+    desc = str(data.get("description") or "").lower()
+    if "message to forward not found" in desc or "message_id_invalid" in desc:
+        return "absent", ""
+    if resp.status_code == 429 or resp.status_code >= 500:
+        return "down", ""
+    if "can't be forwarded" in desc:
+        return "found", ""
+    return "unclear", ""

@@ -33,6 +33,7 @@ from bot.charts import (
     render_constructors_progression_chart,
 )
 from bot.data_export import DEFAULT_SITE_DATA_DIR, export_round_archive, load_season_constructors
+from bot.delivery import DeliveryGuard, resolve_pending
 from bot.extras import (
     build_channel_description,
     build_dotd_poll,
@@ -202,6 +203,7 @@ from bot.telegram import (
     edit_rich_message,
     pin_and_try_delete_service_message,
     pin_chat_message,
+    probe_channel_message,
     send_document,
     send_media_group,
     send_message,
@@ -296,6 +298,8 @@ def run_poll(
     | None = None,
     openf1_hook_fn: Callable[..., bool] | None = None,
     fetch_round_session_fn: Callable[[str, int, str], dict[str, Any] | None] = fetch_round_session,
+    probe_fn: Callable[[int], tuple[str, str]] | None = probe_channel_message,
+    delivery_sleep_fn: Callable[[float], None] = time.sleep,
 ) -> RunReport:
     """Execute one polling pass (or baseline initialization if state.json is missing)."""
     run_started_mono = time.monotonic()
@@ -569,6 +573,44 @@ def run_poll(
     assert existing_state is not None
     state = BotState.from_dict(existing_state.to_dict())
     state_changed = False
+
+    # Phase 2 delivery guard: every channel send is classified ok / retry / unknown / refused.
+    # Unknown posts are kept as "checking" and looked for by the next run (bot/delivery.py).
+    raw_plain_fn = send_plain_fn
+    raw_rich_fn = send_rich_fn
+    raw_doc_fn = send_doc_fn
+    guard = DeliveryGuard(
+        state,
+        now_utc,
+        alert_fn=None if dry_run else raw_plain_fn,
+        sleep=delivery_sleep_fn,
+        enabled=not dry_run,
+    )
+    send_rich_fn = guard.wrap("rich", send_rich_fn)
+    send_plain_fn = guard.wrap("plain", send_plain_fn)
+    send_doc_fn = guard.wrap("document", send_doc_fn)
+    send_media_group_fn = guard.wrap("media_group", send_media_group_fn)
+    send_sticker_fn = guard.wrap("sticker", send_sticker_fn)
+    _send_photo = guard.wrap("photo", _send_photo)
+    _send_poll = guard.wrap("poll", _send_poll)
+    edit_plain_fn = guard.wrap("edit_plain", edit_plain_fn)
+    edit_rich_fn = guard.wrap("edit_rich", edit_rich_fn)
+    pin_fn = guard.wrap("pin", pin_fn)
+    unpin_fn = guard.wrap("unpin", unpin_fn)
+    if not dry_run and any(p.get("status") == "checking" for p in state.pending_posts):
+        for line in resolve_pending(
+            state,
+            now_utc,
+            probe=probe_fn,
+            guard=guard,
+            send_rich_fn=raw_rich_fn,
+            send_plain_fn=raw_plain_fn,
+            send_doc_fn=raw_doc_fn,
+            download_pdf_fn=download_pdf_fn,
+            alert_fn=raw_plain_fn,
+        ):
+            logger.info("Delivery check: %s", line)
+            report.posts_sent.append(f"delivery_check: {line}")
 
     # Update health & source status in memory
     state.health_stats["runs"] = int(state.health_stats.get("runs") or 0) + 1
@@ -2538,6 +2580,8 @@ def run_poll(
             if export_data_dir is not None
             else (DEFAULT_SITE_DATA_DIR if state_path == DEFAULT_STATE_PATH else None)
         )
+
+        state_changed = state_changed or guard.changed
 
         # Phase 6G: Build ONE normalized DataSnapshot for site/data export + consistency check
         exp_ds: dict[str, Any] | None = None

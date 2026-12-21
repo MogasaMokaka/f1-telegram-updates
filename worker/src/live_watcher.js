@@ -12,6 +12,7 @@
  */
 
 import { dispatchWorkflow } from "./scheduler.js";
+import { normalizeDelivery, outboxBusy, outboxCounts, post, processOutbox, tgSend } from "./delivery.js";
 
 export const WATCH_LEAD_MINUTES = 75;
 export const WATCH_TAIL_MINUTES = 15;
@@ -23,7 +24,6 @@ export const EAT_OFFSET_MS = 3 * 60 * 60 * 1000; // Africa/Dar_es_Salaam (UTC+3,
 
 export const OPENF1_BASE_URL = "https://api.openf1.org/v1";
 export const JOLPICA_BASE_URL = "https://api.jolpi.ca/ergast/f1";
-const TELEGRAM_API_BASE = "https://api.telegram.org";
 
 export const SESSION_DURATION_MIN = {
   fp1: 60,
@@ -322,32 +322,10 @@ function createSubrequestTracker(fetchImpl) {
   return { trackedFetch, getCount: () => count };
 }
 
+// Edits, pins and descriptions: safe to repeat, so a failed one is simply tried again next tick.
+// New channel posts never use this directly: they go through post() (delivery.js).
 async function tgCall(env, method, payload, fetchImpl) {
-  const token = env?.TELEGRAM_BOT_TOKEN;
-  if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN not configured" };
-  const url = `${TELEGRAM_API_BASE}/bot${token}/${method}`;
-  try {
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (res.ok && body.ok) {
-      return {
-        ok: true,
-        messageId: body.result?.message_id ?? null,
-        result: body.result,
-      };
-    }
-    const desc = String(body.description || `HTTP ${res.status}`);
-    if (desc.toLowerCase().includes("message is not modified")) {
-      return { ok: true, notModified: true };
-    }
-    return { ok: false, error: desc, status: res.status };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
+  return tgSend(env, method, payload, fetchImpl);
 }
 
 async function fetchJson(url, fetchImpl) {
@@ -437,10 +415,42 @@ export async function runLiveWatcherTick(
     dispatchedEnds: stored.dispatchedEnds || {},
     lastChannelDesc: stored.lastChannelDesc || "",
     descPermissionMissing: Boolean(stored.descPermissionMissing),
+    delivery: normalizeDelivery(stored.delivery),
   };
 
   let stateDirty = false;
   const actions = [];
+
+  // Phase 2: safe delivery. Posts that wait (429) or may have arrived (5xx/timeout) are kept in
+  // state.delivery and handled here first, before anything new is posted.
+  const dctx = { env, fetchImpl: trackedFetch, channelId, nowMs, d: state.delivery, changed: false };
+  const onPosted = async (item, messageId) => {
+    const slot = item.slot;
+    if (!slot?.statusKey || messageId == null) return;
+    const cur = state.sessionStatus[slot.statusKey];
+    if (cur && cur.messageId != null) return;
+    const pinRes = await tgCall(
+      env,
+      "pinChatMessage",
+      { chat_id: channelId, message_id: messageId, disable_notification: true },
+      trackedFetch
+    );
+    state.sessionStatus[slot.statusKey] = {
+      ...(cur || {}),
+      messageId,
+      stage: cur?.stage || slot.stage,
+      lastText: item.text,
+      pinned: Boolean(pinRes.ok),
+      lastEditMin: cur?.lastEditMin ?? slot.lastEditMin ?? null,
+      pendingId: undefined,
+    };
+    stateDirty = true;
+    actions.push(`delivered_late:${slot.stage}`);
+  };
+  if (channelId) {
+    await processOutbox(dctx, onPosted);
+    if (dctx.changed) stateDirty = true;
+  }
 
   // 2. Refresh calendar every 6h (prefer static site/data/calendar.json, fallback to Jolpica)
   if (!state.calendar || nowMs - state.calendarFetchedAt >= CALENDAR_REFRESH_MS) {
@@ -472,6 +482,7 @@ export async function runLiveWatcherTick(
     } else {
       nextAlarmMs = nowMs + CALENDAR_REFRESH_MS;
     }
+    if (outboxBusy(state.delivery)) nextAlarmMs = Math.min(nextAlarmMs, nowMs + TICK_INTERVAL_MS);
     const sleepInfo = {
       mode: "sleeping",
       activeSession: null,
@@ -489,6 +500,7 @@ export async function runLiveWatcherTick(
       subrequests: getCount(),
       lastTickAt: new Date(nowMs).toISOString(),
       actions,
+      delivery: outboxCounts(state.delivery),
     };
     if (stateDirty) {
       await storage.put("watcherState", state);
@@ -528,19 +540,17 @@ export async function runLiveWatcherTick(
     const minsRem = Math.max(1, Math.round(deltaMin));
     const text = formatSessionReminderText(active.gpName, active.sessionKey, active.startMs, minsRem);
     if (!entry && channelId) {
-      const sendRes = await tgCall(
-        env,
-        "sendMessage",
-        {
-          chat_id: channelId,
-          text,
-          parse_mode: "HTML",
-          disable_notification: true,
-          link_preview_options: { is_disabled: true },
-        },
-        trackedFetch
-      );
-      if (sendRes.ok && sendRes.messageId != null) {
+      const sendRes = await post(dctx, text, {
+        silent: true,
+        tag: "reminder",
+        slot: { statusKey, stage: "reminder", lastEditMin: minsRem },
+      });
+      if (sendRes.pending) {
+        // Waiting or being checked: never post a second one; delivery fills in messageId.
+        state.sessionStatus[statusKey] = { messageId: null, stage: "reminder", lastText: text, pinned: false, lastEditMin: minsRem, pendingId: sendRes.id };
+        stateDirty = true;
+        actions.push("reminder_pending");
+      } else if (sendRes.ok && sendRes.messageId != null) {
         const pinRes = await tgCall(
           env,
           "pinChatMessage",
@@ -600,19 +610,16 @@ export async function runLiveWatcherTick(
     });
 
     if (!entry && deltaMin >= -15 && channelId) {
-      const sendRes = await tgCall(
-        env,
-        "sendMessage",
-        {
-          chat_id: channelId,
-          text,
-          parse_mode: "HTML",
-          disable_notification: true,
-          link_preview_options: { is_disabled: true },
-        },
-        trackedFetch
-      );
-      if (sendRes.ok && sendRes.messageId != null) {
+      const sendRes = await post(dctx, text, {
+        silent: true,
+        tag: "live",
+        slot: { statusKey, stage: "live", lastEditMin: minsIn },
+      });
+      if (sendRes.pending) {
+        state.sessionStatus[statusKey] = { messageId: null, stage: "live", lastText: text, pinned: false, lastEditMin: minsIn, pendingId: sendRes.id };
+        stateDirty = true;
+        actions.push("live_pending");
+      } else if (sendRes.ok && sendRes.messageId != null) {
         const pinRes = await tgCall(
           env,
           "pinChatMessage",
@@ -707,19 +714,9 @@ export async function runLiveWatcherTick(
           if (!classified || seenRc.has(classified.dedupKey)) continue;
           seenRc.add(classified.dedupKey);
           const disableNotif = applyQuietHours(!classified.loud, nowMs);
-          const sr = await tgCall(
-            env,
-            "sendMessage",
-            {
-              chat_id: channelId,
-              text: classified.text,
-              parse_mode: "HTML",
-              disable_notification: disableNotif,
-              link_preview_options: { is_disabled: true },
-            },
-            trackedFetch
-          );
+          const sr = await post(dctx, classified.text, { silent: disableNotif, tag: `rc_${classified.kind}` });
           if (sr.ok) actions.push(`rc_${classified.kind}`);
+          else if (sr.pending) actions.push(`rc_${classified.kind}_pending`);
         }
         if (maxRcDate !== lastRc || seenRc.size !== (state.seenRcKeys[statusKey] || []).length) {
           state.lastRcDate[statusKey] = maxRcDate;
@@ -751,19 +748,9 @@ export async function runLiveWatcherTick(
           if (freshPits.length > 0) {
             const pitMsg = formatLivePitStops(freshPits, of1Info.drivers);
             if (pitMsg) {
-              const sr = await tgCall(
-                env,
-                "sendMessage",
-                {
-                  chat_id: channelId,
-                  text: pitMsg,
-                  parse_mode: "HTML",
-                  disable_notification: true,
-                  link_preview_options: { is_disabled: true },
-                },
-                trackedFetch
-              );
+              const sr = await post(dctx, pitMsg, { silent: true, tag: "pits" });
               if (sr.ok) actions.push(`pits_sent:${freshPits.length}`);
+              else if (sr.pending) actions.push("pits_pending");
             }
           }
           if (maxPitDate !== lastPit || seenPit.size !== (state.seenPitKeys[statusKey] || []).length) {
@@ -798,19 +785,9 @@ export async function runLiveWatcherTick(
             const fromLbl = of1Info.drivers?.[changedTo.from]?.code || `#${changedTo.from}`;
             const toLbl = of1Info.drivers?.[changedTo.to]?.code || `#${changedTo.to}`;
             const leadText = `🏎 <b>Lead Change:</b> ${escHtml(toLbl)} takes P1 from ${escHtml(fromLbl)}`;
-            const sr = await tgCall(
-              env,
-              "sendMessage",
-              {
-                chat_id: channelId,
-                text: leadText,
-                parse_mode: "HTML",
-                disable_notification: true,
-                link_preview_options: { is_disabled: true },
-              },
-              trackedFetch
-            );
+            const sr = await post(dctx, leadText, { silent: true, tag: "lead" });
             if (sr.ok) actions.push(`lead_change:${toLbl}`);
+            else if (sr.pending) actions.push("lead_change_pending");
           }
           if (maxPosDate !== lastPos || latestLead !== (state.lastLeadDriver[statusKey] ?? null)) {
             state.lastPosDate[statusKey] = maxPosDate;
@@ -894,8 +871,10 @@ export async function runLiveWatcherTick(
     wallMs: Date.now() - startWallMs,
     lastTickAt: new Date(nowMs).toISOString(),
     actions,
+    delivery: outboxCounts(state.delivery),
   };
 
+  if (dctx.changed) stateDirty = true;
   if (stateDirty) {
     await storage.put("watcherState", state);
   }

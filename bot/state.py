@@ -95,6 +95,10 @@ class BotState:
     result_watch: dict[str, dict[str, Any]] = field(default_factory=dict)
     standings_watch: dict[str, Any] | None = None
     posted_amendments: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Delivery ledger: posts whose Telegram answer was unclear ("checking" -> sent/resent/unclear)
+    pending_posts: list[dict[str, Any]] = field(default_factory=list)
+    # Telegram outage memory: {"since": iso, "alerted": bool}
+    telegram_outage: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.posted_fia_docs:
@@ -168,6 +172,8 @@ class BotState:
                 dict(self.standings_watch) if isinstance(self.standings_watch, dict) else None
             ),
             "posted_amendments": {k: dict(v) for k, v in self.posted_amendments.items()},
+            "pending_posts": [dict(p) for p in self.pending_posts],
+            "telegram_outage": dict(self.telegram_outage),
         }
 
     @classmethod
@@ -268,6 +274,10 @@ class BotState:
                 for k, v in (data.get("posted_amendments") or {}).items()
                 if isinstance(v, dict)
             },
+            pending_posts=[
+                dict(p) for p in (data.get("pending_posts") or []) if isinstance(p, dict)
+            ],
+            telegram_outage=dict(data.get("telegram_outage") or {}),
         )
 
 
