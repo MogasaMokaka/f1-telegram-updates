@@ -7,7 +7,7 @@ A plain-words brief for a new planner joining this project. For deep technical d
 This project runs an automated Formula 1 updates service on Telegram with three parts:
 
 1. **Channel poster (Python bot):** Posts race-week previews, track maps, weather forecasts, live pinned session countdowns (`~Lap N/Total (est.)` during races/sprints), starting grids, practice/qualifying/sprint/race results, telemetry charts, tyre strategy, teammate battles, polls, official FIA stewards' PDFs (grouped and summarized), amended-results alerts, penalty points, and official F1 YouTube session highlights. All times are in **EAT (UTC+3)**.
-2. **Interactive bot (`@jaqcusf1bot`):** Answers DM/chat commands (`/start`, `/next`, `/standings`, `/constructors`, `/results`, `/quali`, `/calendar`, `/driver`, `/help`) and powers sharing from the Mini App.
+2. **Interactive bot (`@jaqcusf1bot`):** In the private chat, a button menu (Next race, Standings, Results, Calendar, FIA, Open Dashboard, Help) where every tap edits the same message; typed commands (`/next`, `/standings`, `/constructors`, `/results`, `/quali`, `/calendar`, `/driver`) open the same screens. The owner also has `/status`, `/pause`, `/resume`, `/run`. In groups it answers the commands as before, and it powers sharing from the Mini App.
 3. **Telegram Mini App dashboard:** A static web app hosted on GitHub Pages showing standings, next race, results, calendar, stats, FIA docs, charts, and live info. Deep link: `https://t.me/jaqcusf1bot/dashboard?mode=fullscreen` (with optional `startapp=<tab>`).
 
 Posts follow strict **loud vs. silent** rules: major competitive moments (Race, Sprint, Q3/SQ3, grids, standings updates, amended results, real penalties) send normal notifications; routine updates, charts, polls, summons, and error alerts stay silent. During **quiet hours (`23:00–07:00 EAT`)**, only Race, Sprint, and Q3/SQ3 notify loudly.
@@ -37,20 +37,23 @@ There are no dedicated servers to manage — everything runs on free serverless/
 ## 3. Rules and Guides Already in This Repo
 
 - **`README.md`** — Post schedule, loud/silent rules, quiet hours, and live watcher overview.
+- **`AGENTS.md`** — The working rules every AI agent follows here (`GEMINI.md` just points to it).
 - **`HANDOVER.md`** — Technical map: full file tree, API limits, `state.json` fields, CLI commands, Worker deploy/pause steps, and troubleshooting.
-- **`tests/REGRESSIONS.md`** — Regression ledger mapping **25 fixed bugs** to exact automated tests. CI enforces it (`tests/test_regressions_ledger.py` fails if a guarding test is renamed or removed).
-- **CI checks (`.github/workflows/tests.yml`)** — Runs on PRs and pushes to `master` (ignoring `state.json` commits): `ruff check`, `ruff format --check`, `mypy bot`, `pytest` (**110 tests**, including Playwright Mini App UI tests), and `node --test` for Worker/Mini App tests.
+- **`tests/REGRESSIONS.md`** — Regression ledger mapping **32 fixed bugs** to exact automated tests. CI enforces it (`tests/test_regressions_ledger.py` fails if a guarding test is renamed or removed).
+- **CI checks (`.github/workflows/tests.yml`)** — Runs on PRs and pushes to `master` (ignoring `state.json` commits): `ruff check`, `ruff format --check`, `mypy bot`, `pytest` (**135 tests**, including Playwright Mini App UI tests), and `node --test` on every `worker/test/*.test.js` (**64 tests**).
+- **Worker deploys** only with `cd worker && npm run deploy`, which runs all Worker tests first and refuses on a failure.
 - **Core data rules enforced in code/tests:**
   - *Strict per-season isolation:* Never fall back from season `X` to `X-1` for standings, stats, charts, or FIA `car_map` driver names.
   - *FIA identity dedup:* Deduplicate by `(season, gp_slug, doc_number)`; renamed URLs are ignored silently, content changes post one silent `Updated:` reply.
   - *Amended results:* Watch posted races, sprints, and qualifying for 7 days; if Jolpica changes, post one loud `Results amended` reply, edit pinned standings, and re-export `site/data/`.
-  - *Atomic state & no duplicate sends:* Never retry Telegram sends on timeout (mark seen and warn).
+  - *No lost or doubled posts:* every Telegram answer is ok / retry / unknown / refused; unknown posts are checked by message number on the next run and only resent (with ⏪) when certainly missing. Posts older than 30 minutes are listed instead of resent.
+  - *FIA rulings:* a decision with several rulings shows each one, and "What it means" follows the final ruling (e.g. Doc 67, Abu Dhabi 2026: petition admissible, then rejected; Norris's 5s penalty stands).
 
 ## 4. What's Live Right Now
 
 - **Repository:** `MogasaMokaka/f1-telegram-updates` on `master`.
 - **Active season in `state.json`:** `2026` (last completed race: Round 23; last recorded poll: `2026-12-11T18:05:41Z`). All tracked sources (`jolpica`, `fia`, `youtube`, `telegram`) last reported healthy (`ok: true`).
-- **Automation:** Cloudflare Worker cron (`*/5 * * * *`) triggers `f1_bot.yml` and monitors heartbeats. Dependabot handles weekly pip and GitHub Actions updates.
+- **Automation:** Cloudflare Worker cron (`*/5 * * * *`) triggers `f1_bot.yml` and monitors bot runs; `heartbeat.yml` (every 30 min) watches the Worker itself through `GET /health`. Dependabot handles weekly pip and GitHub Actions updates.
 - **Next major live checkpoints:**
   1. **24 Feb 2027** — Pre-Season Testing Day 1 (Sakhir): auto-rollover `2026 -> 2027` and testing summaries.
   2. **12–14 Mar 2027** — Bahrain GP (Round 1, Sprint weekend): first full 2027 live weekend, new pinned standings, and 2027 car-number mapping.
@@ -58,7 +61,7 @@ There are no dedicated servers to manage — everything runs on free serverless/
 ## 5. Known Issues and Things to Watch
 
 - **2027 rookie car numbers:** If a 2027 driver number is not yet published in season 2027 data, FIA posts intentionally fall back to `Car N` rather than guessing from 2026.
-- **`GITHUB_TOKEN` PAT expiry:** The Worker's fine-grained GitHub PAT must be renewed periodically via `wrangler secret put GITHUB_TOKEN` or scheduled dispatches stop (the heartbeat alert should flag this within 20 minutes).
+- **`GITHUB_TOKEN` PAT expiry:** The Worker's fine-grained GitHub PAT must be renewed periodically via `wrangler secret put GITHUB_TOKEN` or scheduled dispatches stop. `heartbeat.yml` reports this ("Worker cannot start bot runs") within about 30 minutes.
 - **Cloudflare KV propagation:** KV writes take up to ~60s to propagate globally; avoid testing heartbeat endpoints right next to a 5-minute cron tick.
 - **External API flakiness:** OpenF1 data can be delayed (bot retries up to 6h post-session); FIA occasionally times out (falls back to direct championship URL); Telegram rate-limits (`429`) are retried once automatically.
 
@@ -68,4 +71,5 @@ There are no dedicated servers to manage — everything runs on free serverless/
 - **Safe verification before live actions:** Prefer `--dry-run`, `--simulate`, or `--replay` (uses gitignored `state_replay.json`) instead of posting test noise to the live channel.
 - **Keep CI green & update the ledger:** Run `ruff`, `mypy`, `pytest`, and `node --test` after code changes. Whenever fixing a bug, add a row to `tests/REGRESSIONS.md` with its guarding test.
 - **Protect secrets & state:** Never commit `.env`, tokens, or secret IDs. Keep automated `state.json` commits separate (`[skip ci]`).
-- **Pause cleanly when needed:** Use `gh workflow disable f1_bot.yml` for a fast zero-deploy pause.
+- **Pause cleanly when needed:** `/pause` in the bot's private chat (owner only); `/resume` continues without posting what happened meanwhile.
+- **Deploy safely:** `cd worker && npm run deploy` only (tests first).

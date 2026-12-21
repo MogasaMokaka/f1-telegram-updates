@@ -6,7 +6,10 @@
 f1-telegram-updates/
 ├── .github/
 │   ├── dependabot.yml          # Weekly pip & github-actions dependency updates (max 3 PRs)
-│   └── workflows/f1_bot.yml    # workflow_dispatch short polling pass + state.json auto-commit + Pages deploy
+│   └── workflows/
+│       ├── f1_bot.yml          # workflow_dispatch short polling pass (+ skip_posts input) + state.json auto-commit + Pages deploy
+│       ├── heartbeat.yml       # second watchdog every 30 min (+ manual dry run): Worker ticking, /health, dispatch
+│       └── tests.yml           # CI: ruff, mypy, pytest, node --test "worker/test/*.test.js"
 ├── assets/tracks/              # Cached dark-mode circuit maps (<circuit_id>.png)
 ├── bot/
 │   ├── main.py                 # CLI entrypoint (--run, --watch, --dry-run, --simulate, --replay, etc.)
@@ -21,7 +24,9 @@ f1-telegram-updates/
 │   ├── extras.py               # Polls (12-option max), teammate battles, live channel description, penalty points tracker
 │   ├── formatter.py            # Telegram Rich Messages HTML + 34-char mobile <pre> fallback + quiet hours
 │   ├── youtube.py              # Official F1 YouTube RSS fetcher & 4-session F1 highlights filter
-│   ├── telegram.py             # Telegram Bot API client (Rich Messages, fallback, documents, media groups, polls, pins + service-msg guard)
+│   ├── telegram.py             # Telegram Bot API client (Rich Messages, fallback, documents, media groups, polls, pins + service-msg guard, probe_channel_message)
+│   ├── delivery.py             # Never lose/double a post: ok/retry/unknown/refused, "checking" posts, message-number check, outage alerts, --skip-posts
+│   ├── heartbeat_check.py      # Second watchdog script run by heartbeat.yml
 │   ├── state.py                # Atomic state.json persistence, season rollover, 13-month pruning, source health
 │   ├── simulator.py            # Fixture-backed --simulate harness (2026 & 2027 rollover)
 │   └── replay.py               # Historical race-week --replay engine (uses gitignored state_replay.json) + --cleanup-replay
@@ -30,9 +35,12 @@ f1-telegram-updates/
 │   └── data/                   # Auto-exported static JSON feeds (standings, last_race, next, calendar, season_stats)
 ├── worker/                     # Cloudflare Worker for @jaqcusf1bot commands, 5-min scheduler, heartbeat & 60s LiveWatcherDO
 │   ├── wrangler.toml           # Worker config, */5 cron trigger, ALERTS_KV, SQLite LiveWatcherDO migration, public vars
-│   ├── src/                    # index.js, commands.js, scheduler.js, live_watcher.js, data.js, telegram.js
-│   └── test/                   # Node built-in unit tests (commands.test.js, h2h.test.js, scheduler.test.js, live_watcher.test.js)
-├── tests/                      # Pytest suite (110 tests: unit + golden snapshots + amended results + UI) + fixtures
+│   ├── src/                    # index.js (router, /health), commands.js, menu.js (private-chat buttons), owner.js (/status /pause /resume /run),
+│   │                           # scheduler.js (cron, dispatch, health record), live_watcher.js, delivery.js (outbox), data.js, telegram.js
+│   ├── scripts/setup_bot.mjs   # setMyCommands (+ owner list) and setWebhook (message + callback_query); rehearsal unless --live
+│   └── test/                   # Node tests, ALL run by `npm test`: commands, h2h, scheduler, live_watcher, outage, health, owner, menu
+├── tests/                      # Pytest suite (135 tests: unit + golden snapshots + amended results + delivery + heartbeat + UI) + fixtures
+├── AGENTS.md / GEMINI.md       # Working rules for AI agents (GEMINI.md points to AGENTS.md)
 ├── pyproject.toml              # Ruff & Mypy configuration
 ├── requirements.txt            # Exact pinned runtime Python packages
 ├── requirements-dev.txt        # Exact pinned dev tools (ruff, mypy, types-requests)
@@ -49,7 +57,7 @@ f1-telegram-updates/
 | **Open-Meteo** (`api.open-meteo.com`) | Race-weekend weather forecast (+ archive API for replays) | None | Queried once on Thursday 09:00 EAT per race week. |
 | **FIA** (`www.fia.com`) | Official F1 stewards' decisions, summons, classifications, notes | None | Rolling index of latest GP. 10s scrape / 30s PDF timeout; max 5 docs per run. |
 | **YouTube RSS** (`youtube.com/feeds/videos.xml`) | Official Formula 1 channel (`UCB_qr75-ydFVKSF9Dmo6izg`) | None | Last 15 videos; max 4 posts per run. |
-| **Telegram Bot API** | Rich Messages, HTML, PDFs, Media Groups, Photos, Polls, Pins, Description | Bot token | 10s timeout (30s docs). Never retries on timeout (logs `"delivery uncertain"`). Handles `429 retry_after` on edits. |
+| **Telegram Bot API** | Rich Messages, HTML, PDFs, Media Groups, Photos, Polls, Pins, Description | Bot token | 10s timeout (30s docs). Every answer is ok / retry (429, never connected: waits and retries) / unknown (5xx, timeout: kept as "checking", looked for next run) / refused. See section 7. |
 
 ## 3. `state.json` Fields & Maintenance
 
@@ -60,6 +68,7 @@ f1-telegram-updates/
 - **Live UI State:** `pinned_standings_message_id`, `previous_season_pinned_standings_id`, `session_status_messages`, `fia_summons_threads`, `active_polls`, `last_channel_description`, `description_permission_missing`.
 - **Trackers & Caches:** `penalty_points`, `last_penalty_summary_month`, `cached_per_round_standings`, `cached_active_calendar`, `source_last_checked`, `fia_doc_timestamps`, `fia_doc_records`, `youtube_video_timestamps`.
 - **Health & Keepalive:** `last_run`, `last_weekly_post_date`, `last_countdown_date`, `last_health_post_date`, `health_stats`, `source_status`, `error_alert_timestamps`.
+- **Delivery:** `pending_posts` (posts with an unclear Telegram answer: `checking` → `found` / `resent` / `unclear` / `dropped`, with full text, kept 3 days) and `telegram_outage` (`since`, `last`, `alerted`).
 - **Automatic Pruning:** Every write drops seen FIA doc IDs, YouTube video IDs, and penalty point records older than **13 months (395 days)**.
 - **Local-Only Files (gitignored):** `.env`, `state_replay.json`, `.run_cache.json`.
 
@@ -68,6 +77,7 @@ f1-telegram-updates/
 - **GitHub Secrets / `.env`:**
   - `TELEGRAM_BOT_TOKEN` — Telegram Bot API token
   - `TELEGRAM_CHANNEL_ID` — Target channel ID
+  - `OWNER_ID` — The owner's Telegram user ID (message-number check forwards to this private chat and deletes the copy)
 - **GitHub Repository Variables / `.env`:**
   - `ENABLE_STICKERS` — `"true"` to send silent animated stickers before Q3/SQ3 pole, race result, and champion posts.
 - **Cloudflare Worker Secrets (`worker/`, set via `npx wrangler secret put <NAME>`):**
@@ -76,7 +86,10 @@ f1-telegram-updates/
   - `TELEGRAM_CHANNEL_ID` — Target Telegram channel ID (used by the Worker heartbeat monitor)
   - `GITHUB_TOKEN` — Fine-grained GitHub PAT with **Actions: Read and write** permission on `MogasaMokaka/f1-telegram-updates` (used by the Worker cron to list runs and dispatch `f1_bot.yml`)
   - `DISPATCH_SECRET` — Random secret header (`X-Dispatch-Secret`) protecting the manual `POST /dispatch` test/trigger endpoint
-- **Cloudflare KV Namespace:** `ALERTS_KV` (stores opted-in user IDs + favourite driver preferences via `/api/alerts`, and the heartbeat cooldown timestamp under `heartbeat:last_alert_at`).
+  - `OWNER_ID` — The owner's Telegram user ID: owner commands and the live watcher's message-number check
+- **Cloudflare KV Namespace:** `ALERTS_KV`: alert opt-ins via `/api/alerts`; `heartbeat:last_alert_at` (Worker watchdog cooldown); `health:tick` (one write per cron tick: last tick, last dispatch ok/error, paused); `control:paused` (owner /pause); `control:skip_next_run` (set by /resume).
+- **`GET /health`** (public, no secrets, cached 60 s): `ok`, `paused`, `cron` (last tick, age), `dispatch` (last ok, last error), `liveWatcher` (mode, next alarm, unconfirmed posts), `workerWatchdogAlertAt`. 503 when not ok.
+- **Heartbeat cooldown:** `heartbeat.yml` keeps its last alert time in the GitHub Actions cache (`heartbeat-alert-*`), not in `state.json`.
 - **Mini App Deep Links (`startapp`):**
   - `https://t.me/jaqcusf1bot/dashboard?mode=fullscreen`
   - `https://t.me/jaqcusf1bot/dashboard?startapp=<tab>&mode=fullscreen` where `<tab>` is `standings`, `next`, `results`, `calendar`, `stats`, `fia`, `charts`, or `live`.
@@ -110,6 +123,16 @@ Run from `C:\Users\mokaka\f1-telegram-updates` using `.venv\Scripts\python.exe`:
 
 # Run golden-output tests INCLUDING the ~2-minute live Singapore replay check
 $env:RUN_LIVE_GOLDEN="1"; .venv\Scripts\python.exe -m pytest tests/test_golden.py -v
+
+# First run after /resume (what the Worker dispatches with skip_posts=true): record new items as seen, post nothing
+.venv\Scripts\python.exe -m bot.main --run --skip-posts
+
+# Second watchdog check, decide only (same as heartbeat.yml manual dry run)
+.venv\Scripts\python.exe -m bot.heartbeat_check --dry-run
+gh workflow run heartbeat.yml -f dry_run=true
+
+# Command menus + webhook (rehearsal; add --live to apply, --webhook to also re-set the webhook)
+cd worker; node scripts/setup_bot.mjs
 
 # Code quality checks (ruff lint, ruff format, mypy)
 .venv\Scripts\ruff.exe check bot tests
@@ -145,7 +168,10 @@ Scheduling is driven by the **Cloudflare Worker cron** (`f1-telegram-bot-worker`
   ```powershell
   cd worker; npx wrangler secret put GITHUB_TOKEN
   ```
-- **Pausing & resuming:** Either disable the GitHub workflow (fast, zero deploy) **or** disable the Worker cron trigger:
+- **Owner controls (private chat with @jaqcusf1bot, owner only, everyone else gets no answer):** `/status` (runs, sources, heartbeat, Worker tick, live watcher + next wake, next session EAT, paused, unconfirmed posts), `/pause` (no dispatch, live watcher silent, no heartbeat alerts; items skipped for good), `/resume` (next dispatch is a `--skip-posts` run), `/run` (one f1_bot.yml run, replies with the link).
+- **Private-chat menu:** `/start`, `/help`, `/menu` and plain text open buttons (Next race, Standings, Results, Calendar, FIA, Open Dashboard, Help, owner Status); every tap edits the same message. Typed commands open the same screens as a new message. Rate limits in memory: typed 10/min, data taps 30/min, owner exempt.
+- **Two watchdogs:** the Worker cron alerts when bot runs fail (no successful run for 20 min), but stays quiet while dispatch itself fails; `heartbeat.yml` (every 30 min) alerts when the Worker has not ticked for 20 min, `/health` does not answer, or dispatch fails, at most once per 6 h, and not when the Worker watchdog already reported it. Neither alerts while paused.
+- **Pausing & resuming (preferred):** `/pause` and `/resume` in the bot's private chat. Older options: disable the GitHub workflow (fast, zero deploy) **or** disable the Worker cron trigger:
 
 ```powershell
 # Option A: Pause via GitHub Actions (Worker dispatches will fail cleanly until re-enabled)
@@ -162,11 +188,11 @@ gh run watch
 
 ## 7. Common Failures & Fixes
 
-- **Telegram `429 Too Many Requests`:** `edit_message_text` and `edit_rich_message` automatically sleep `retry_after` seconds and retry once (rich edits no longer drop to the `<pre>` fallback on a 429).
+- **Telegram `429 Too Many Requests`:** the delivery guard waits `retry_after` (or 2/5/10 s back-off when never connected) and sends again, up to 45 s per run; after that the post is left for the next run (it was certainly not posted).
+- **Telegram 5xx / timeout / lost answer:** never resent blindly. The post is saved as `checking` (state `pending_posts`, live watcher outbox) with its full text. The next run looks at the channel message numbers after the newest known one (forward to the owner's chat, copy deleted at once): found = recorded; certainly absent = sent again with ⏪; unclear = never resent, one silent alert. Posts older than 30 min are listed in one silent alert instead. One silent `🛠 Telegram not answering` after 5 min of failures, one `✅` when it works again.
 - **Telegram `message is not modified`:** Treated as a successful edit (content already up to date), never as a failure or a reason to downgrade a rich message.
 - **Reply target deleted:** All replies send `allow_sending_without_reply`, so a reply (e.g. `📝 Results amended`) still posts if the original message was removed.
-- **Telegram Rich Message rejected:** Automatically logs the error and falls back to the 34-char `<pre>` HTML post.
-- **Telegram timeout (`delivery uncertain`):** Intentionally does **not** retry to avoid duplicate channel posts; marks the item seen and logs a warning.
+- **Telegram Rich Message rejected:** Automatically logs the error and falls back to the 34-char `<pre>` HTML post, only when Telegram clearly refused (never after a 5xx/429/timeout, which could double the post).
 - **`setChatDescription` permission error:** Logs once, sets `description_permission_missing: true` in `state.json`, and skips future description updates. To re-enable after granting *Change Channel Info*, set `description_permission_missing` to `false` in `state.json`.
 - **FIA index timeout:** Automatically falls back to the direct F1 championship documents URL; if FIA is completely down, that source is skipped for the run and other sources continue.
 - **OpenF1 data delayed:** Polls for up to 6 hours after a session ends before giving up cleanly.

@@ -39,9 +39,17 @@ Automated Formula 1 updates bot for Telegram channels, powered by Python 3.12 an
   - Bot status error alerts (rate-limited to 1/hour per error type)
 - **Quiet Hours (`23:00–07:00 EAT`):** Everything is forced **SILENT** except Race results, Sprint results, and Qualifying Q3/SQ3. Scheduled daily/weekly posts wait until `09:00 EAT`.
 
+## Private Chat with @jaqcusf1bot
+
+- `/start`, `/help`, `/menu` or any text opens a button menu: 🏁 Next race · 🏆 Standings (Drivers/Constructors) · 📋 Results (Race/Quali/Sprint) · 📅 Calendar (pages, tap a round for its sessions in EAT) · 📄 FIA (latest documents of the season) · 📊 Open Dashboard · ℹ️ Help. Every tap updates the same message; every screen has ⬅️ Back and 🏠 Menu.
+- Typed `/next`, `/standings`, `/constructors`, `/results`, `/quali`, `/calendar`, `/driver VER` open the same screens.
+- Owner only: `/status`, `/pause`, `/resume`, `/run`.
+
 ## Schedule
 
-- **GitHub Actions** ([.github/workflows/f1_bot.yml](file:///C:/Users/mokaka/f1-telegram-updates/.github/workflows/f1_bot.yml)): runs every **5 minutes** (`*/5 * * * *`) plus manual `workflow_dispatch`.
-- **Live Session Watcher:** When any run detects a session starting within 70 minutes, it stays alive in a 60-second polling loop until session end + 90 minutes (capped at 5.5 hours inside GitHub's 6-hour job limit), committing `state.json` after every post batch.
+- **Cloudflare Worker cron** (`*/5 * * * *`) dispatches the short GitHub Actions job `.github/workflows/f1_bot.yml` (also startable by hand, or with `/run` by the owner).
+- **Live Session Watcher:** a Cloudflare Durable Object alarm runs every 60 s from 75 min before a session until 15 min after it (pinned countdown/LIVE/finished, race control, pit stops, lead changes) and sleeps in between; at session end it dispatches `f1_bot.yml` for results, charts and FIA documents.
+- **Watchdogs:** the Worker reports failing bot runs; `.github/workflows/heartbeat.yml` (every 30 min) reports a Worker that stopped ticking or cannot start runs (`GET /health`). Silent channel alerts, at most once per 6 h.
+- **Telegram failures:** a post is never lost or doubled. Unclear answers are checked by message number on the next run and only sent again (marked ⏪) when certainly missing; posts older than 30 minutes are listed in one silent alert instead.
 - **Fast-Run Source Gating:** Off-season runs skip unnecessary API calls (Calendar & Jolpica every 6h, YouTube every 60m, FIA every 30m, OpenF1 only within 6h after a session end), completing in under 15 seconds (and < 1s when cached).
 - **Weekly Keepalive:** Every Monday, `last_run` updates in `state.json` even if nothing else changed so GitHub Actions never disables the scheduled workflow.
