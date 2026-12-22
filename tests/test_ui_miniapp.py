@@ -698,3 +698,72 @@ def test_offseason_defaults_tab_scroll_and_timezone_labels(site_url: str) -> Non
         ctx_link.close()
 
         browser.close()
+
+
+def test_live_tab_fully_visible_from_link_at_360px(site_url: str) -> None:
+    """?startapp=live at 360 px shows the whole Live tab; refreshes never move the tab bar again."""
+    active_tab = """() => {
+        const bar = document.getElementById("tab-bar").getBoundingClientRect();
+        const btn = document.querySelector(".tab-btn.active");
+        const r = btn.getBoundingClientRect();
+        return { tab: btn.dataset.tab, inside: r.left >= bar.left && r.right <= bar.right + 0.5 };
+    }"""
+    scroll_left = "() => document.getElementById('tab-bar').scrollLeft"
+    live = json.loads((SITE_DIR / "data" / "live.json").read_text(encoding="utf-8"))
+    manifest = json.loads((SITE_DIR / "data" / "manifest.json").read_text(encoding="utf-8"))
+    served: dict[str, Any] = {"weekend": False, "version": "off"}
+
+    def _live(route: Route) -> None:
+        route.fulfill(json={**live, "weekend_active": served["weekend"]})
+
+    def _manifest(route: Route) -> None:
+        files = {**manifest["files"], "live.json": served["version"]}
+        route.fulfill(json={**manifest, "files": files})
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+
+        def _open(query: str) -> tuple[Page, list[str]]:
+            page = browser.new_context(viewport={"width": 360, "height": 800}).new_page()
+            errors = _setup_page(page, share_requests=[])
+            page.route("**/data/live.json*", _live)
+            page.route("**/data/manifest.json*", _manifest)
+            page.clock.install()
+            page.goto(f"{site_url}/index.html{query}", wait_until="networkidle")
+            page.wait_for_selector(".tab-btn.active")
+            return page, errors
+
+        def _refresh(page: Page, ms: int) -> None:
+            """Put the tab bar at the far left, let the timer fire and wait for the new render."""
+            page.evaluate(
+                """() => {
+                    document.getElementById("tab-bar").scrollLeft = 0;
+                    document.getElementById("tab-root").firstElementChild.id = "old-render";
+                }"""
+            )
+            page.clock.run_for(ms)
+            page.wait_for_selector("#old-render", state="detached")
+
+        # Opened from the link: the Live button is un-hidden by the same render
+        page, errors = _open("?startapp=live")
+        assert page.evaluate(active_tab) == {"tab": "live", "inside": True}
+
+        # The 30 s live refresh leaves the tab bar where the user put it
+        _refresh(page, 31_000)
+        assert page.evaluate(scroll_left) == 0
+        assert errors == [], f"Unexpected errors: {errors}"
+        page.context.close()
+
+        # A race weekend starts while the app is open: the button appears once, the selected tab
+        # comes back into view, and the next refresh does not move the bar
+        page, errors = _open("?startapp=charts")
+        assert not page.locator("#tab-live-btn").is_visible()
+        served.update(weekend=True, version="on")
+        _refresh(page, 61_000)
+        assert page.locator("#tab-live-btn").is_visible()
+        assert page.evaluate(active_tab) == {"tab": "charts", "inside": True}
+        served["version"] = "on-2"
+        _refresh(page, 61_000)
+        assert page.evaluate(scroll_left) == 0
+        assert errors == [], f"Unexpected errors: {errors}"
+        browser.close()

@@ -781,6 +781,14 @@ function updateTabScrollHint() {
   wrap.classList.toggle("has-more-right", hasMoreRight);
 }
 
+// Bring the selected tab fully into view. Call it only when the tab changes or the Live button
+// first appears: doing it on every refresh would fight the user's own scrolling.
+function scrollActiveTabIntoView() {
+  const activeBtn = document.querySelector("#tab-bar .tab-btn.active");
+  activeBtn?.scrollIntoView?.({ inline: "center", block: "nearest", behavior: "auto" });
+  updateTabScrollHint();
+}
+
 // --- Standings ---
 function renderStandings() {
   if (!hasCoreSeasonData()) {
@@ -1916,20 +1924,16 @@ function setTab(tabName, opts = {}) {
     state.selectedRace = null;
     state.selectedRaceData = null;
   }
-  let activeBtn = null;
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     const active = btn.dataset.tab === tabName;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
-    if (active) activeBtn = btn;
   });
-  if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
-    activeBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" });
-  }
-  updateTabScrollHint();
   updateBackButton();
   manageLivePolling();
   render();
+  // After render(): it may have just shown or hidden the Live button
+  scrollActiveTabIntoView();
   window.scrollTo({ top: 0 });
 }
 
@@ -1939,7 +1943,10 @@ function render() {
 
   const liveBtn = document.getElementById("tab-live-btn");
   if (liveBtn) {
-    liveBtn.classList.toggle("hidden", !(state.data.live?.weekend_active || state.tab === "live"));
+    const wasHidden = liveBtn.classList.contains("hidden");
+    const hide = !(state.data.live?.weekend_active || state.tab === "live");
+    liveBtn.classList.toggle("hidden", hide);
+    if (wasHidden && !hide) scrollActiveTabIntoView();
   }
 
   const renderers = {
@@ -2332,17 +2339,12 @@ function applyStartParam() {
     state.hasExplicitStartTab = true;
     state.tab = "results";
     state.resultsSeason = mRace[1];
-    let activeBtn = null;
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === "results";
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
-      if (active) activeBtn = btn;
     });
-    if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
-      activeBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" });
-    }
-    updateTabScrollHint();
+    scrollActiveTabIntoView();
     openRaceDetail(mRace[1], Number(mRace[2]));
     return;
   }
