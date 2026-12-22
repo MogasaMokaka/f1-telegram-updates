@@ -245,6 +245,63 @@ export function buildAvailableSeasons(currentSeason, manifestSeasons = [], minSe
 }
 
 /**
+ * Determine the default landing tab: "next" before Round 1 of the current season,
+ * otherwise "standings".
+ */
+export function defaultTabForState(data = {}) {
+  const rollover = resolveRolloverState(data);
+  return rollover.isPreRound1 ? "next" : "standings";
+}
+
+/**
+ * Pick the newest numeric season that actually has data.
+ * Falls back to currentSeason if none are available.
+ */
+export function newestSeasonWithData(currentSeason, seasonsWithData = []) {
+  const valid = (seasonsWithData || [])
+    .map((s) => String(s || "").trim())
+    .filter((s) => /^\d{4}$/.test(s));
+  if (!valid.length) return String(currentSeason || "");
+  return String(Math.max(...valid.map(Number)));
+}
+
+const TZ_ABBR_OVERRIDES = {
+  "Africa/Dar_es_Salaam": "EAT",
+  "Africa/Nairobi": "EAT",
+  "Africa/Kampala": "EAT",
+  "Africa/Addis_Ababa": "EAT",
+  "Africa/Mogadishu": "EAT",
+  "Africa/Kigali": "CAT",
+  "Africa/Johannesburg": "SAST",
+  "Asia/Dubai": "GST",
+  "Asia/Kolkata": "IST",
+  "Asia/Tokyo": "JST",
+  UTC: "UTC",
+  "Etc/UTC": "UTC",
+};
+
+/**
+ * Format an IANA time zone into a friendly label like "Your time (EAT)".
+ */
+export function formatTimeZoneLabel(tz) {
+  const raw = String(tz || "").trim();
+  if (!raw) return "Your time";
+  if (TZ_ABBR_OVERRIDES[raw]) return `Your time (${TZ_ABBR_OVERRIDES[raw]})`;
+  try {
+    const parts = new Intl.DateTimeFormat(undefined, {
+      timeZone: raw,
+      timeZoneName: "short",
+    }).formatToParts(new Date());
+    const abbr = parts.find((p) => p.type === "timeZoneName")?.value || "";
+    if (abbr) return `Your time (${abbr})`;
+  } catch {
+    // Fallback below
+  }
+  const city = raw.split("/").pop()?.replaceAll("_", " ") || raw;
+  return `Your time (${city})`;
+}
+
+/**
  * Strictly resolve data for a specific season — NEVER falls back to another season's payload.
  */
 export function selectSeasonData(requestedSeason, currentPayload = null, archiveCache = {}) {

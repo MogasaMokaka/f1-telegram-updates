@@ -37,3 +37,4 @@ CI runs `tests/test_regressions_ledger.py`, which parses this table and fails if
 | 30 | Nothing watched the Worker itself: a stopped cron or an expired GITHUB_TOKEN (dispatch failing) went unreported | `tests/test_heartbeat.py::test_stale_tick_alerts_with_minutes`, `worker/test/health.test.js` |
 | 31 | No owner controls: the bot could not be paused, and items piling up during a stop would all be posted afterwards | `worker/test/owner.test.js`, `tests/test_delivery.py::test_skip_run_after_resume_records_but_never_sends` |
 | 32 | Private chat had no navigation (each command a separate reply) and the webhook never received button taps (allowed_updates was only "message") | `worker/test/menu.test.js` |
+| 33 | `?startapp=live` scrolled the Live tab into view while its button was still hidden, so it ended up half off-screen on a phone | `tests/test_ui_miniapp.py::test_live_tab_fully_visible_from_link_at_360px` |

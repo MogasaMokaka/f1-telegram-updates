@@ -141,9 +141,38 @@ body {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 34px;
+  width: 48px;
   pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--header-bg) 85%);
+  opacity: 0;
+  transition: opacity 150ms ease;
+  background: linear-gradient(to right, transparent, var(--header-bg) 72%);
+}
+
+.tab-bar-wrap.has-more-right::after {
+  opacity: 1;
+}
+
+.tab-scroll-hint {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 8px 2px 18px;
+  pointer-events: none;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  opacity: 0;
+  z-index: 2;
+  transition: opacity 150ms ease;
+}
+
+.tab-bar-wrap.has-more-right .tab-scroll-hint {
+  opacity: 0.9;
 }
 
 .tab-bar {
@@ -154,6 +183,7 @@ body {
   background-color: var(--header-bg);
   opacity: 1;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tab-bar::-webkit-scrollbar {
