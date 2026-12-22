@@ -213,14 +213,18 @@ def test_miniapp_full_qa_portrait_and_landscape(site_url: str) -> None:
         share_reqs: list[dict[str, Any]] = []
         errors = _setup_page(page, share_requests=share_reqs, fail_first_share=False)
 
-        # 1. Load Mini App & verify 2027 empty state on Standings + 2026 final standings
+        # 1. Load Mini App & verify off-season opens on Next, then Standings defaults to 2026 final
         page.goto(f"{site_url}/index.html", wait_until="networkidle")
-        page.wait_for_selector("text=No races yet in 2027")
+        page.wait_for_selector("text=Bahrain Grand Prix")
+        assert page.eval_on_selector(".tab-btn.active", "el => el.dataset.tab") == "next"
 
-        # Switch Standings to 2026 -> shows Andrea Kimi Antonelli
-        page.click("[data-standings-season='2026']")
+        page.click("[data-tab='standings']")
         page.wait_for_selector("text=Andrea Kimi Antonelli")
         assert "442" in page.inner_text("#tab-root")
+        page.click("[data-standings-season='2027']")
+        page.wait_for_selector("text=No races yet in 2027")
+        page.click("[data-standings-season='2026']")
+        page.wait_for_selector("text=Andrea Kimi Antonelli")
 
         # 2. Layout: Safe-area top bar does not overlap content & last row clears bottom button
         layout_portrait = page.evaluate(
@@ -266,8 +270,10 @@ def test_miniapp_full_qa_portrait_and_landscape(site_url: str) -> None:
         page.wait_for_selector("text=2027 Formula 1 Calendar")
         assert "24 rounds" in page.inner_text("#tab-root")
 
-        # 5. Results: 2027 empty, 2026 R7 Barcelona opens (Antonelli DNF cl.), BackButton returns
+        # 5. Results: defaults to 2026 final results, 2027 empty, R7 Barcelona opens (DNF cl.)
         page.click("[data-tab='results']")
+        page.wait_for_selector("[data-open-round='2026:7']")
+        page.click("[data-archive-season='2027']")
         page.wait_for_selector("text=No races yet in 2027")
         page.click("[data-archive-season='2026']")
         page.wait_for_selector("[data-open-round='2026:7']")
@@ -285,8 +291,10 @@ def test_miniapp_full_qa_portrait_and_landscape(site_url: str) -> None:
         page.evaluate("window.__tgCalls.triggerBackButton()")
         page.wait_for_selector("[data-open-round='2026:23']")
 
-        # 6. Stats & H2H: 2027 empty, 2021 VER 10 / HAM 8, 2024 VER 9 / NOR 4 / LEC 3
+        # 6. Stats & H2H: defaults to 2026 final stats, 2027 empty, 2021 VER/HAM works
         page.click("[data-tab='stats']")
+        page.wait_for_selector("text=2026 final stats")
+        page.click("[data-stats-season='2027']")
         page.wait_for_selector("text=No races yet in 2027")
         page.click("[data-stats-season='2021']")
         page.wait_for_selector("text=Max Verstappen")
@@ -296,9 +304,11 @@ def test_miniapp_full_qa_portrait_and_landscape(site_url: str) -> None:
         page.click("[data-h2h-season='2026']")
         page.wait_for_selector("text=Qualifying H2H")
 
-        # 7. FIA tab: 2027 empty, 2026 cards expand & filter works
+        # 7. FIA tab: defaults to 2026 final FIA documents, 2027 empty, cards expand & filter works
         page.click("[data-tab='fia']")
-        page.wait_for_selector("text=No races yet in 2027")
+        page.wait_for_selector(".fia-card-head")
+        page.click("[data-fia-season='2027']")
+        page.wait_for_selector("text=No FIA documents yet in 2027")
         page.click("[data-fia-season='2026']")
         page.wait_for_selector(".fia-card-head")
         page.click(".fia-card-head >> nth=0")
@@ -306,8 +316,10 @@ def test_miniapp_full_qa_portrait_and_landscape(site_url: str) -> None:
         page.click("[data-fia-filter='penalties']")
         assert len(page.locator(".fia-card").all()) > 0
 
-        # 8. Charts tab: 2027 empty ("No charts yet in 2027"), 2026 loads 2026 charts only
+        # 8. Charts tab: defaults to 2026 final charts, 2027 empty ("No charts yet in 2027")
         page.click("[data-tab='charts']")
+        page.wait_for_selector(".chart-card")
+        page.click("[data-charts-season='2027']")
         page.wait_for_selector("text=No charts yet in 2027")
         page.click("[data-charts-season='2026']")
         page.wait_for_selector(".chart-card")
@@ -364,9 +376,7 @@ def test_share_recovers_from_transient_network_drop(site_url: str) -> None:
         share_reqs: list[dict[str, Any]] = []
         _setup_page(page, share_requests=share_reqs, fail_first_share=True)
 
-        page.goto(f"{site_url}/index.html", wait_until="networkidle")
-        page.wait_for_selector("text=No races yet in 2027")
-        page.click("[data-standings-season='2026']")
+        page.goto(f"{site_url}/index.html?startapp=standings", wait_until="networkidle")
         page.wait_for_selector("text=Andrea Kimi Antonelli")
 
         page.evaluate("window.__tgCalls.triggerMainButton()")
@@ -394,16 +404,14 @@ def test_header_opacity_all_teams_light_and_dark_and_scroll_screenshot(site_url:
             share_reqs: list[dict[str, Any]] = []
             errors = _setup_page(page, share_requests=share_reqs)
 
-            page.goto(f"{site_url}/index.html", wait_until="networkidle")
-            page.wait_for_selector("text=No races yet in 2027")
+            page.goto(f"{site_url}/index.html?startapp=standings", wait_until="networkidle")
+            page.wait_for_selector("text=Andrea Kimi Antonelli")
             page.evaluate(
                 f"""() => {{
                   window.Telegram.WebApp.themeParams.bg_color = "{bg_hex}";
                   window.__tgCalls.triggerEvent('themeChanged');
                 }}"""
             )
-            page.click("[data-standings-season='2026']")
-            page.wait_for_selector("text=Andrea Kimi Antonelli")
 
             # Collect all team options from Settings
             page.click("#btn-settings")
@@ -495,9 +503,7 @@ def test_multi_share_without_closing_app(site_url: str) -> None:
         share_reqs: list[dict[str, Any]] = []
         errors = _setup_page(page, share_requests=share_reqs)
 
-        page.goto(f"{site_url}/index.html", wait_until="networkidle")
-        page.wait_for_selector("text=No races yet in 2027")
-        page.click("[data-standings-season='2026']")
+        page.goto(f"{site_url}/index.html?startapp=standings", wait_until="networkidle")
         page.wait_for_selector("text=Andrea Kimi Antonelli")
 
         # 3 shares in a row on Standings (2nd tap simulates shareMessageFailed -> auto-retry!)
@@ -513,8 +519,6 @@ def test_multi_share_without_closing_app(site_url: str) -> None:
 
         # Switch to Results -> 2026 R7 Barcelona -> 2 shares in a row without reload
         page.click("[data-tab='results']")
-        page.wait_for_selector("text=No races yet in 2027")
-        page.click("[data-archive-season='2026']")
         page.wait_for_selector("[data-open-round='2026:7']")
         page.click("[data-open-round='2026:7']")
         page.wait_for_selector("text=DNF (cl.)")
@@ -625,5 +629,72 @@ def test_miniapp_fia_tab_strict_per_season_car_names(site_url: str) -> None:
         assert "Car 1 (Lando Norris)" in fia_text_2026
         assert errors2 == [], f"Unexpected errors in 2026 FIA view: {errors2}"
         ctx_2026.close()
+
+        browser.close()
+
+
+def test_offseason_defaults_tab_scroll_and_timezone_labels(site_url: str) -> None:
+    """Off-season opens on Next, data tabs default to 2026 final data, link wins, friendly TZ."""
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+
+        # Off-season default (dark 390px, EAT)
+        ctx = browser.new_context(
+            viewport={"width": 390, "height": 844},
+            color_scheme="dark",
+            timezone_id="Africa/Dar_es_Salaam",
+        )
+        page = ctx.new_page()
+        errors = _setup_page(page, share_requests=[])
+        page.goto(f"{site_url}/index.html", wait_until="networkidle")
+        page.wait_for_selector(".tab-btn.active")
+        assert page.eval_on_selector(".tab-btn.active", "el => el.dataset.tab") == "next"
+        next_text = page.locator("#tab-root").inner_text()
+        assert "Your time (EAT)" in next_text
+        assert "Africa/Dar_es_Salaam" not in next_text
+        assert page.locator(".tab-bar-wrap.has-more-right").count() == 1
+
+        # Standings defaults to 2026 final standings; 2027 pill shows first race date
+        page.click("[data-tab='standings']")
+        page.wait_for_selector("text=2026 final standings")
+        page.click("[data-standings-season='2027']")
+        st_2027 = page.locator("#tab-root").inner_text()
+        assert "No races yet in 2027" in st_2027
+        assert "2027-03-12" in st_2027 or "Bahrain" in st_2027
+
+        # Results, Stats, FIA, Charts default to 2026 final data
+        page.click("[data-tab='results']")
+        page.wait_for_selector("text=2026 final results")
+        page.click("[data-tab='stats']")
+        page.wait_for_selector("text=2026 final stats")
+        page.click("[data-tab='fia']")
+        page.wait_for_selector("text=2026 final FIA documents")
+        page.click("[data-tab='charts']")
+        page.wait_for_selector("text=2026 final charts")
+        # Active tab (Charts) scrolled into view and no sideways page scroll
+        metrics = page.evaluate(
+            "() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })"
+        )
+        assert metrics["sw"] <= metrics["iw"]
+        assert errors == [], f"Unexpected errors: {errors}"
+        ctx.close()
+
+        # Explicit link tab still wins over off-season default (light 360px)
+        ctx_link = browser.new_context(
+            viewport={"width": 360, "height": 800},
+            color_scheme="light",
+            timezone_id="Africa/Dar_es_Salaam",
+        )
+        page_link = ctx_link.new_page()
+        errors_link = _setup_page(page_link, share_requests=[])
+        page_link.goto(f"{site_url}/index.html?startapp=standings", wait_until="networkidle")
+        page_link.wait_for_selector("text=2026 final standings")
+        assert page_link.eval_on_selector(".tab-btn.active", "el => el.dataset.tab") == "standings"
+        metrics_link = page_link.evaluate(
+            "() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })"
+        )
+        assert metrics_link["sw"] <= metrics_link["iw"]
+        assert errors_link == [], f"Unexpected errors: {errors_link}"
+        ctx_link.close()
 
         browser.close()

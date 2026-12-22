@@ -3,8 +3,11 @@ import {
   buildAvailableSeasons,
   classifyDnfRow,
   computeDriverH2H,
+  defaultTabForState,
   diffManifestVersions,
+  formatTimeZoneLabel,
   mixSolidHex,
+  newestSeasonWithData,
   resolveRolloverState,
   selectSeasonData,
 } from "./h2h.js";
@@ -73,6 +76,8 @@ const VALID_TABS = new Set([
 
 const state = {
   tab: "standings",
+  userPickedTab: false,
+  hasExplicitStartTab: false,
   standingsView: "drivers",
   standingsSeason: "",
   standingsCache: {},
@@ -757,6 +762,25 @@ function hasCoreSeasonData() {
   return Boolean(state.data.calendar || state.data.next || state.data.standings);
 }
 
+function renderEmptySeasonNotice(season, rollover, noun = "races") {
+  const isUpcomingCurrent = String(season) === String(rollover?.currentSeason || "");
+  if (isUpcomingCurrent && rollover?.seasonStartDate) {
+    const startPart = rollover.firstEventName
+      ? `${rollover.firstEventName} on ${rollover.seasonStartDate}`
+      : rollover.seasonStartDate;
+    return `<div class="card-meta" style="padding:14px 0;">No ${esc(noun)} yet in ${esc(season)} — first race: ${esc(startPart)}.</div>`;
+  }
+  return `<div class="card-meta" style="padding:14px 0;">No ${esc(noun)} yet in ${esc(season)}.</div>`;
+}
+
+function updateTabScrollHint() {
+  const wrap = document.querySelector(".tab-bar-wrap");
+  const bar = document.getElementById("tab-bar");
+  if (!wrap || !bar) return;
+  const hasMoreRight = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 4;
+  wrap.classList.toggle("has-more-right", hasMoreRight);
+}
+
 // --- Standings ---
 function renderStandings() {
   if (!hasCoreSeasonData()) {
@@ -765,9 +789,17 @@ function renderStandings() {
   const rollover = resolveRolloverState(state.data);
   const archivedStandingsSeasons =
     state.data.standingsSeasons?.seasons || state.data.seasons?.seasons || [];
+  const seasonsWithData = Array.from(
+    new Set([
+      ...archivedStandingsSeasons,
+      ...(state.data.standings?.drivers?.length && state.data.standings?.season
+        ? [String(state.data.standings.season)]
+        : []),
+    ])
+  );
   const seasons = buildAvailableSeasons(rollover.currentSeason, archivedStandingsSeasons);
   if (!state.standingsSeason || !seasons.includes(state.standingsSeason)) {
-    state.standingsSeason = rollover.currentSeason;
+    state.standingsSeason = newestSeasonWithData(rollover.currentSeason, seasonsWithData);
   }
 
   const seasonPills = seasons
@@ -777,7 +809,10 @@ function renderStandings() {
     )
     .join("");
 
-  const titleLabel = `🏆 ${esc(state.standingsSeason)} Championship Standings`;
+  const isHistorical = state.standingsSeason !== rollover.currentSeason;
+  const titleLabel = isHistorical
+    ? `🏆 ${esc(state.standingsSeason)} final standings`
+    : `🏆 ${esc(state.standingsSeason)} Championship Standings`;
   const d = selectSeasonData(state.standingsSeason, state.data.standings, state.standingsCache);
   const hasArchivedFile = archivedStandingsSeasons.includes(state.standingsSeason);
 
@@ -792,11 +827,10 @@ function renderStandings() {
       <section class="card">
         <div class="card-title">${titleLabel}</div>
         <div class="pill-row">${seasonPills}</div>
-        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.standingsSeason)}.</div>
+        ${renderEmptySeasonNotice(state.standingsSeason, rollover, "races")}
       </section>`;
   }
 
-  const isHistorical = state.standingsSeason !== rollover.currentSeason;
   const metaLabel = isHistorical
     ? `Final • After Round ${esc(d.round ?? "—")}`
     : `After Round ${esc(d.round ?? "—")}`;
@@ -887,7 +921,7 @@ function renderNext() {
         <div class="cd-cell"><div class="cd-val" id="cd-m">--</div><div class="cd-lbl">Min</div></div>
         <div class="cd-cell"><div class="cd-val" id="cd-s">--</div><div class="cd-lbl">Sec</div></div>
       </div>
-      <div class="card-title" style="margin-top:12px;">Schedule (${esc(tz)})</div>
+      <div class="card-title" style="margin-top:12px;">Schedule · ${esc(formatTimeZoneLabel(tz))}</div>
       <div>${sessRows.length ? sessRows.join("") : `<div class="card-meta">Session times TBC.</div>`}</div>
     </section>
   `;
@@ -1070,9 +1104,10 @@ function renderResults() {
   const seasons = buildAvailableSeasons(rollover.currentSeason, archivedSeasons);
 
   if (!state.resultsSeason || !seasons.includes(state.resultsSeason)) {
-    state.resultsSeason = rollover.currentSeason;
+    state.resultsSeason = newestSeasonWithData(rollover.currentSeason, archivedSeasons);
   }
 
+  const isHistorical = state.resultsSeason !== rollover.currentSeason;
   const seasonPills = seasons
     .map(
       (s) =>
@@ -1087,7 +1122,7 @@ function renderResults() {
       <section class="card">
         <div class="card-title">🏁 ${esc(state.resultsSeason)} Results &amp; Archive</div>
         <div class="pill-row">${seasonPills}</div>
-        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.resultsSeason)}.</div>
+        ${renderEmptySeasonNotice(state.resultsSeason, rollover, "races")}
       </section>
     `;
   }
@@ -1097,7 +1132,7 @@ function renderResults() {
     loadSeasonIndex(state.resultsSeason).then((loaded) => {
       if (loaded && state.tab === "results") render();
     });
-    return `<section class="card"><div class="card-title">🏁 Race Archive</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.resultsSeason)} rounds…</p></div></section>`;
+    return `<section class="card"><div class="card-title">🏁 ${isHistorical ? `${esc(state.resultsSeason)} final results` : `Race Archive (${esc(state.resultsSeason)})`}</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.resultsSeason)} rounds…</p></div></section>`;
   }
 
   const roundsHtml = (idx.rounds || [])
@@ -1115,8 +1150,8 @@ function renderResults() {
 
   return `
     <section class="card">
-      <div class="card-title">🏁 Race Archive (${esc(state.resultsSeason)})</div>
-      <div class="card-meta">Tap any round for full race, qualifying, sprint &amp; charts</div>
+      <div class="card-title">🏁 ${isHistorical ? `${esc(state.resultsSeason)} final results` : `Race Archive (${esc(state.resultsSeason)})`}</div>
+      <div class="card-meta">${isHistorical ? "Final season archive • " : ""}Tap any round for full race, qualifying, sprint &amp; charts</div>
       <div class="pill-row">${seasonPills}</div>
       <div>${roundsHtml || `<div class="card-meta">No rounds found.</div>`}</div>
     </section>
@@ -1355,9 +1390,17 @@ function renderStats() {
   }
   const rollover = resolveRolloverState(state.data);
   const archivedSeasons = state.data.statsSeasons?.seasons || state.data.seasons?.seasons || [];
+  const statsSeasonsWithData = Array.from(
+    new Set([
+      ...archivedSeasons,
+      ...(state.data.season_stats?.drivers?.length && state.data.season_stats?.season
+        ? [String(state.data.season_stats.season)]
+        : []),
+    ])
+  );
   const seasons = buildAvailableSeasons(rollover.currentSeason, archivedSeasons);
   if (!state.statsSeason || !seasons.includes(state.statsSeason)) {
-    state.statsSeason = rollover.currentSeason;
+    state.statsSeason = newestSeasonWithData(rollover.currentSeason, statsSeasonsWithData);
   }
 
   const modeTabs = `
@@ -1384,6 +1427,10 @@ function renderStats() {
     )
     .join("");
 
+  const isHistoricalStats = state.statsSeason !== rollover.currentSeason;
+  const statsTitle = isHistoricalStats
+    ? `📊 ${esc(state.statsSeason)} final stats`
+    : `📊 ${esc(state.statsSeason)} Season Stats`;
   // Strictly match requested season — NEVER fall back to another season's stats
   const d = selectSeasonData(state.statsSeason, state.data.season_stats, state.statsCache);
   const hasArchivedStats = archivedSeasons.includes(state.statsSeason);
@@ -1392,23 +1439,23 @@ function renderStats() {
       loadArchivedStats(state.statsSeason).then(() => {
         if (state.tab === "stats") render();
       });
-      return `<section class="card"><div class="card-title">📊 ${esc(state.statsSeason)} Season Stats</div>${modeTabs}<div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.statsSeason)} stats…</p></div></section>`;
+      return `<section class="card"><div class="card-title">${statsTitle}</div>${modeTabs}<div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.statsSeason)} stats…</p></div></section>`;
     }
     return `
       <section class="card">
-        <div class="card-title">📊 ${esc(state.statsSeason)} Season Stats</div>
+        <div class="card-title">${statsTitle}</div>
         ${modeTabs}
         <div class="pill-row">${seasonPills}</div>
-        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.statsSeason)}.</div>
+        ${renderEmptySeasonNotice(state.statsSeason, rollover, "races")}
       </section>`;
   }
   if (!d.rounds_completed && !(d.drivers || []).length) {
     return `
       <section class="card">
-        <div class="card-title">📊 ${esc(state.statsSeason)} Season Stats</div>
+        <div class="card-title">${statsTitle}</div>
         ${modeTabs}
         <div class="pill-row">${seasonPills}</div>
-        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.statsSeason)}.</div>
+        ${renderEmptySeasonNotice(state.statsSeason, rollover, "races")}
       </section>`;
   }
   const isDrivers = state.statsView === "drivers";
@@ -1435,8 +1482,8 @@ function renderStats() {
 
   return `
     <section class="card">
-      <div class="card-title">📊 ${esc(d.season)} Season Stats</div>
-      <div class="card-meta">${esc(d.rounds_completed)} rounds • DNF includes classified retirements (cl) • Tap headers to sort</div>
+      <div class="card-title">${isHistoricalStats ? `📊 ${esc(d.season)} final stats` : `📊 ${esc(d.season)} Season Stats`}</div>
+      <div class="card-meta">${isHistoricalStats ? "Final • " : ""}${esc(d.rounds_completed)} rounds • DNF includes classified retirements (cl) • Tap headers to sort</div>
       ${modeTabs}
       <div class="pill-row">${seasonPills}</div>
       <div class="sub-tabs">
@@ -1471,14 +1518,16 @@ function renderFia() {
   const rollover = resolveRolloverState(state.data);
   const d = state.data.fia;
   const fiaDataSeason = inferFiaSeason(d);
+  const fiaSeasonsWithData = fiaDataSeason && (d?.documents || []).length ? [fiaDataSeason] : [];
   const fiaSeasons = buildAvailableSeasons(
     rollover.currentSeason,
     fiaDataSeason ? [fiaDataSeason, "2026"] : ["2026"],
     2026
   );
   if (!state.fiaSeason || !fiaSeasons.includes(state.fiaSeason)) {
-    state.fiaSeason = rollover.currentSeason;
+    state.fiaSeason = newestSeasonWithData(rollover.currentSeason, fiaSeasonsWithData);
   }
+  const isHistoricalFia = state.fiaSeason !== rollover.currentSeason;
   const seasonPills = fiaSeasons
     .map(
       (s) =>
@@ -1492,7 +1541,7 @@ function renderFia() {
       <section class="card">
         <div class="card-title">📄 ${esc(state.fiaSeason)} FIA Documents</div>
         <div class="pill-row">${seasonPills}</div>
-        <div class="card-meta" style="padding:14px 0;">No races yet in ${esc(state.fiaSeason)}.</div>
+        ${renderEmptySeasonNotice(state.fiaSeason, rollover, "FIA documents")}
       </section>`;
   }
   const allDocs = d.documents;
@@ -1607,7 +1656,7 @@ function renderFia() {
 
   return `
     <section class="card">
-      <div class="card-title">📄 FIA Documents — ${esc(d.grand_prix)}</div>
+      <div class="card-title">📄 ${isHistoricalFia ? `${esc(state.fiaSeason)} final FIA documents — ${esc(d.grand_prix)}` : `FIA Documents — ${esc(d.grand_prix)}`}</div>
       <div class="card-meta">Tap any card to read the full stewards' summary</div>
       <div class="pill-row">${seasonPills}</div>
       <div class="pill-row">${filterPills}</div>
@@ -1644,8 +1693,9 @@ function renderCharts() {
     state.data.chartsSeasons?.seasons || state.data.seasons?.seasons || [];
   const chartSeasons = buildAvailableSeasons(rollover.currentSeason, archivedChartSeasons, 2023);
   if (!state.chartsSeason || !chartSeasons.includes(state.chartsSeason)) {
-    state.chartsSeason = rollover.currentSeason;
+    state.chartsSeason = newestSeasonWithData(rollover.currentSeason, archivedChartSeasons);
   }
+  const isHistoricalCharts = state.chartsSeason !== rollover.currentSeason;
   const seasonPills = chartSeasons
     .map(
       (s) =>
@@ -1659,7 +1709,7 @@ function renderCharts() {
       <section class="card">
         <div class="card-title">📈 ${esc(state.chartsSeason)} Season &amp; Race Charts</div>
         <div class="pill-row">${seasonPills}</div>
-        <div class="card-meta" style="padding:14px 0;">No charts yet in ${esc(state.chartsSeason)}.</div>
+        ${renderEmptySeasonNotice(state.chartsSeason, rollover, "charts")}
       </section>`;
   }
 
@@ -1667,7 +1717,7 @@ function renderCharts() {
     loadChartsForSeason(state.chartsSeason).then(() => {
       if (state.tab === "charts") render();
     });
-    return `<section class="card"><div class="card-title">📈 ${esc(state.chartsSeason)} Season &amp; Race Charts</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.chartsSeason)} charts…</p></div></section>`;
+    return `<section class="card"><div class="card-title">📈 ${isHistoricalCharts ? `${esc(state.chartsSeason)} final charts` : `${esc(state.chartsSeason)} Season &amp; Race Charts`}</div><div class="pill-row">${seasonPills}</div><div class="loading-card"><div class="spinner"></div><p>Loading ${esc(state.chartsSeason)} charts…</p></div></section>`;
   }
 
   const charts = getActiveChartsList();
@@ -1676,7 +1726,7 @@ function renderCharts() {
       <section class="card">
         <div class="card-title">📈 ${esc(state.chartsSeason)} Season &amp; Race Charts</div>
         <div class="pill-row">${seasonPills}</div>
-        <div class="card-meta" style="padding:14px 0;">No charts yet in ${esc(state.chartsSeason)}.</div>
+        ${renderEmptySeasonNotice(state.chartsSeason, rollover, "charts")}
       </section>`;
   }
   const cards = charts
@@ -1695,7 +1745,7 @@ function renderCharts() {
     )
     .join("");
 
-  return `<section class="card"><div class="card-title">📈 Season &amp; Race Charts (${esc(state.chartsSeason)})</div><div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div><div class="pill-row">${seasonPills}</div><div class="charts-grid">${cards}</div></section>`;
+  return `<section class="card"><div class="card-title">📈 ${isHistoricalCharts ? `${esc(state.chartsSeason)} final charts` : `Season &amp; Race Charts (${esc(state.chartsSeason)})`}</div><div class="card-meta">Tap any chart to view fullscreen • Use bottom bar to download or share to story</div><div class="pill-row">${seasonPills}</div><div class="charts-grid">${cards}</div></section>`;
 }
 
 // --- Live ---
@@ -1726,14 +1776,15 @@ function renderLive() {
 function renderSettings() {
   const drivers = state.data.standings?.drivers || [];
   const teams = state.data.standings?.constructors || [];
+  const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const tzOptions = [
-    ["device", `Device (${Intl.DateTimeFormat().resolvedOptions().timeZone || "Local"})`],
-    ["Africa/Dar_es_Salaam", "EAT (Africa/Dar_es_Salaam)"],
+    ["device", formatTimeZoneLabel(deviceTz)],
+    ["Africa/Dar_es_Salaam", "East Africa Time (EAT)"],
     ["UTC", "UTC"],
-    ["Europe/London", "Europe/London"],
-    ["Europe/Berlin", "Europe/Berlin"],
-    ["America/New_York", "America/New_York"],
-    ["Asia/Tokyo", "Asia/Tokyo"],
+    ["Europe/London", "London (GMT/BST)"],
+    ["Europe/Berlin", "Central Europe (CET/CEST)"],
+    ["America/New_York", "New York (EST/EDT)"],
+    ["Asia/Tokyo", "Tokyo (JST)"],
   ];
   return `
     <section class="card">
@@ -1855,19 +1906,27 @@ async function toggleDriverAlerts() {
 }
 
 // --- Navigation & Render ---
-function setTab(tabName) {
+function setTab(tabName, opts = {}) {
+  const fromUser = opts.fromUser !== false;
   if (!VALID_TABS.has(tabName)) tabName = "standings";
+  if (fromUser) state.userPickedTab = true;
   if (state.tab !== tabName) hapticSelect();
   state.tab = tabName;
   if (tabName !== "results") {
     state.selectedRace = null;
     state.selectedRaceData = null;
   }
+  let activeBtn = null;
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     const active = btn.dataset.tab === tabName;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) activeBtn = btn;
   });
+  if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+    activeBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" });
+  }
+  updateTabScrollHint();
   updateBackButton();
   manageLivePolling();
   render();
@@ -1903,6 +1962,7 @@ function render() {
   }
   updateBottomButtons();
   syncChromeHeight();
+  requestAnimationFrame(updateTabScrollHint);
 
   // Bind interactive controls
   root.querySelectorAll("[data-standings-view]").forEach((b) =>
@@ -2232,7 +2292,16 @@ async function refreshAllData(isManual = false) {
       })
     );
     formatAgeLabel();
-    if (updatedAny) render();
+    if (updatedAny) {
+      if (!state.userPickedTab && !state.hasExplicitStartTab) {
+        const desired = defaultTabForState(state.data);
+        if (desired !== state.tab) {
+          setTab(desired, { fromUser: false });
+          return;
+        }
+      }
+      render();
+    }
     if (isManual) {
       hapticSuccess();
       showToast(updatedAny ? "Data refreshed" : "Already up to date");
@@ -2260,33 +2329,44 @@ function applyStartParam() {
     tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get("startapp") || "";
   const mRace = sp.match(/^race-(\d{4})-(\d{1,2})$/i);
   if (mRace) {
+    state.hasExplicitStartTab = true;
     state.tab = "results";
     state.resultsSeason = mRace[1];
+    let activeBtn = null;
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === "results";
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) activeBtn = btn;
     });
+    if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+      activeBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" });
+    }
+    updateTabScrollHint();
     openRaceDetail(mRace[1], Number(mRace[2]));
     return;
   }
   const mH2h = sp.match(/^h2h-([A-Z0-9]{2,4})-([A-Z0-9]{2,4})-(\d{4}|all)$/i);
   if (mH2h) {
+    state.hasExplicitStartTab = true;
     state.statsMode = "h2h";
     state.h2hDriverA = mH2h[1].toUpperCase();
     state.h2hDriverB = mH2h[2].toUpperCase();
     state.h2hSeason = mH2h[3].toLowerCase();
-    setTab("stats");
+    setTab("stats", { fromUser: false });
     return;
   }
   if (sp && VALID_TABS.has(sp.toLowerCase())) {
-    setTab(sp.toLowerCase());
+    state.hasExplicitStartTab = true;
+    setTab(sp.toLowerCase(), { fromUser: false });
     return;
   }
-  setTab("standings");
+  setTab(defaultTabForState(state.data), { fromUser: false });
 }
 
 // --- Static chrome listeners ---
+document.getElementById("tab-bar")?.addEventListener("scroll", updateTabScrollHint, { passive: true });
+window.addEventListener("resize", updateTabScrollHint);
 document.querySelectorAll(".tab-btn").forEach((btn) =>
   btn.addEventListener("click", () => setTab(btn.dataset.tab))
 );
