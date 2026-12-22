@@ -28,3 +28,12 @@ These rules apply to every coding agent (Claude, Gemini, Codex, ...). `HANDOVER.
 - **Loud vs silent** (see README): only the big moments notify. **Quiet hours 23:00–07:00 EAT**: everything silent except Race, Sprint and Q3/SQ3 results.
 - **Alerts go to the channel, silent** (`🛠 Bot status: ...`), rate-limited. The two watchdogs never report the same problem: the Worker cron reports failing bot runs; `heartbeat.yml` reports a Worker that is not ticking, not answering `/health`, or cannot dispatch.
 - While the owner has paused the bot (`/pause`), nothing is posted and nothing is alerted; what happened meanwhile is skipped for good (`/resume` triggers one `--skip-posts` run).
+
+## AI agent rules
+
+- Read this file first. Before changing code, read the files you will change and their tests, and say in one line what you found.
+- Run `scripts/verify.ps1` (Windows) or `scripts/verify.sh` before every PR and paste its PASS/FAIL table, with the line `verify: PASS`, in the PR and in the final report. A PR without a full PASS is not ready. `-Quick` runs lint and tests only and is not enough for a PR.
+- Full verify runs: ruff, format, mypy, pytest, the Worker tests and `python -m bot.main --run --dry-run`. It stops at the first failure and sends nothing.
+- Never claim a check passed that you did not run.
+- Never print, log or commit secrets. Dry-run before anything goes live.
+- If you find something else broken, fix it and list every change in plain words.
