@@ -10,19 +10,19 @@
       "pdf_url": "https://www.fia.com/system/files/documents/doc_67_-_2026_abu_dhai_grand_prix_-_decision_-_mclaren_right_of_review_document_62.pdf",
       "category": "penalties",
       "session": "Weekend",
-      "one_line_decision": "Petition rejected - Norris's 5s penalty stands, Red Bull keeps P3 in the constructors'",
+      "one_line_decision": "Petition rejected - NORRIS's 5s penalty stands, Red Bull keeps P3 in the constructors'",
       "fields": {
         "rulings": [
           "Ruling 1: Petition admissible (only for sporting fairness, Art 14.4.2 time-zone wording unclear, no precedent). Can be appealed.",
           "Ruling 2: Petition rejected on the merits: the 360° onboard footage is new and relevant but not significant, and it was available before the original decision; all four criteria must be met. Document 62 stands. Not appealable (Art 14.3)."
         ],
         "decision": "Petition rejected on the merits: the 360° onboard footage is new and relevant but not significant, and it was available before the original decision; all four criteria must be met. Document 62 stands. Not appealable (Art 14.3).",
-        "subject": "Car 1 (Lando Norris)",
+        "subject": "Car 1 (Lando NORRIS)",
         "petitioner": "McLaren",
         "opponent": "Red Bull",
-        "driver": "Lando Norris"
+        "driver": "Lando NORRIS"
       },
-      "what_it_means": "Petition rejected - Norris's 5s penalty stands, Red Bull keeps P3 in the constructors'",
+      "what_it_means": "Petition rejected - NORRIS's 5s penalty stands, Red Bull keeps P3 in the constructors'",
       "driver_rows": []
     },
     {
@@ -39,7 +39,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 1 (Lando Norris) - Right of Review (Document 62)",
+      "title": "Summons - Car 1 (Lando NORRIS) - Right of Review (Document 62)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "65",
       "published": "09.12.26 11:30 CET",
@@ -78,7 +78,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 1 (Lando Norris) - Leaving the track and gaining an advantage",
+      "title": "Infringement - Car 1 (Lando NORRIS) - Leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "62",
       "published": "06.12.26 18:35 CET",
@@ -117,105 +117,105 @@
       "driver_rows": [
         [
           "#30",
-          "Liam Lawson",
+          "Liam LAWSON",
           "—",
           "—",
           "1:31.134"
         ],
         [
           "#3",
-          "Max Verstappen",
+          "Max VERSTAPPEN",
           "—",
           "—",
           "1:29.220"
         ],
         [
           "#23",
-          "Alexander Albon",
+          "Alexander ALBON",
           "—",
           "—",
           "1:51.165"
         ],
         [
           "#55",
-          "Carlos Sainz",
+          "Carlos SAINZ",
           "—",
           "—",
           "1:49.903"
         ],
         [
           "#5",
-          "Gabriel Bortoleto",
+          "Gabriel BORTOLETO",
           "—",
           "—",
           "1:49.382"
         ],
         [
           "#16",
-          "Charles Leclerc",
+          "Charles LECLERC",
           "—",
           "—",
           "1:30.547"
         ],
         [
           "#1",
-          "Lando Norris",
+          "Lando NORRIS",
           "—",
           "—",
           "1:30.191"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance STROLL",
           "—",
           "—",
           "1:32.032"
         ],
         [
           "#44",
-          "Lewis Hamilton",
+          "Lewis HAMILTON",
           "—",
           "—",
           "1:30.153"
         ],
         [
           "#16",
-          "Charles Leclerc",
+          "Charles LECLERC",
           "—",
           "—",
           "1:30.280"
         ],
         [
           "#44",
-          "Lewis Hamilton",
+          "Lewis HAMILTON",
           "—",
           "—",
           "1:29.428"
         ],
         [
           "#87",
-          "Oliver Bearman",
+          "Oliver BEARMAN",
           "—",
           "—",
           "1:31.526"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance STROLL",
           "—",
           "—",
           "1:32.144"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance STROLL",
           "—",
           "—",
           "1:32.157"
         ],
         [
           "#18",
-          "Lance Stroll",
+          "Lance STROLL",
           "—",
           "—",
           "1:33.429"
@@ -223,7 +223,7 @@
       ]
     },
     {
-      "title": "Decision - Car 51 (Rafael Camara) - Alleged failing to follow Race Directors Instructions - Practice Starts",
+      "title": "Decision - Car 51 (Rafael CAMARA) - Alleged failing to follow Race Directors Instructions - Practice Starts",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "60",
       "published": "06.12.26 18:22 CET",
@@ -257,7 +257,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 63 (George Russell) - Leaving the track and gaining an advantage by Car 1 (Lando Norris)",
+      "title": "Summons - Car 63 (George RUSSELL) - Leaving the track and gaining an advantage by Car 1 (Lando NORRIS)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "58",
       "published": "06.12.26 16:02 CET",
@@ -273,7 +273,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 1 (Lando Norris) - Leaving the track and gaining an advantage",
+      "title": "Summons - Car 1 (Lando NORRIS) - Leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "57",
       "published": "06.12.26 16:02 CET",
@@ -302,7 +302,7 @@
       "driver_rows": []
     },
     {
-      "title": "Summons - Car 51 (Rafael Camara) - Failing to follow Race Directors Instructions - Practice Start",
+      "title": "Summons - Car 51 (Rafael CAMARA) - Failing to follow Race Directors Instructions - Practice Start",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "55",
       "published": "06.12.26 15:40 CET",
@@ -318,7 +318,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 23 (Alexander Albon) - Leaving the track multiple times",
+      "title": "Infringement - Car 23 (Alexander ALBON) - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "53",
       "published": "06.12.26 15:40 CET",
@@ -339,7 +339,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 30 (Liam Lawson) - Leaving the track multiple times",
+      "title": "Infringement - Car 30 (Liam LAWSON) - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "52",
       "published": "06.12.26 15:40 CET",
@@ -360,7 +360,7 @@
       "driver_rows": []
     },
     {
-      "title": "Decision - Car 6 (Isack Hadjar) - Alleged leaving the track and gaining an advantage",
+      "title": "Decision - Car 6 (Isack HADJAR) - Alleged leaving the track and gaining an advantage",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "51",
       "published": "06.12.26 15:17 CET",
@@ -381,7 +381,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 18 (Lance Stroll) - Leaving the track multiple times",
+      "title": "Infringement - Car 18 (Lance STROLL) - Leaving the track multiple times",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "50",
       "published": "06.12.26 15:17 CET",
@@ -402,7 +402,7 @@
       "driver_rows": []
     },
     {
-      "title": "Infringement - Car 10 (Pierre Gasly) - Causing a collision with Car 41 (Arvid Lindblad)",
+      "title": "Infringement - Car 10 (Pierre GASLY) - Causing a collision with Car 41 (Arvid LINDBLAD)",
       "grand_prix": "Abu Dhabi Grand Prix",
       "doc_number": "49",
       "published": "06.12.26 14:40 CET",
@@ -514,6 +514,6 @@
       "driver_rows": []
     }
   ],
-  "updated_at": "2026-12-21T09:39:10Z",
-  "version": "9bdfd8253d35e5c3"
+  "updated_at": "2026-12-24T09:15:44Z",
+  "version": "1ad29ed9424e12e4"
 }
