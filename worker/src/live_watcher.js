@@ -13,6 +13,7 @@
 
 import { dispatchWorkflow, PAUSE_KV_KEY } from "./scheduler.js";
 import { normalizeDelivery, outboxBusy, outboxCounts, post, processOutbox, tgSend } from "./delivery.js";
+import { normalizeDriverName } from "./names.js";
 
 export const WATCH_LEAD_MINUTES = 75;
 export const WATCH_TAIL_MINUTES = 15;
@@ -697,7 +698,8 @@ export async function runLiveWatcherTick(
           const drivers = {};
           for (const d of Array.isArray(drvList) ? drvList : []) {
             if (d?.driver_number != null) {
-              const full = String(d.full_name || `#${d.driver_number}`).trim();
+              const rawFull = String(d.full_name || `#${d.driver_number}`).trim();
+              const full = normalizeDriverName(rawFull) || rawFull;
               drivers[String(d.driver_number)] = {
                 code: String(d.name_acronym || full.slice(0, 3)).toUpperCase().slice(0, 3),
                 name: full,

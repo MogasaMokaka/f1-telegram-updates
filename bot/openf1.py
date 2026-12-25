@@ -8,6 +8,8 @@ from typing import Any
 
 import requests
 
+from bot.names import normalize_driver_name
+
 OPENF1_BASE_URL = "https://api.openf1.org/v1"
 DEFAULT_TIMEOUT = 10
 DEFAULT_RETRIES = 2
@@ -214,10 +216,8 @@ def compute_practice_classification(
         num = d.get("driver_number")
         if num is None:
             continue
-        full = str(d.get("full_name") or d.get("broadcast_name") or f"#{num}").strip()
-        # Title-case ALL CAPS OpenF1 names nicely (e.g. "MAX VERSTAPPEN" -> "Max Verstappen")
-        if full.isupper():
-            full = full.title()
+        raw_full = str(d.get("full_name") or d.get("broadcast_name") or f"#{num}").strip()
+        full = normalize_driver_name(raw_full) or raw_full
         drv_info[int(num)] = {
             "name": full,
             "code": str(d.get("name_acronym") or full[:3]).upper()[:3],
@@ -329,9 +329,8 @@ def summarize_stints_and_pits(
         num = d.get("driver_number")
         if num is None:
             continue
-        full = str(d.get("full_name") or f"#{num}").strip()
-        if full.isupper():
-            full = full.title()
+        raw_full = str(d.get("full_name") or f"#{num}").strip()
+        full = normalize_driver_name(raw_full) or raw_full
         drv_map[int(num)] = {
             "name": full,
             "code": str(d.get("name_acronym") or full[:3]).upper()[:3],

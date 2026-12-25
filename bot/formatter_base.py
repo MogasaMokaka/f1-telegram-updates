@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from bot.f1_data import normalize_jolpica_schedule
+from bot.names import normalize_driver_name
 
 MAX_TELEGRAM_MESSAGE_LENGTH = 4095
 MAX_PRE_LINE_WIDTH = 34
@@ -250,7 +251,7 @@ def _format_driver_full_name(driver: dict[str, Any]) -> str:
     given = (driver.get("givenName") or "").strip()
     family = (driver.get("familyName") or "").strip()
     full = f"{given} {family}".strip()
-    return full or _format_driver_code(driver)
+    return normalize_driver_name(full) if full else _format_driver_code(driver)
 
 
 def _render_rich_table(headers: list[str], rows: list[list[str]]) -> str:

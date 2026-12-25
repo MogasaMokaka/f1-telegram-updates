@@ -117,6 +117,9 @@ def export_from_snapshot(
     output_dir: Path = DEFAULT_SITE_DATA_DIR,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] | None = None,
     charts: dict[str, tuple[str, bytes]] | None = None,
+    failed_inputs: set[str] | None = None,
+    allow_amendment: bool = False,
+    skipped_out: list[tuple[str, str]] | None = None,
 ) -> list[str]:
     """Export all site/data JSON files + manifest.json from a single DataSnapshot."""
     return export_site_data(
@@ -136,6 +139,9 @@ def export_from_snapshot(
         fia_car_map_season=snapshot.fia_car_map_season,
         download_pdf_fn=download_pdf_fn,
         charts=charts,
+        failed_inputs=failed_inputs,
+        allow_amendment=allow_amendment,
+        skipped_out=skipped_out,
     )
 
 

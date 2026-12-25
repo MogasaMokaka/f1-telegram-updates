@@ -4,6 +4,7 @@
  */
 
 import { fetchSiteJson } from "./data.js";
+import { normalizeDriverName } from "./names.js";
 
 const SESSION_ORDER = [
   ["fp1", "FP1"],
@@ -218,7 +219,7 @@ async function handleStandings(env, fetchImpl) {
   ]);
   const richRows = drivers.map((d) => [
     String(d.position),
-    d.name,
+    normalizeDriverName(d.name),
     d.team,
     fmtPts(d.points),
     String(d.wins ?? 0),
@@ -341,14 +342,14 @@ async function handleResults(env, fetchImpl) {
   ]);
   const richRows = top10.map((r) => [
     String(r.position),
-    r.name,
+    normalizeDriverName(r.name),
     r.team,
     r.time || r.status || "",
     fmtPts(r.points),
   ]);
 
   const fl = results.find((r) => r.fastest_lap);
-  const flLine = fl ? `\n\n⚡ <b>Fastest Lap:</b> ${esc(fl.name)} (${esc(fl.team)})` : "";
+  const flLine = fl ? `\n\n⚡ <b>Fastest Lap:</b> ${esc(normalizeDriverName(fl.name))} (${esc(fl.team)})` : "";
 
   return {
     text: `<b>${esc(title)}</b>\n${esc(sub)}\n\n${formatPreTable(["#", "Drv", "Team", "Time/Status"], preRows, new Set([0]))}${flLine}`,
@@ -375,7 +376,7 @@ async function handleQuali(env, fetchImpl) {
   ]);
   const richRows = quali.map((q) => [
     String(q.position),
-    q.name,
+    normalizeDriverName(q.name),
     q.team,
     q.q1 || "—",
     q.q2 || "—",
@@ -456,7 +457,7 @@ async function handleDriver(env, args, fetchImpl) {
   );
   const posStr = standingRow ? `P${standingRow.position}` : "—";
   const season = stats.season || standings?.season || "";
-  const title = `🏎 ${match.name} (${match.code}) — ${season} Stats`;
+  const title = `🏎 ${normalizeDriverName(match.name)} (${match.code}) — ${season} Stats`;
 
   const rows = [
     ["Team", match.team || "—"],

@@ -43,6 +43,7 @@ from bot.extras import (
     fetch_per_round_constructor_standings,
     fetch_per_round_driver_standings,
     fetch_season_all_races_and_qualis,
+    fetch_season_rounds_incremental,
     format_dotd_poll_result,
     format_monthly_penalty_points_summary,
     format_penalty_points_update_post,
@@ -2602,19 +2603,95 @@ def run_poll(
         exp_cs: dict[str, Any] | None = None
         exp_races: list[dict[str, Any]] | None = None
         exp_qualis: list[dict[str, Any]] | None = None
+        failed_export_inputs: set[str] = set()
         exp_season = str(
             (state.last_race or {}).get("season") or state.active_season or active_season or ""
         )
+        results_changed = (
+            state.last_race != existing_state.last_race
+            or state.last_sprint != existing_state.last_sprint
+            or state.last_qualifying != existing_state.last_qualifying
+            or bool(amended_rounds)
+        )
         if state_changed and target_export_dir is not None:
-            try:
-                exp_ds = fetch_driver_standings_fn()
-                exp_cs = fetch_constructor_standings_fn()
-            except F1DataError:
-                pass
+            import json as _json
+
             exp_round = int((state.last_race or {}).get("round") or 0)
-            if exp_season and exp_round > 0:
-                with contextlib.suppress(F1DataError):
-                    exp_races, exp_qualis = _fetch_season_rq(exp_season, exp_round)
+            watched_rounds: set[int] = {int(r) for s, r in amended_rounds if str(s) == exp_season}
+            for rec in state.result_watch.values():
+                if str(rec.get("season") or "") == exp_season and is_watch_active(rec, now_utc):
+                    rn_v = rec.get("round")
+                    if rn_v is not None and str(rn_v).isdigit():
+                        watched_rounds.add(int(rn_v))
+            if results_changed and exp_round > 0:
+                watched_rounds.add(exp_round)
+
+            existing_standings_ok = False
+            st_file = target_export_dir / "standings.json"
+            if st_file.exists():
+                with contextlib.suppress(Exception):
+                    st_old = _json.loads(st_file.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(st_old, dict)
+                        and str(st_old.get("season") or "") == exp_season
+                        and int(st_old.get("round") or 0) >= exp_round
+                        and bool(st_old.get("drivers"))
+                        and bool(st_old.get("constructors"))
+                    ):
+                        existing_standings_ok = True
+
+            existing_stats_ok = False
+            ss_file = target_export_dir / "season_stats.json"
+            if ss_file.exists() and exp_round > 0:
+                with contextlib.suppress(Exception):
+                    ss_old = _json.loads(ss_file.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(ss_old, dict)
+                        and str(ss_old.get("season") or "") == exp_season
+                        and int(ss_old.get("rounds_completed") or 0) >= exp_round
+                        and bool(ss_old.get("drivers"))
+                        and sum(float(d.get("points") or 0) for d in ss_old.get("drivers") or [])
+                        > 0
+                    ):
+                        existing_stats_ok = True
+
+            need_stats_export = bool(
+                exp_season
+                and exp_round > 0
+                and (results_changed or not existing_stats_ok or watched_rounds)
+            )
+            need_standings_export = bool(
+                results_changed or not existing_standings_ok or need_stats_export or watched_rounds
+            )
+
+            if need_standings_export:
+                try:
+                    exp_ds = fetch_driver_standings_fn()
+                    exp_cs = fetch_constructor_standings_fn()
+                except F1DataError as exc:
+                    logger.warning("Could not fetch standings for export: %s", exc)
+                    failed_export_inputs.add("standings")
+
+            if need_stats_export and "standings" not in failed_export_inputs:
+                try:
+                    if fetch_season_races_qualis_fn is not None:
+                        exp_races, exp_qualis = fetch_season_races_qualis_fn(exp_season, exp_round)
+                    else:
+                        exp_races, exp_qualis = fetch_season_rounds_incremental(
+                            exp_season,
+                            exp_round,
+                            archive_dir=target_export_dir,
+                            watched_rounds=watched_rounds,
+                            driver_standings_data=exp_ds,
+                            constructor_standings_data=exp_cs,
+                        )
+                    if not exp_races:
+                        failed_export_inputs.add("season_races")
+                    if not exp_qualis and exp_round > 0:
+                        failed_export_inputs.add("season_qualis")
+                except F1DataError as exc:
+                    logger.warning("Could not fetch season rounds for export: %s", exc)
+                    failed_export_inputs.add("season_races")
 
         fia_export_season: str | None = None
         fia_export_car_map: dict[str, str] | None = None
@@ -2671,14 +2748,42 @@ def run_poll(
                         logger.warning(
                             "Could not re-export amended round %s R%s: %s", a_season, a_round, exc
                         )
+                skipped_exports: list[tuple[str, str]] = []
                 try:
                     export_from_snapshot(
                         run_snapshot,
                         output_dir=target_export_dir,
                         download_pdf_fn=download_pdf_fn,
+                        failed_inputs=failed_export_inputs,
+                        allow_amendment=bool(amended_rounds),
+                        skipped_out=skipped_exports,
                     )
                 except Exception as exc:
                     logger.warning("Could not export site/data JSON files: %s", exc)
+                if skipped_exports:
+                    import html as _html
+
+                    for exp_file, exp_reason in skipped_exports:
+                        logger.warning("Export skipped (%s): %s", exp_file, exp_reason)
+                        err_key = f"export_skipped:{exp_file}"
+                        last_iso = state.error_alert_timestamps.get(err_key)
+                        too_soon = False
+                        if last_iso:
+                            with contextlib.suppress(ValueError):
+                                last_dt = datetime.fromisoformat(
+                                    last_iso.replace("Z", "+00:00")
+                                ).astimezone(UTC)
+                                if (now_utc - last_dt).total_seconds() < 6 * 3600:
+                                    too_soon = True
+                        if too_soon:
+                            continue
+                        alert_txt = (
+                            f"🛠 Bot status: export skipped "
+                            f"({_html.escape(exp_file)}, {_html.escape(exp_reason)})"
+                        )
+                        res = send_plain_fn(alert_txt, disable_notification=True)
+                        if res.ok or res.delivery_uncertain:
+                            state.error_alert_timestamps[err_key] = now_iso
             state.last_run = now_iso
             save_state(state, state_path)
             report.state_written = True

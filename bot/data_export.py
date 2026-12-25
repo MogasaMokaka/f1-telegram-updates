@@ -34,6 +34,7 @@ from bot.formatter import (
     _parse_iso_utc,
 )
 from bot.formatter_base import classify_dnf, is_classified_finish, is_dnf_result
+from bot.names import normalize_driver_name
 
 DEFAULT_SITE_DATA_DIR = Path(__file__).resolve().parent.parent / "site" / "data"
 
@@ -696,9 +697,9 @@ def build_fia_export(
                     m = re.match(r"^(\d+)\s*[-–]\s*(.+)$", no_drv)
                     if m:
                         fields_out["car"] = f"#{m.group(1)}"
-                        fields_out["driver"] = m.group(2).strip()
+                        fields_out["driver"] = normalize_driver_name(m.group(2).strip())
                     else:
-                        fields_out["driver"] = no_drv
+                        fields_out["driver"] = normalize_driver_name(no_drv)
                 if raw_fields.get("competitor"):
                     fields_out["team"] = raw_fields["competitor"]
                 if raw_fields.get("session"):
@@ -729,7 +730,7 @@ def build_fia_export(
                         if rulings.get(key):
                             fields_out[key] = str(rulings[key])
                     if rulings.get("driver"):
-                        fields_out["driver"] = str(rulings["driver"])
+                        fields_out["driver"] = normalize_driver_name(str(rulings["driver"]))
                     what_it_means = str(rulings.get("meaning") or "") or None
                     one_line = (what_it_means or final_text)[:140]
                 elif raw_fields.get("decision"):
@@ -1136,6 +1137,175 @@ def export_round_archive(
     return f"results/{r_season}/{r_round_s}.json"
 
 
+def _load_existing_json(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    with contextlib.suppress(Exception):
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            return loaded
+    return None
+
+
+def _has_nonempty_standings(
+    driver_standings_data: dict[str, Any] | None,
+    constructor_standings_data: dict[str, Any] | None,
+) -> bool:
+    d_lists = (
+        (driver_standings_data or {})
+        .get("MRData", {})
+        .get("StandingsTable", {})
+        .get("StandingsLists", [])
+    )
+    c_lists = (
+        (constructor_standings_data or {})
+        .get("MRData", {})
+        .get("StandingsTable", {})
+        .get("StandingsLists", [])
+    )
+    return bool(
+        d_lists
+        and d_lists[0].get("DriverStandings")
+        and c_lists
+        and c_lists[0].get("ConstructorStandings")
+    )
+
+
+def _guard_standings(
+    path: Path, payload: dict[str, Any], *, allow_amendment: bool = False
+) -> str | None:
+    drivers = payload.get("drivers") or []
+    constructors = payload.get("constructors") or []
+    if not drivers or not constructors:
+        return "empty standings"
+    existing = _load_existing_json(path)
+    if existing and str(existing.get("season") or "") == str(payload.get("season") or ""):
+        old_rnd = existing.get("round")
+        new_rnd = payload.get("round")
+        if (
+            old_rnd is not None
+            and new_rnd is not None
+            and int(new_rnd) < int(old_rnd)
+            and not allow_amendment
+        ):
+            return f"round regressed ({old_rnd} -> {new_rnd})"
+        old_d_pts = sum(float(d.get("points") or 0) for d in existing.get("drivers") or [])
+        new_d_pts = sum(float(d.get("points") or 0) for d in drivers)
+        if old_d_pts > 0 and new_d_pts <= 0:
+            return "driver points dropped to 0"
+        if not allow_amendment and old_d_pts > 0 and new_d_pts < old_d_pts * 0.85:
+            return f"driver points plunged ({old_d_pts:.0f} -> {new_d_pts:.0f})"
+        old_c_pts = sum(float(c.get("points") or 0) for c in existing.get("constructors") or [])
+        new_c_pts = sum(float(c.get("points") or 0) for c in constructors)
+        if old_c_pts > 0 and new_c_pts <= 0:
+            return "constructor points dropped to 0"
+        if not allow_amendment and old_c_pts > 0 and new_c_pts < old_c_pts * 0.85:
+            return f"constructor points plunged ({old_c_pts:.0f} -> {new_c_pts:.0f})"
+    return None
+
+
+def _guard_last_race(
+    path: Path, payload: dict[str, Any], *, allow_amendment: bool = False
+) -> str | None:
+    if not (payload.get("results") or []):
+        return "empty race results"
+    existing = _load_existing_json(path)
+    if existing and str(existing.get("season") or "") == str(payload.get("season") or ""):
+        old_rnd = existing.get("round")
+        new_rnd = payload.get("round")
+        if (
+            old_rnd is not None
+            and new_rnd is not None
+            and int(new_rnd) < int(old_rnd)
+            and not allow_amendment
+        ):
+            return f"round regressed ({old_rnd} -> {new_rnd})"
+    return None
+
+
+def _guard_calendar(path: Path, payload: dict[str, Any]) -> str | None:
+    events = payload.get("events") or []
+    if not events:
+        return "empty calendar"
+    existing = _load_existing_json(path)
+    if existing and str(existing.get("season") or "") == str(payload.get("season") or ""):
+        old_len = len(existing.get("events") or [])
+        if old_len >= 5 and len(events) < old_len // 2:
+            return f"calendar truncated ({old_len} -> {len(events)} events)"
+    return None
+
+
+def _guard_season_stats(
+    path: Path,
+    payload: dict[str, Any],
+    *,
+    has_standings: bool,
+    allow_amendment: bool = False,
+) -> str | None:
+    drivers = payload.get("drivers") or []
+    teams = payload.get("teams") or []
+    new_rounds = int(payload.get("rounds_completed") or 0)
+    if new_rounds <= 0 or not drivers or not teams:
+        return "empty season stats"
+    if not has_standings:
+        return "missing standings input"
+
+    existing = _load_existing_json(path)
+    if existing and str(existing.get("season") or "") == str(payload.get("season") or ""):
+        old_rounds = int(existing.get("rounds_completed") or 0)
+        if new_rounds < old_rounds:
+            return f"rounds_completed regressed ({old_rounds} -> {new_rounds})"
+
+        old_drivers = existing.get("drivers") or []
+        old_pts = sum(float(d.get("points") or 0) for d in old_drivers)
+        new_pts = sum(float(d.get("points") or 0) for d in drivers)
+        if old_pts > 0 and new_pts <= 0:
+            return "total points dropped to 0"
+        if not allow_amendment and old_pts > 0 and new_pts < old_pts * 0.85:
+            return f"total points plunged ({old_pts:.0f} -> {new_pts:.0f})"
+
+        old_poles_map = {
+            str(d.get("driver_id") or d.get("code") or ""): int(d.get("poles") or 0)
+            for d in old_drivers
+            if d.get("driver_id") or d.get("code")
+        }
+        new_poles_map = {
+            str(d.get("driver_id") or d.get("code") or ""): int(d.get("poles") or 0)
+            for d in drivers
+            if d.get("driver_id") or d.get("code")
+        }
+        if sum(old_poles_map.values()) > 0 and sum(new_poles_map.values()) == 0:
+            return "poles dropped to 0"
+        if not allow_amendment:
+            for drv_k, old_p in old_poles_map.items():
+                if old_p > 0 and new_poles_map.get(drv_k, 0) == 0:
+                    return f"driver poles dropped to 0 ({drv_k})"
+
+        old_wins_map = {
+            str(d.get("driver_id") or d.get("code") or ""): int(d.get("wins") or 0)
+            for d in old_drivers
+            if d.get("driver_id") or d.get("code")
+        }
+        new_wins_map = {
+            str(d.get("driver_id") or d.get("code") or ""): int(d.get("wins") or 0)
+            for d in drivers
+            if d.get("driver_id") or d.get("code")
+        }
+        if sum(old_wins_map.values()) > 0 and sum(new_wins_map.values()) == 0:
+            return "wins dropped to 0"
+        if not allow_amendment:
+            for drv_k, old_w in old_wins_map.items():
+                if old_w > 0 and new_wins_map.get(drv_k, 0) == 0:
+                    return f"driver wins dropped to 0 ({drv_k})"
+    return None
+
+
+def _guard_fia(payload: dict[str, Any]) -> str | None:
+    if not (payload.get("documents") or []):
+        return "empty fia documents"
+    return None
+
+
 def export_site_data(
     *,
     output_dir: Path = DEFAULT_SITE_DATA_DIR,
@@ -1154,54 +1324,100 @@ def export_site_data(
     fia_car_map_season: str | None = None,
     download_pdf_fn: Callable[[str], tuple[bytes, str]] | None = None,
     charts: dict[str, tuple[str, bytes]] | None = None,
+    failed_inputs: set[str] | None = None,
+    allow_amendment: bool = False,
+    skipped_out: list[tuple[str, str]] | None = None,
 ) -> list[str]:
-    """Write updated site/data/*.json files atomically; return list of filenames written."""
+    """Write updated site/data/*.json files atomically with per-file write-guards.
+
+    Any file whose required inputs failed or whose sanity checks fail is skipped while
+    keeping the existing file intact. Returns list of filenames written.
+    """
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
     updated_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     written: list[str] = []
+    failed = set(failed_inputs or ())
+
+    def _record_skip(filename: str, reason: str) -> None:
+        if skipped_out is not None:
+            skipped_out.append((filename, reason))
 
     standings_payload = build_standings_export(
         driver_standings_data, constructor_standings_data, updated_at
     )
-    if standings_payload is not None:
-        _write_json_atomic(output_dir / "standings.json", standings_payload)
-        written.append("standings.json")
-        st_season = str(standings_payload.get("season") or "")
-        if st_season.isdigit():
-            from .archive import rebuild_dir_manifest
+    if "standings" in failed:
+        _record_skip("standings.json", "standings fetch failed")
+    elif standings_payload is not None:
+        st_path = output_dir / "standings.json"
+        err = _guard_standings(st_path, standings_payload, allow_amendment=allow_amendment)
+        if err:
+            _record_skip("standings.json", err)
+        else:
+            _write_json_atomic(st_path, standings_payload)
+            written.append("standings.json")
+            st_season = str(standings_payload.get("season") or "")
+            if st_season.isdigit():
+                from .archive import rebuild_dir_manifest
 
-            _write_json_atomic(output_dir / "standings" / f"{st_season}.json", standings_payload)
-            rebuild_dir_manifest("standings", output_dir)
+                season_st_path = output_dir / "standings" / f"{st_season}.json"
+                s_err = _guard_standings(
+                    season_st_path, standings_payload, allow_amendment=allow_amendment
+                )
+                if s_err:
+                    _record_skip(f"standings/{st_season}.json", s_err)
+                else:
+                    _write_json_atomic(season_st_path, standings_payload)
+                    rebuild_dir_manifest("standings", output_dir)
 
     last_race_payload = build_last_race_export(
         last_race_data, last_quali_data, last_sprint_data, updated_at
     )
-    if last_race_payload is not None:
-        _write_json_atomic(output_dir / "last_race.json", last_race_payload)
-        written.append("last_race.json")
-        # Incrementally update the race archive for this round
-        rd_written = export_round_archive(
-            output_dir=output_dir,
-            race_data=last_race_data,
-            quali_data=last_quali_data,
-            sprint_data=last_sprint_data,
-            updated_at=updated_at,
-            has_fia=bool(fia_docs),
+    if "last_race" in failed:
+        _record_skip("last_race.json", "last race fetch failed")
+    elif last_race_payload is not None:
+        lr_path = output_dir / "last_race.json"
+        err = _guard_last_race(lr_path, last_race_payload, allow_amendment=allow_amendment)
+        if err:
+            _record_skip("last_race.json", err)
+        else:
+            _write_json_atomic(lr_path, last_race_payload)
+            written.append("last_race.json")
+            # Incrementally update the race archive for this round
+            rd_written = export_round_archive(
+                output_dir=output_dir,
+                race_data=last_race_data,
+                quali_data=last_quali_data,
+                sprint_data=last_sprint_data,
+                updated_at=updated_at,
+                has_fia=bool(fia_docs),
+            )
+            if rd_written:
+                written.append(rd_written)
+
+    if "calendar" in failed:
+        _record_skip("calendar.json", "calendar fetch failed")
+    else:
+        cal_payload, next_payload = build_calendar_and_next_exports(
+            calendar_data, now, updated_at, season_races=season_races
         )
-        if rd_written:
-            written.append(rd_written)
+        if cal_payload is not None:
+            cal_path = output_dir / "calendar.json"
+            err = _guard_calendar(cal_path, cal_payload)
+            if err:
+                _record_skip("calendar.json", err)
+            else:
+                _write_json_atomic(cal_path, cal_payload)
+                written.append("calendar.json")
+        if next_payload is not None:
+            _write_json_atomic(output_dir / "next.json", next_payload)
+            written.append("next.json")
 
-    cal_payload, next_payload = build_calendar_and_next_exports(
-        calendar_data, now, updated_at, season_races=season_races
-    )
-    if cal_payload is not None:
-        _write_json_atomic(output_dir / "calendar.json", cal_payload)
-        written.append("calendar.json")
-    if next_payload is not None:
-        _write_json_atomic(output_dir / "next.json", next_payload)
-        written.append("next.json")
-
-    if season_races:
+    stats_input_failed = bool(failed & {"season_races", "season_qualis", "standings"})
+    if stats_input_failed:
+        reasons = sorted(failed & {"season_races", "season_qualis", "standings"})
+        _record_skip("season_stats.json", f"upstream failed ({', '.join(reasons)})")
+    elif season_races:
+        has_standings = _has_nonempty_standings(driver_standings_data, constructor_standings_data)
         stats = compute_season_stats(
             season_races,
             season_qualis or [],
@@ -1216,29 +1432,58 @@ def export_site_data(
             "teams": stats["teams"],
             "updated_at": updated_at,
         }
-        _write_json_atomic(output_dir / "season_stats.json", stats_payload)
-        written.append("season_stats.json")
+        ss_path = output_dir / "season_stats.json"
+        ss_err = _guard_season_stats(
+            ss_path,
+            stats_payload,
+            has_standings=has_standings,
+            allow_amendment=allow_amendment,
+        )
+        if ss_err:
+            _record_skip("season_stats.json", ss_err)
+        else:
+            _write_json_atomic(ss_path, stats_payload)
+            written.append("season_stats.json")
         if s_str.isdigit():
             from .archive import rebuild_dir_manifest
 
-            _write_json_atomic(output_dir / "stats" / f"{s_str}.json", stats_payload)
-            rebuild_dir_manifest("stats", output_dir)
+            s_stats_path = output_dir / "stats" / f"{s_str}.json"
+            s_err = _guard_season_stats(
+                s_stats_path,
+                stats_payload,
+                has_standings=has_standings,
+                allow_amendment=allow_amendment,
+            )
+            if s_err:
+                if s_err != ss_err:
+                    _record_skip(f"stats/{s_str}.json", s_err)
+            else:
+                _write_json_atomic(s_stats_path, stats_payload)
+                rebuild_dir_manifest("stats", output_dir)
 
-    fia_payload = build_fia_export(
-        fia_docs,
-        updated_at,
-        car_map=fia_car_map,
-        car_map_season=fia_car_map_season,
-        download_pdf_fn=download_pdf_fn,
-        constructors_by_season=lambda season: load_season_constructors(season, output_dir),
-    )
-    if fia_payload is not None:
-        _write_json_atomic(output_dir / "fia.json", fia_payload)
-        written.append("fia.json")
+    if "fia" in failed:
+        _record_skip("fia.json", "fia fetch failed")
+    else:
+        fia_payload = build_fia_export(
+            fia_docs,
+            updated_at,
+            car_map=fia_car_map,
+            car_map_season=fia_car_map_season,
+            download_pdf_fn=download_pdf_fn,
+            constructors_by_season=lambda season: load_season_constructors(season, output_dir),
+        )
+        if fia_payload is not None:
+            fia_err = _guard_fia(fia_payload)
+            if fia_err:
+                _record_skip("fia.json", fia_err)
+            else:
+                _write_json_atomic(output_dir / "fia.json", fia_payload)
+                written.append("fia.json")
 
-    live_payload = build_live_export(calendar_data, now, updated_at)
-    _write_json_atomic(output_dir / "live.json", live_payload)
-    written.append("live.json")
+    if "calendar" not in failed:
+        live_payload = build_live_export(calendar_data, now, updated_at)
+        _write_json_atomic(output_dir / "live.json", live_payload)
+        written.append("live.json")
 
     if charts:
         for cid, (ctitle, cbytes) in charts.items():
