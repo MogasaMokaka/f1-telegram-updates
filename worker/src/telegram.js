@@ -45,14 +45,15 @@ export async function sendRichOrHtml(env, chatId, payload, fetchImpl = fetch) {
         return { ok: true, usedRich: true, messageId: body.result?.message_id };
       }
       fallbackReason = `HTTP ${res.status}: ${body.description || JSON.stringify(body)}`;
-      console.error(
-        `Rich message fallback used for ${cmdTag} (chat=${chatId}): ${fallbackReason}`
-      );
+      if (res.status >= 500 || res.status === 429) {
+        console.error(`Rich message failed for ${cmdTag} (no plain fallback): ${fallbackReason}`);
+        return { ok: false, usedRich: true, unknown: res.status >= 500, error: fallbackReason };
+      }
+      console.error(`Rich message fallback used for ${cmdTag}: ${fallbackReason}`);
     } catch (err) {
       fallbackReason = String(err);
-      console.error(
-        `Rich message fallback used for ${cmdTag} (chat=${chatId}): ${fallbackReason}`
-      );
+      console.error(`Rich message timeout/error for ${cmdTag} (no plain fallback): ${fallbackReason}`);
+      return { ok: false, usedRich: true, unknown: true, error: fallbackReason };
     }
   }
 

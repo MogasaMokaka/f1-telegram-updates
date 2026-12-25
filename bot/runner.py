@@ -1352,7 +1352,10 @@ def run_poll(
         state_changed = True
 
     # New Sprint Qualifying result -> 3 split rich posts (SQ1/SQ2 SILENT, SQ3 LOUD + silent sticker)
-    if is_newer_round(sq_ref, state.last_sprint_qualifying) and last_sq_data:
+    if (
+        is_newer_round(sq_ref, state.last_sprint_qualifying, min_season=state.active_season)
+        and last_sq_data
+    ):
         sq_posts = format_qualifying_split_posts(last_sq_data, is_sprint_quali=True)
         if sq_posts:
             ok_all = True
@@ -1370,7 +1373,10 @@ def run_poll(
 
     # New Qualifying result -> 3 split rich posts (Q1/Q2 SILENT, Q3 LOUD + silent sticker)
     # + Phase 5: Q3 speed trace chart reply & Winner poll
-    if is_newer_round(quali_ref, state.last_qualifying) and last_quali_data:
+    if (
+        is_newer_round(quali_ref, state.last_qualifying, min_season=state.active_season)
+        and last_quali_data
+    ):
         q_posts = format_qualifying_split_posts(last_quali_data, is_sprint_quali=False)
         if q_posts:
             ok_all = True
@@ -1529,7 +1535,10 @@ def run_poll(
         return reply_msg_id
 
     # New Sprint result
-    if is_newer_round(sprint_ref, state.last_sprint) and last_sprint_data:
+    if (
+        is_newer_round(sprint_ref, state.last_sprint, min_season=state.active_season)
+        and last_sprint_data
+    ):
         sprint_posts = format_sprint_result_post(last_sprint_data)
         ok_sp, sp_msg_id = _emit_posts_with_id(sprint_posts) if sprint_posts else (False, None)
         if ok_sp:
@@ -1561,7 +1570,7 @@ def run_poll(
             _post_standings_and_title(gp_name, sprint_ref, after_sprint=True)
 
     # New Race result (+ Phase 5: position/progression charts, DOTD poll, teammate battles)
-    if is_newer_round(race_ref, state.last_race) and last_race_data:
+    if is_newer_round(race_ref, state.last_race, min_season=state.active_season) and last_race_data:
         race_posts = format_race_result_post(last_race_data)
         if race_posts:
             _emit_sticker(STICKER_CHECKERED_FLAG, "sticker_race_result")

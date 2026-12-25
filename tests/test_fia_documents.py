@@ -71,9 +71,9 @@ def test_summarize_classification_pdf() -> None:
     )
     summary = summarize_fia_pdf(doc, pdf_bytes)
     assert "Final Race Classification" in summary
-    assert "Max VERSTAPPEN" in summary
-    assert "Oscar PIASTRI" in summary
-    assert "Kimi ANTONELLI" in summary
+    assert "Max Verstappen" in summary
+    assert "Oscar Piastri" in summary
+    assert "Kimi Antonelli" in summary
 
 
 def test_summarize_generic_pdf_and_corrupt_pdf_fallback() -> None:

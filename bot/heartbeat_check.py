@@ -96,6 +96,9 @@ def run(
     send: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     now = (now or datetime.now(UTC)).astimezone(UTC)
+    alerted_flag = stamp_file.parent / "alerted_now"
+    if alerted_flag.exists():
+        alerted_flag.unlink()
     health = fetch_health(url, get=get)
     text = decide(health, now)
     out: dict[str, Any] = {

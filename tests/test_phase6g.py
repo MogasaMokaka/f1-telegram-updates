@@ -107,12 +107,36 @@ SAMPLE_LAST_RACE = {
 }
 
 
+SAMPLE_CONSTRUCTORS = {
+    "MRData": {
+        "StandingsTable": {
+            "season": "2026",
+            "StandingsLists": [
+                {
+                    "season": "2026",
+                    "round": "23",
+                    "ConstructorStandings": [
+                        {
+                            "position": "1",
+                            "points": "600",
+                            "wins": "10",
+                            "Constructor": {"constructorId": "red_bull", "name": "Red Bull"},
+                        }
+                    ],
+                }
+            ],
+        }
+    }
+}
+
+
 def test_snapshot_produces_identical_data_for_channel_and_site(tmp_path: Path) -> None:
     now = datetime(2026, 12, 10, 14, 0, tzinfo=UTC)
     snap = build_run_snapshot(
         now_utc=now,
         calendar_data=SAMPLE_CAL_CONFIRMED,
         driver_standings_data=SAMPLE_STANDINGS,
+        constructor_standings_data=SAMPLE_CONSTRUCTORS,
         last_race_data=SAMPLE_LAST_RACE,
     )
     export_from_snapshot(snap, output_dir=tmp_path)
@@ -197,9 +221,7 @@ def test_consistency_check_reexports_and_alerts_rate_limited(tmp_path: Path) -> 
         fetch_schedule_fn=lambda _: {"MRData": {"RaceTable": {"season": "2026", "Races": []}}},
         fetch_calendar_fn=lambda _: SAMPLE_CAL_CONFIRMED,
         fetch_driver_standings_fn=lambda: SAMPLE_STANDINGS,
-        fetch_constructor_standings_fn=lambda: {
-            "MRData": {"StandingsTable": {"StandingsLists": []}}
-        },
+        fetch_constructor_standings_fn=lambda: SAMPLE_CONSTRUCTORS,
         fetch_fia_docs_fn=lambda **_: [],
         fetch_youtube_fn=lambda: [],
         send_plain_fn=mock_send,

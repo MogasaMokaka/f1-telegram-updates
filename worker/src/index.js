@@ -380,9 +380,14 @@ export async function buildHealth(env, nowMs = Date.now()) {
   };
 }
 
+let _healthCache = null;
+
 async function handleHealth(request, env, nowMs) {
   if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
-  // Cached for 60 s at the edge so a public URL cannot burn the free KV/DO quotas.
+  // In-memory 60s cache (caches.default is a no-op on *.workers.dev).
+  if (_healthCache && nowMs - _healthCache.at < 60_000 && _healthCache.env === env) {
+    return _healthCache.res.clone();
+  }
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const cacheKey = new Request("https://health.cache/f1-health");
   if (cache) {
@@ -394,6 +399,7 @@ async function handleHealth(request, env, nowMs) {
     status: body.ok ? 200 : 503,
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "max-age=60" },
   });
+  _healthCache = { at: nowMs, env, res: res.clone() };
   if (cache) await cache.put(cacheKey, res.clone()).catch(() => {});
   return res;
 }

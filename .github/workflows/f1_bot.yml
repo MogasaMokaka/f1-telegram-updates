@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       site_changed: ${{ steps.commit.outputs.site_changed }}
+      after_sha: ${{ steps.commit.outputs.after_sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -59,34 +60,46 @@ jobs:
 
       - name: Commit state.json and site/data if changed
         id: commit
+        if: always()
         run: |
           SITE_CHANGED="false"
           if ! git diff --quiet -- site/data || [ -n "$(git ls-files --others --exclude-standard site/data)" ]; then
             SITE_CHANGED="true"
           fi
 
-          if ! git diff --quiet -- state.json site/data || [ -n "$(git ls-files --others --exclude-standard state.json site/data)" ]; then
-            git add state.json
-            if [ -d site/data ]; then git add site/data; fi
-            git commit -m "Update state [skip ci]"
-            git pull --rebase
-            git push
-          else
-            echo "state.json and site/data unchanged; nothing to commit."
+          # Guard state.json so a crash mid-write never commits corrupt JSON.
+          STATE_OK="false"
+          if [ -f state.json ] && python -c "import json; json.load(open('state.json', encoding='utf-8'))" 2>/dev/null; then
+            STATE_OK="true"
           fi
 
-          # Also detect site/data changes already committed & pushed by --auto-git-push
+          if { [ "$STATE_OK" = "true" ] && ! git diff --quiet -- state.json; } || [ "$SITE_CHANGED" = "true" ]; then
+            if [ "$STATE_OK" = "true" ]; then git add state.json; fi
+            if [ -d site/data ] && [ "$SITE_CHANGED" = "true" ]; then git add site/data; fi
+            if ! git diff --cached --quiet; then
+              git commit -m "Update state [skip ci]"
+              git pull --rebase
+              git push
+            fi
+          else
+            echo "state.json and site/data unchanged (or state invalid); nothing to commit."
+          fi
+
           BEFORE_SHA="${{ steps.pre_poll.outputs.before_sha }}"
           AFTER_SHA="$(git rev-parse HEAD)"
           if [ "$BEFORE_SHA" != "$AFTER_SHA" ] && ! git diff --quiet "$BEFORE_SHA" "$AFTER_SHA" -- site/data; then
             SITE_CHANGED="true"
           fi
           echo "site_changed=${SITE_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "after_sha=${AFTER_SHA}" >> "$GITHUB_OUTPUT"
 
   deploy_pages:
     needs: poll
     if: needs.poll.outputs.site_changed == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       contents: read
       pages: write
@@ -97,6 +110,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.poll.outputs.after_sha }}
 
       - name: Configure Pages
         uses: actions/configure-pages@v6
@@ -109,3 +124,41 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+      - name: Verify live Pages manifest matches committed commit
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+        run: |
+          python - <<'PY'
+          import json, os, time, urllib.request
+          from pathlib import Path
+          expected = json.loads(Path("site/data/manifest.json").read_text(encoding="utf-8"))
+          base = (os.environ.get("PAGE_URL") or "").rstrip("/")
+          if not base:
+              print("No PAGE_URL; skipping manifest check.")
+              raise SystemExit(0)
+          url = f"{base}/data/manifest.json?t={int(time.time())}"
+          for attempt in range(4):
+              try:
+                  with urllib.request.urlopen(url, timeout=15) as resp:
+                      live = json.loads(resp.read().decode("utf-8"))
+                  if live == expected:
+                      print("Pages manifest matches committed manifest.")
+                      raise SystemExit(0)
+              except Exception as exc:
+                  print(f"Attempt {attempt + 1}: {exc}")
+              time.sleep(5 * (attempt + 1))
+          tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          cid = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
+          if tok and cid:
+              import urllib.parse
+              data = urllib.parse.urlencode({
+                  "chat_id": cid,
+                  "text": "🛠 Bot status: Pages manifest.json mismatch after deploy",
+                  "disable_notification": "true",
+              }).encode("utf-8")
+              urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data=data, timeout=15)
+          raise SystemExit(1)
+          PY

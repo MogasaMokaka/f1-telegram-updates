@@ -913,18 +913,40 @@ export async function runLiveWatcherTick(
 /**
  * SQLite-backed Durable Object class for Cloudflare Workers Free tier.
  */
+const TICK_LOCK_STALE_MS = 2 * 60_000;
+
 export class LiveWatcherDO {
   constructor(state, env) {
     this.state = state;
     this.env = env;
+    this._tickInFlight = false;
+  }
+
+  async _isTickLocked(nowMs = Date.now()) {
+    if (this._tickInFlight) return true;
+    const marker = await this.state.storage.get("tickRunningAt");
+    return Boolean(marker && Number(marker) > 0 && nowMs - Number(marker) < TICK_LOCK_STALE_MS);
+  }
+
+  async _runLockedTick(nowMs = Date.now()) {
+    if (await this._isTickLocked(nowMs)) {
+      return { skipped: true, reason: "tick_in_progress" };
+    }
+    this._tickInFlight = true;
+    await this.state.storage.put("tickRunningAt", nowMs);
+    try {
+      return await runLiveWatcherTick(this.state.storage, this.env);
+    } finally {
+      this._tickInFlight = false;
+      await this.state.storage.delete("tickRunningAt").catch(() => {});
+    }
   }
 
   async alarm() {
     try {
-      await runLiveWatcherTick(this.state.storage, this.env);
+      await this._runLockedTick();
     } catch (err) {
       console.error(`[live-do] alarm error: ${err instanceof Error ? err.message : err}`);
-      // Ensure we retry in 5 minutes rather than losing the alarm
       await this.state.storage.setAlarm(Date.now() + 5 * 60_000);
     }
   }
@@ -952,7 +974,7 @@ export class LiveWatcherDO {
     if (url.pathname === "/status") {
       let status = await this.state.storage.get("lastStatus");
       if (!status || !status.nextAlarmMs || status.nextAlarmMs < Date.now() - 5 * 60_000) {
-        status = await runLiveWatcherTick(this.state.storage, this.env);
+        status = await this._runLockedTick();
       }
       return new Response(JSON.stringify({ ok: true, ...status }), {
         status: 200,
@@ -960,20 +982,33 @@ export class LiveWatcherDO {
       });
     }
     if (url.pathname === "/tick" && request.method === "POST") {
-      const status = await runLiveWatcherTick(this.state.storage, this.env);
+      const status = await this._runLockedTick();
       return new Response(JSON.stringify({ ok: true, ...status }), {
         status: 200,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });
     }
     if (url.pathname === "/ensure" && request.method === "POST") {
+      const nowMs = Date.now();
+      if (await this._isTickLocked(nowMs)) {
+        const lastStatus = await this.state.storage.get("lastStatus");
+        return new Response(
+          JSON.stringify({ ok: true, armed: true, skipped: true, reason: "tick_in_progress", ...(lastStatus || {}) }),
+          { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
+        );
+      }
       const existingAlarm = await this.state.storage.getAlarm();
-      if (!existingAlarm || existingAlarm < Date.now()) {
-        const status = await runLiveWatcherTick(this.state.storage, this.env);
-        return new Response(JSON.stringify({ ok: true, armed: true, ...status }), {
-          status: 200,
-          headers: { "Content-Type": "application/json; charset=utf-8" },
-        });
+      if (!existingAlarm || existingAlarm < nowMs) {
+        // Re-arm alarm without running a concurrent tick from /ensure.
+        const nextMs = nowMs + 15_000;
+        if (typeof this.state.storage.setAlarm === "function") {
+          await this.state.storage.setAlarm(nextMs);
+        }
+        const lastStatus = await this.state.storage.get("lastStatus");
+        return new Response(
+          JSON.stringify({ ok: true, armed: true, nextAlarmMs: nextMs, ...(lastStatus || {}) }),
+          { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }
+        );
       }
       const lastStatus = await this.state.storage.get("lastStatus");
       return new Response(
