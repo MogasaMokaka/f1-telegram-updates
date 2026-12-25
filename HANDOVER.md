@@ -207,3 +207,12 @@ gh run watch
    - Monday 8 Mar 09:00 EAT: Bahrain track map + Race Week Preview.
    - Thursday 11 Mar 09:00 EAT: Bahrain weather forecast.
    - Fri–Sun 12–14 Mar: Live pinned countdowns, FP1, SQ1/SQ2/SQ3, Sprint, Q1/Q2/Q3 + Winner Poll, Race (with estimated laps), **new 2027 Standings pinned & 2026 Standings unpinned**, charts, Teammate Battles, DOTD Poll, and 2027 car-number mapping (falls back to `Car N` if a rookie number isn't published yet).
+
+## Freeze notice (2026-12-25)
+
+All audit fixes done on 2026-12-25. FROZEN: no changes until reviewed after 31 Dec 2026, except emergency fixes.
+
+- Merged PR: #9 (`7b6bfea`, `audit-fixes-2026-12-25`).
+- Verified live: `f1_bot.yml` run `51769368325` succeeded, `season_stats.json` / `stats/2026.json` intact (2539.0 pts, 23 poles), `fia.json` has 0 all-caps surnames, live Pages `manifest.json` matches (`93e55ac6b7acbb33`), Worker `/health` is `ok: true` (sleeping until 2027-02-24).
+- Pending manual Cloudflare step (no `CLOUDFLARE_API_TOKEN` in remote VM): `cd worker && npm run deploy`.
+- Deferred follow-ups: exclusive `LiveWatcherDO` ownership of pinned status/description with Python fallback, `/api/alerts` in-memory rate limit & favourite-driver sync, server-side `/api/share` rendering, OpenF1 `date_end`/`CHEQUERED FLAG` end detection, unified `SKIP_RUN_KV_KEY` across all dispatch paths, `watcherState` pruning, and H2H partial-fetch cache guard.
