@@ -201,6 +201,9 @@ gh run watch
 
 ## 8. Next Live Checkpoints
 
+**FROZEN (25 Dec 2026):** FROZEN: no changes until reviewed after 31 Dec 2026, except emergency fixes.
+- Live Worker version: `ba73115d-35da-44c5-9195-51819767cb06` (deployed 25 Dec 2026 from `master` `38ba15c`, includes PR #9 and PR #10).
+
 1. **24 February 2027 — Pre-Season Testing Day 1 (Sakhir):**
    - Season rollover automatically triggers from `2026` → `2027` (resets per-season round pointers, preserves 2026 pinned standings until Round 1 finishes).
    - End of each testing day posts `🧪 Testing day N complete (2027)` from OpenF1.
