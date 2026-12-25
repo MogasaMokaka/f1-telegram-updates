@@ -413,6 +413,7 @@ def rollover_season(state: BotState, new_season: str) -> bool:
     state.last_sprint = None
     state.fia_summons_threads = {}
     state.session_status_messages = {}
+    state.last_posted_summary = {}
     if state.pinned_standings_message_id is not None:
         state.previous_season_pinned_standings_id = state.pinned_standings_message_id
         state.pinned_standings_message_id = None
@@ -473,16 +474,18 @@ def make_round_ref(season: str | int | None, round_num: str | int | None) -> Rou
 def is_newer_round(
     candidate: RoundRef | dict[str, Any] | None,
     previous: RoundRef | dict[str, Any] | None,
+    *,
+    min_season: str | int | None = None,
 ) -> bool:
-    """Return True if candidate {season, round} is strictly newer than previous."""
+    """Return True if candidate {season, round} is newer than previous and >= min_season."""
     if candidate is None:
+        return False
+    cand_season = int(candidate["season"]) if str(candidate["season"]).isdigit() else 0
+    if min_season is not None and str(min_season).isdigit() and cand_season < int(min_season):
         return False
     if previous is None:
         return True
-    cand_key = (
-        int(candidate["season"]) if str(candidate["season"]).isdigit() else 0,
-        int(candidate["round"]),
-    )
+    cand_key = (cand_season, int(candidate["round"]))
     prev_key = (
         int(previous["season"]) if str(previous["season"]).isdigit() else 0,
         int(previous["round"]),

@@ -9,6 +9,8 @@ from typing import Any, TypedDict
 
 import requests
 
+from bot.names import normalize_driver_name
+
 logger = logging.getLogger(__name__)
 
 
@@ -88,6 +90,32 @@ class F1DataError(RuntimeError):
     """Raised when fetching or parsing F1 data fails."""
 
 
+def _parse_retry_after(header_val: str | None) -> float | None:
+    """Parse HTTP Retry-After header (seconds or HTTP-date) clamped to [0.5, 30.0]s."""
+    if not header_val:
+        return None
+    raw = str(header_val).strip()
+    if not raw:
+        return None
+    try:
+        secs = float(raw)
+        if secs > 0:
+            return max(0.5, min(30.0, secs))
+        return 0.5
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        delta = (dt.astimezone(UTC) - datetime.now(UTC)).total_seconds()
+        return max(0.5, min(30.0, delta))
+    except (TypeError, ValueError):
+        return None
+
+
 def _fetch_json_url(
     url: str,
     *,
@@ -97,12 +125,13 @@ def _fetch_json_url(
     session: requests.Session | None = None,
     require_mrdata: bool = True,
 ) -> dict[str, Any]:
-    """Fetch JSON from a URL with timeout, retry handling, and clear errors."""
+    """Fetch JSON with timeout, Retry-After 429 backoff, retries, and clear errors."""
     client = session or _JOLPICA_SESSION
     last_error: Exception | None = None
     total_attempts = max(1, retries + 1)
 
     for attempt in range(1, total_attempts + 1):
+        sleep_seconds: float | None = None
         try:
             response = client.get(
                 url,
@@ -126,6 +155,14 @@ def _fetch_json_url(
                     f"API returned HTTP {response.status_code} for {url} "
                     f"(attempt {attempt}/{total_attempts})."
                 )
+                if response.status_code == 429:
+                    ra = _parse_retry_after(
+                        response.headers.get("Retry-After")
+                        if hasattr(response, "headers") and response.headers is not None
+                        else None
+                    )
+                    exp_wait = min(15.0, 2.0 * (2 ** (attempt - 1)))
+                    sleep_seconds = max(ra, exp_wait) if ra is not None else exp_wait
             elif not response.ok:
                 raise F1DataError(
                     f"API returned HTTP {response.status_code} for {url}: "
@@ -145,7 +182,10 @@ def _fetch_json_url(
                 return data
 
         if attempt < total_attempts:
-            time.sleep(RETRY_BACKOFF_SECONDS * attempt)
+            wait_s = (
+                sleep_seconds if sleep_seconds is not None else (RETRY_BACKOFF_SECONDS * attempt)
+            )
+            time.sleep(wait_s)
 
     assert last_error is not None
     raise last_error
@@ -580,7 +620,9 @@ def fetch_circuit_last_year_history(
         if races and races[0].get("Results"):
             d = races[0]["Results"][0].get("Driver", {})
             c = races[0]["Results"][0].get("Constructor", {})
-            winner = f"{d.get('givenName', '')} {d.get('familyName', '')}".strip()
+            winner = normalize_driver_name(
+                f"{d.get('givenName', '')} {d.get('familyName', '')}".strip()
+            )
             if c.get("name"):
                 winner += f" ({c['name']})"
     except F1DataError:
@@ -598,7 +640,9 @@ def fetch_circuit_last_year_history(
         if races and races[0].get("QualifyingResults"):
             d = races[0]["QualifyingResults"][0].get("Driver", {})
             c = races[0]["QualifyingResults"][0].get("Constructor", {})
-            pole = f"{d.get('givenName', '')} {d.get('familyName', '')}".strip()
+            pole = normalize_driver_name(
+                f"{d.get('givenName', '')} {d.get('familyName', '')}".strip()
+            )
             if c.get("name"):
                 pole += f" ({c['name']})"
     except F1DataError:
@@ -701,7 +745,9 @@ def fetch_season_drivers(
     mapping: dict[str, str] = {}
     for drv in drivers:
         num = str(drv.get("permanentNumber") or "").strip()
-        full = f"{drv.get('givenName', '')} {drv.get('familyName', '')}".strip()
+        full = normalize_driver_name(
+            f"{drv.get('givenName', '')} {drv.get('familyName', '')}".strip()
+        )
         if num and full:
             mapping[num] = full
     return mapping

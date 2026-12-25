@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from bot.f1_data import (
@@ -12,6 +15,8 @@ from bot.f1_data import (
     _fetch_json,
     fetch_round_constructor_standings,
     fetch_round_driver_standings,
+    fetch_round_qualifying,
+    fetch_round_results,
 )
 from bot.formatter import (
     TelegramPost,
@@ -25,6 +30,7 @@ from bot.formatter import (
     _short_team_name,
 )
 from bot.formatter_base import is_classified_finish
+from bot.names import normalize_driver_name
 from bot.telegram import MAX_POLL_OPTIONS
 
 
@@ -221,46 +227,230 @@ def compute_teammate_battles(
 def fetch_season_all_races_and_qualis(
     season: int | str, max_round: int
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch season race results and qualifying results up to max_round from Jolpica (paginated)."""
+    """Fetch season race and qualifying results up to max_round from Jolpica.
+
+    Raises F1DataError on any failed page or empty/incomplete payload so callers
+    never overwrite exports with empty or zeroed statistics.
+    """
     import time as _time
+
+    target_rounds = int(max_round or 0)
+    if target_rounds <= 0:
+        return [], []
 
     races: list[dict[str, Any]] = []
     qualis: list[dict[str, Any]] = []
-    try:
-        # Jolpica returns up to 100 rows per page; fetch in pages of 100 with gentle pacing
-        for offset in range(0, max_round * 24, 100):
-            if offset > 0:
-                _time.sleep(0.35)
-            data = _fetch_json(f"{season}/results.json", params={"limit": 100, "offset": offset})
-            mr = data.get("MRData", {})
-            batch = mr.get("RaceTable", {}).get("Races", [])
-            if not batch:
-                break
-            _merge_race_batches(races, batch, "Results", max_round)
-            total = int(mr.get("total") or 0)
-            if offset + 100 >= total:
-                break
-    except F1DataError:
-        pass
+
+    # Jolpica returns up to 100 rows per page; fetch in pages of 100 with polite pacing
+    for offset in range(0, target_rounds * 24, 100):
+        if offset > 0:
+            _time.sleep(0.5)
+        data = _fetch_json(f"{season}/results.json", params={"limit": 100, "offset": offset})
+        mr = data.get("MRData", {})
+        batch = mr.get("RaceTable", {}).get("Races", [])
+        if not batch:
+            break
+        _merge_race_batches(races, batch, "Results", target_rounds)
+        total = int(mr.get("total") or 0)
+        if offset + 100 >= total:
+            break
+
+    if not races:
+        raise F1DataError(
+            f"Jolpica returned empty race results for season {season} "
+            f"(expected up to R{target_rounds})."
+        )
 
     _time.sleep(0.5)
-    try:
-        for offset in range(0, max_round * 24, 100):
-            if offset > 0:
-                _time.sleep(0.35)
-            data = _fetch_json(f"{season}/qualifying.json", params={"limit": 100, "offset": offset})
-            mr = data.get("MRData", {})
-            batch = mr.get("RaceTable", {}).get("Races", [])
-            if not batch:
-                break
-            _merge_race_batches(qualis, batch, "QualifyingResults", max_round)
-            total = int(mr.get("total") or 0)
-            if offset + 100 >= total:
-                break
-    except F1DataError:
-        pass
+    for offset in range(0, target_rounds * 24, 100):
+        if offset > 0:
+            _time.sleep(0.5)
+        data = _fetch_json(f"{season}/qualifying.json", params={"limit": 100, "offset": offset})
+        mr = data.get("MRData", {})
+        batch = mr.get("RaceTable", {}).get("Races", [])
+        if not batch:
+            break
+        _merge_race_batches(qualis, batch, "QualifyingResults", target_rounds)
+        total = int(mr.get("total") or 0)
+        if offset + 100 >= total:
+            break
+
+    if not qualis:
+        raise F1DataError(
+            f"Jolpica returned empty qualifying results for season {season} "
+            f"(expected up to R{target_rounds})."
+        )
 
     return races, qualis
+
+
+def _archive_round_to_jolpica(
+    rd: dict[str, Any],
+    drv_by_code: dict[str, dict[str, Any]],
+    con_by_team: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Convert cached site/data/results/<season>/<round>.json to Jolpica dicts."""
+    season = str(rd.get("season") or "")
+    rnd = rd.get("round")
+    res_rows = rd.get("results") or []
+    quali_rows = rd.get("qualifying") or []
+    if not season or rnd is None or not res_rows or not quali_rows:
+        return None
+
+    def _drv_obj(row: dict[str, Any]) -> dict[str, Any]:
+        code = str(row.get("code") or "").strip().upper()
+        if code and code in drv_by_code:
+            return dict(drv_by_code[code])
+        name = normalize_driver_name(str(row.get("name") or code))
+        parts = name.split(" ", 1)
+        given = parts[0] if len(parts) > 1 else ""
+        family = parts[1] if len(parts) > 1 else parts[0]
+        did = str(row.get("driver_id") or code.lower() or family.lower().replace(" ", "_"))
+        return {
+            "driverId": did,
+            "code": code,
+            "givenName": given,
+            "familyName": family,
+        }
+
+    def _con_obj(row: dict[str, Any]) -> dict[str, Any]:
+        team_raw = str(row.get("team") or "Unknown")
+        team_full = _full_team_name(team_raw)
+        if team_full in con_by_team:
+            return dict(con_by_team[team_full])
+        cid = str(row.get("constructor_id") or team_full.lower().replace(" ", "_"))
+        return {"constructorId": cid, "name": team_full}
+
+    j_results: list[dict[str, Any]] = []
+    for row in res_rows:
+        j_results.append(
+            {
+                "position": str(row.get("position") or ""),
+                "positionText": str(row.get("position_text") or row.get("position") or ""),
+                "grid": str(row.get("grid") or "0"),
+                "laps": str(row.get("laps") or "0"),
+                "status": str(row.get("status") or ""),
+                "points": str(row.get("points") or "0"),
+                "Driver": _drv_obj(row),
+                "Constructor": _con_obj(row),
+            }
+        )
+
+    j_qualis: list[dict[str, Any]] = []
+    for q in quali_rows:
+        j_qualis.append(
+            {
+                "position": str(q.get("position") or ""),
+                "Driver": _drv_obj(q),
+                "Constructor": _con_obj(q),
+                "Q1": str(q.get("q1") or ""),
+                "Q2": str(q.get("q2") or ""),
+                "Q3": str(q.get("q3") or ""),
+            }
+        )
+
+    base = {
+        "season": season,
+        "round": str(rnd),
+        "raceName": str(rd.get("race_name") or ""),
+        "date": str(rd.get("date") or ""),
+    }
+    return ({**base, "Results": j_results}, {**base, "QualifyingResults": j_qualis})
+
+
+def fetch_season_rounds_incremental(
+    season: int | str,
+    max_round: int,
+    *,
+    archive_dir: Path | None = None,
+    watched_rounds: Iterable[int] = (),
+    driver_standings_data: dict[str, Any] | None = None,
+    constructor_standings_data: dict[str, Any] | None = None,
+    fetch_round_results_fn: Callable[[int | str, int | str], dict[str, Any]] = fetch_round_results,
+    fetch_round_qualifying_fn: Callable[
+        [int | str, int | str], dict[str, Any]
+    ] = fetch_round_qualifying,
+    pace_seconds: float = 0.5,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Load finished rounds from cached archive JSONs and fetch ONLY missing or watched rounds.
+
+    Raises F1DataError if any required round fails to fetch or comes back empty.
+    """
+    import time as _time
+
+    target_rounds = int(max_round or 0)
+    if target_rounds <= 0:
+        return [], []
+
+    season_str = str(season)
+    watched_set = {int(r) for r in watched_rounds}
+
+    drv_by_code: dict[str, dict[str, Any]] = {}
+    for s_list in (
+        (driver_standings_data or {})
+        .get("MRData", {})
+        .get("StandingsTable", {})
+        .get("StandingsLists", [])
+    ):
+        for entry in s_list.get("DriverStandings", []):
+            drv = entry.get("Driver") or {}
+            code = _format_driver_code(drv)
+            if code:
+                drv_by_code[code] = drv
+        break
+
+    con_by_team: dict[str, dict[str, Any]] = {}
+    for s_list in (
+        (constructor_standings_data or {})
+        .get("MRData", {})
+        .get("StandingsTable", {})
+        .get("StandingsLists", [])
+    ):
+        for entry in s_list.get("ConstructorStandings", []):
+            con = entry.get("Constructor") or {}
+            tname = _full_team_name(str(con.get("name") or ""))
+            if tname:
+                con_by_team[tname] = con
+        break
+
+    races_out: list[dict[str, Any]] = []
+    qualis_out: list[dict[str, Any]] = []
+    fetched_any = False
+
+    for rnd in range(1, target_rounds + 1):
+        cached_pair: tuple[dict[str, Any], dict[str, Any]] | None = None
+        if archive_dir is not None and rnd not in watched_set:
+            rd_path = archive_dir / "results" / season_str / f"{rnd}.json"
+            if rd_path.exists():
+                with contextlib.suppress(Exception):
+                    rd_obj = json.loads(rd_path.read_text(encoding="utf-8"))
+                    if isinstance(rd_obj, dict):
+                        cached_pair = _archive_round_to_jolpica(rd_obj, drv_by_code, con_by_team)
+
+        if cached_pair is not None:
+            races_out.append(cached_pair[0])
+            qualis_out.append(cached_pair[1])
+            continue
+
+        if fetched_any and pace_seconds > 0:
+            _time.sleep(pace_seconds)
+        r_data = fetch_round_results_fn(season_str, rnd)
+        r_list = r_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        if not r_list or not r_list[0].get("Results"):
+            raise F1DataError(f"Empty race results for {season_str} R{rnd}.")
+
+        if pace_seconds > 0:
+            _time.sleep(pace_seconds)
+        q_data = fetch_round_qualifying_fn(season_str, rnd)
+        q_list = q_data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+        if not q_list or not q_list[0].get("QualifyingResults"):
+            raise F1DataError(f"Empty qualifying results for {season_str} R{rnd}.")
+
+        races_out.append(r_list[0])
+        qualis_out.append(q_list[0])
+        fetched_any = True
+
+    return races_out, qualis_out
 
 
 def _merge_race_batches(
@@ -373,7 +563,7 @@ def extract_penalty_points_from_pdf(pdf_text: str) -> dict[str, Any] | None:
     )
     if not m_drv:
         return None
-    driver_name = m_drv.group(2).strip()
+    driver_name = normalize_driver_name(m_drv.group(2).strip())
 
     # Look for explicit 12-month total stated in the FIA document
     total_12m: int | None = None
@@ -479,38 +669,40 @@ def format_monthly_penalty_points_summary(tracker: dict[str, Any]) -> str | None
 def fetch_per_round_driver_standings(
     season: int | str, up_to_round: int
 ) -> list[tuple[int, list[dict[str, Any]]]]:
-    """Fetch Jolpica DriverStandings list after each round 1..up_to_round for progression charts."""
+    """Fetch Jolpica DriverStandings for rounds 1..up_to_round; raises on failure."""
     import time as _time
 
+    target = int(up_to_round or 0)
+    if target <= 0:
+        return []
     out: list[tuple[int, list[dict[str, Any]]]] = []
-    for rnd in range(1, max(1, int(up_to_round)) + 1):
-        if rnd > 1 and up_to_round > 4:
-            _time.sleep(0.35)
-        try:
-            data = fetch_round_driver_standings(season, rnd)
-            s_lists = data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
-            if s_lists and s_lists[0].get("DriverStandings"):
-                out.append((rnd, list(s_lists[0]["DriverStandings"])))
-        except F1DataError:
-            continue
+    for rnd in range(1, target + 1):
+        if rnd > 1 and target > 4:
+            _time.sleep(0.5)
+        data = fetch_round_driver_standings(season, rnd)
+        s_lists = data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+        if not s_lists or not s_lists[0].get("DriverStandings"):
+            raise F1DataError(f"Empty driver standings for {season} R{rnd}.")
+        out.append((rnd, list(s_lists[0]["DriverStandings"])))
     return out
 
 
 def fetch_per_round_constructor_standings(
     season: int | str, up_to_round: int
 ) -> list[tuple[int, list[dict[str, Any]]]]:
-    """Fetch Jolpica ConstructorStandings list after each round 1..up_to_round."""
+    """Fetch Jolpica ConstructorStandings for rounds 1..up_to_round; raises on failure."""
     import time as _time
 
+    target = int(up_to_round or 0)
+    if target <= 0:
+        return []
     out: list[tuple[int, list[dict[str, Any]]]] = []
-    for rnd in range(1, max(1, int(up_to_round)) + 1):
-        if rnd > 1 and up_to_round > 4:
-            _time.sleep(0.35)
-        try:
-            data = fetch_round_constructor_standings(season, rnd)
-            s_lists = data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
-            if s_lists and s_lists[0].get("ConstructorStandings"):
-                out.append((rnd, list(s_lists[0]["ConstructorStandings"])))
-        except F1DataError:
-            continue
+    for rnd in range(1, target + 1):
+        if rnd > 1 and target > 4:
+            _time.sleep(0.5)
+        data = fetch_round_constructor_standings(season, rnd)
+        s_lists = data.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
+        if not s_lists or not s_lists[0].get("ConstructorStandings"):
+            raise F1DataError(f"Empty constructor standings for {season} R{rnd}.")
+        out.append((rnd, list(s_lists[0]["ConstructorStandings"])))
     return out

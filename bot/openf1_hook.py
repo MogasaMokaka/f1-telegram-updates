@@ -84,13 +84,13 @@ def fetch_openf1_car_map_for_season(year: int) -> dict[str, str]:
     except OpenF1Error:
         return {}
 
+    from bot.names import normalize_driver_name
+
     mapping: dict[str, str] = {}
     for d in drivers:
         num = d.get("driver_number")
-        full = str(d.get("full_name") or "").strip()
+        full = normalize_driver_name(str(d.get("full_name") or "").strip())
         if num is not None and full:
-            if full.isupper():
-                full = full.title()
             mapping[str(num)] = full
     return mapping
 

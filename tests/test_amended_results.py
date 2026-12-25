@@ -136,7 +136,26 @@ def _run(
         fetch_sprint_fn=lambda: {"MRData": {"RaceTable": {"Races": []}}},
         fetch_driver_standings_fn=lambda: standings[0],
         fetch_constructor_standings_fn=lambda: standings[1],
-        fetch_season_races_qualis_fn=lambda _s, _r: ([race_obj], []),
+        fetch_season_races_qualis_fn=lambda _s, _r: (
+            [race_obj],
+            [
+                {
+                    "season": "2026",
+                    "round": "23",
+                    "QualifyingResults": [
+                        {
+                            "position": "1",
+                            "Driver": {
+                                "driverId": "max_verstappen",
+                                "code": "VER",
+                                "givenName": "Max",
+                                "familyName": "Verstappen",
+                            },
+                        }
+                    ],
+                }
+            ],
+        ),
         fetch_round_session_fn=round_fetch,
         fetch_fia_docs_fn=lambda **_: [],
         send_rich_fn=tg.rich,

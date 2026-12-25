@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup, Tag
 from pypdf import PdfReader
 
 from bot.formatter_base import _short_team_name
+from bot.names import normalize_driver_name
 
 FIA_BASE_URL = "https://www.fia.com"
 FIA_CHAMPIONSHIP_DOCS_URL = "https://www.fia.com/documents/championship"
@@ -159,7 +160,8 @@ def enrich_car_numbers(text: str, car_map: dict[str, str] | None) -> str:
 
     def _repl(m: re.Match[str]) -> str:
         num = m.group(1)
-        drv = car_map.get(num)
+        raw_drv = car_map.get(num)
+        drv = normalize_driver_name(raw_drv) if raw_drv else ""
         return f"Car {num} ({drv})" if drv else m.group(0)
 
     return _CAR_MENTION_RE.sub(_repl, text)
@@ -250,7 +252,7 @@ def extract_deleted_lap_rows(
         )
         if m:
             car_no = m.group(1)
-            drv = (car_map or {}).get(car_no) or m.group(2).strip()
+            drv = normalize_driver_name((car_map or {}).get(car_no) or m.group(2).strip())
             lap_m = re.search(r"\bLap\s+(\d{1,2})\b", line, flags=re.IGNORECASE)
             turn_m = re.search(r"\b(?:Turn|T)\s*(\d{1,2})\b", line, flags=re.IGNORECASE)
             lap_s = lap_m.group(1) if lap_m else "—"
@@ -496,14 +498,16 @@ def _format_party_label(
     title_cars = extract_cars_from_text(title_party)
     if title_cars:
         car_no = title_cars[0]
-        drv = (car_map or {}).get(car_no) or (pdf_drv if pdf_car_no == car_no else "") or ""
+        raw_drv = (car_map or {}).get(car_no) or (pdf_drv if pdf_car_no == car_no else "") or ""
+        drv = normalize_driver_name(raw_drv) if raw_drv else ""
         return f"Car {car_no} ({drv})" if drv else f"Car {car_no}"
 
     if title_party.upper() == "FIA":
         summoned_person = summons_fields.get("summoned_person", "")
         return f"{summoned_person} (FIA)" if summoned_person else "FIA"
     if pdf_car_no:
-        drv = pdf_drv or (car_map or {}).get(pdf_car_no, "")
+        raw_drv = pdf_drv or (car_map or {}).get(pdf_car_no, "")
+        drv = normalize_driver_name(raw_drv) if raw_drv else ""
         return f"Car {pdf_car_no} ({drv})" if drv else f"Car {pdf_car_no}"
     if title_party:
         return enrich_car_numbers(title_party, car_map)
@@ -988,7 +992,8 @@ def review_decision_summary(
     subject = ""
     driver = ""
     if cars:
-        driver = (car_map or {}).get(cars[0], "")
+        raw_driver = (car_map or {}).get(cars[0], "")
+        driver = normalize_driver_name(raw_driver) if raw_driver else ""
         subject = f"Car {cars[0]} ({driver})" if driver else f"Car {cars[0]}"
     petitioner = _petitioner_from_text(body, title) if is_review else ""
     opponent = _opposing_team_from_text(body, petitioner) if is_review else ""
@@ -1563,7 +1568,7 @@ def _extract_summons_fields(
         if cars:
             fields["car_no"] = cars[0]
             if car_map and cars[0] in car_map:
-                fields["driver"] = car_map[cars[0]]
+                fields["driver"] = normalize_driver_name(car_map[cars[0]])
 
     # Summoned person / entity in prose ("Tim Malyon is required to report to the Stewards...")
     m_person = re.search(
@@ -1816,6 +1821,8 @@ def _build_stewards_reply(
             driver_name = fields["no_driver"]
     if car_no and not driver_name and car_map:
         driver_name = car_map.get(car_no, "")
+    if driver_name:
+        driver_name = normalize_driver_name(driver_name)
 
     decision = fields.get("decision", "")
     dec_low = decision.lower()
@@ -1894,7 +1901,7 @@ def _build_deleted_laps_reply(
         )
         if m:
             car_no = m.group(1)
-            drv = (car_map or {}).get(car_no) or m.group(2).strip()
+            drv = normalize_driver_name((car_map or {}).get(car_no) or m.group(2).strip())
             lap_m = re.search(r"\bLap\s+(\d{1,2})\b", line, flags=re.IGNORECASE)
             turn_m = re.search(r"\b(?:Turn|T)\s*(\d{1,2})\b", line, flags=re.IGNORECASE)
             lap_s = lap_m.group(1) if lap_m else "—"
@@ -1937,7 +1944,7 @@ def _build_classification_reply(
             pos, car_no, driver_name = m.group(1), m.group(2), m.group(3).strip()
             if pos not in seen_pos and int(pos) <= 10:
                 seen_pos.add(pos)
-                mapped = (car_map or {}).get(car_no) or driver_name
+                mapped = normalize_driver_name((car_map or {}).get(car_no) or driver_name)
                 rows.append([pos, f"#{car_no}", mapped])
                 if len(rows) == 10:
                     break

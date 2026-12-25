@@ -164,7 +164,26 @@ def test_season_review_schedules_after_final_round_and_fires_once(tmp_path: Path
         fetch_driver_standings_fn=lambda: d_stand,
         fetch_constructor_standings_fn=lambda: c_stand,
         fetch_fia_docs_fn=lambda **_: [],
-        fetch_season_races_qualis_fn=lambda _s, _r: (races, []),
+        fetch_season_races_qualis_fn=lambda _s, _r: (
+            races,
+            [
+                {
+                    "season": "2026",
+                    "round": "1",
+                    "QualifyingResults": [
+                        {
+                            "position": "1",
+                            "Driver": {
+                                "driverId": "max_verstappen",
+                                "code": "VER",
+                                "givenName": "Max",
+                                "familyName": "Verstappen",
+                            },
+                        }
+                    ],
+                }
+            ],
+        ),
         fetch_per_round_standings_fn=lambda _s, _r: [(1, d_entries), (23, d_entries)],
         fetch_per_round_constructor_standings_fn=lambda _s, _r: [(1, c_entries), (23, c_entries)],
         fetch_prev_driver_standings_fn=lambda _y: d_stand,
@@ -205,7 +224,26 @@ def test_season_review_schedules_after_final_round_and_fires_once(tmp_path: Path
         fetch_driver_standings_fn=lambda: d_stand,
         fetch_constructor_standings_fn=lambda: c_stand,
         fetch_fia_docs_fn=lambda **_: [],
-        fetch_season_races_qualis_fn=lambda _s, _r: (races, []),
+        fetch_season_races_qualis_fn=lambda _s, _r: (
+            races,
+            [
+                {
+                    "season": "2026",
+                    "round": "1",
+                    "QualifyingResults": [
+                        {
+                            "position": "1",
+                            "Driver": {
+                                "driverId": "max_verstappen",
+                                "code": "VER",
+                                "givenName": "Max",
+                                "familyName": "Verstappen",
+                            },
+                        }
+                    ],
+                }
+            ],
+        ),
         fetch_per_round_standings_fn=lambda _s, _r: [(1, d_entries), (23, d_entries)],
         fetch_per_round_constructor_standings_fn=lambda _s, _r: [(1, c_entries), (23, c_entries)],
         fetch_prev_driver_standings_fn=lambda _y: d_stand,
