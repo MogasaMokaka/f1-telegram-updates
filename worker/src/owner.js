@@ -13,7 +13,7 @@
 
 import { esc } from "./commands.js";
 import {
-  dispatchWorkflow,
+  dispatchWithSkipRun,
   fetchWorkflowRuns,
   HEARTBEAT_KV_KEY,
   PAUSE_KV_KEY,
@@ -150,7 +150,7 @@ export async function handleOwnerCommand(cmd, env, { fetchImpl = fetch, nowMs = 
   if (cmd === "run") {
     if (await readPaused(env)) return { text: "⏸ The bot is paused. /resume first." };
     try {
-      await dispatchWorkflow(env, { source: "owner", fetchImpl, nowMs, ...(sleepImpl ? { sleepImpl } : {}) });
+      await dispatchWithSkipRun(env, { source: "owner", fetchImpl, nowMs, ...(sleepImpl ? { sleepImpl } : {}) });
     } catch (err) {
       return { text: `❌ Could not start the run: ${esc(String(err?.message || err).slice(0, 120).replace(/\{.*$/s, ""))}` };
     }

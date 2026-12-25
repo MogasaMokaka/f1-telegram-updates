@@ -1228,7 +1228,11 @@ async function ensureH2HRoundsLoaded(seasonScope) {
           return rd;
         })
       );
-      state.h2hRoundsCache[s] = loaded.filter(Boolean);
+      const valid = loaded.filter(Boolean);
+      // Only cache when every expected round loaded, so transient failures retry on next open.
+      if (roundsMeta.length === 0 || valid.length === roundsMeta.length) {
+        state.h2hRoundsCache[s] = valid;
+      }
     }
   } finally {
     state.h2hLoading = false;
@@ -2158,6 +2162,13 @@ function render() {
   document.getElementById("set-driver")?.addEventListener("change", (e) => {
     state.settings.favDriver = e.target.value;
     saveSettings();
+    if (state.alertsEnabled && tg?.initData) {
+      fetch(`${WORKER_API_BASE}/api/alerts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": tg.initData },
+        body: JSON.stringify({ enabled: true, favourite_driver: state.settings.favDriver || null }),
+      }).catch(() => {});
+    }
   });
   document.getElementById("set-team")?.addEventListener("change", (e) => {
     state.settings.favTeam = e.target.value;

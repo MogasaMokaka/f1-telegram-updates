@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import requests
 
 from bot.amendments import (
     build_result_record,
@@ -302,12 +305,34 @@ def run_poll(
     probe_fn: Callable[[int], tuple[str, str]] | None = probe_channel_message,
     delivery_sleep_fn: Callable[[float], None] = time.sleep,
     skip_posts: bool = False,
+    check_live_watcher_ok_fn: Callable[[], bool] | None = None,
 ) -> RunReport:
     """Execute one polling pass (or baseline initialization if state.json is missing)."""
     run_started_mono = time.monotonic()
     now_utc = (now or datetime.now(UTC)).astimezone(UTC)
     now_eat = now_utc.astimezone(EAT_TZ)
     now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # Exclusive LiveWatcherDO ownership of pinned session status & channel description:
+    # Python only takes over as a fallback when the Worker /health check fails or reports down.
+    do_owns_live_ui = False
+    _health_url = os.environ.get("LIVE_WATCHER_HEALTH_URL", "").strip()
+    if check_live_watcher_ok_fn is not None:
+        try:
+            do_owns_live_ui = bool(check_live_watcher_ok_fn())
+        except Exception:
+            do_owns_live_ui = False
+    elif _health_url:
+        try:
+            _hres = requests.get(_health_url, timeout=5)
+            _hjson = _hres.json() if _hres.ok else {}
+            do_owns_live_ui = bool(
+                _hres.ok
+                and not _hjson.get("paused")
+                and (_hjson.get("liveWatcher") or {}).get("ok")
+            )
+        except Exception:
+            do_owns_live_ui = False
     use_stickers = (
         stickers_enabled() if enable_stickers_override is None else enable_stickers_override
     )
@@ -869,7 +894,8 @@ def run_poll(
             status_entry = state.session_status_messages.get(status_key)
 
             # Stage 1: T-65 min -> send ONE status message (SILENT) & PIN it, then edit ticks
-            if 0 < delta_min <= 65:
+            # Skipped when LiveWatcherDO is healthy (exclusive owner of pinned status).
+            if not do_owns_live_ui and 0 < delta_min <= 65:
                 mins_rem_int = int(round(delta_min))
                 rem_post = _prefix_post(
                     format_session_reminder_post(gp_name, sess_key, start_utc, mins_rem_int),
@@ -944,7 +970,7 @@ def run_poll(
                             )
 
             # Stage 2: During session -> EDIT status message with elapsed (+ est. laps)
-            elif -dur_min < delta_min <= 0:
+            elif not do_owns_live_ui and -dur_min < delta_min <= 0:
                 elapsed_sec = max(0.0, (now_utc - start_utc).total_seconds())
                 mins_in = max(0, int(round(-delta_min)))
                 mins_left = max(0, dur_min - mins_in)
@@ -1038,7 +1064,8 @@ def run_poll(
 
             # Stage 3: At session end -> EDIT to "🏁 <Session> finished" & UNPIN status msg
             elif (
-                delta_min <= -dur_min
+                not do_owns_live_ui
+                and delta_min <= -dur_min
                 and status_entry is not None
                 and status_entry.get("stage") != "finished"
             ):
@@ -2478,9 +2505,11 @@ def run_poll(
         report.step_timings["openf1"] = "0.00s(skipped)"
 
     # Phase 5 #5: Live Channel Description (setChatDescription, max 255 chars)
+    # Skipped when LiveWatcherDO is healthy (exclusive owner of channel description).
     # Only hit Jolpica for leader if jolpica_due (or a new race/sprint just posted)
     if (
         use_phase5
+        and not do_owns_live_ui
         and not state.description_permission_missing
         and not _budget_exceeded()
         and (jolpica_due or state_changed)

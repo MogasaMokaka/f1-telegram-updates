@@ -30,10 +30,51 @@ export const RATE_LIMIT_WINDOW_MS = 60_000;
 
 /** @type {Map<string, number[]>} */
 const userTimestamps = new Map();
+/** @type {Map<string, number[]>} */
+const alertsUserTimestamps = new Map();
 
 export function resetRateLimiter() {
   userTimestamps.clear();
+  alertsUserTimestamps.clear();
 }
+
+export function checkAlertsRateLimit(userId, nowMs = Date.now()) {
+  const key = String(userId);
+  const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
+  const prev = (alertsUserTimestamps.get(key) || []).filter((ts) => ts > cutoff);
+  if (prev.length >= RATE_LIMIT_MAX_REQUESTS) {
+    alertsUserTimestamps.set(key, prev);
+    return false;
+  }
+  prev.push(nowMs);
+  alertsUserTimestamps.set(key, prev);
+  if (alertsUserTimestamps.size > 2000) {
+    for (const [k, list] of alertsUserTimestamps.entries()) {
+      const fresh = list.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) alertsUserTimestamps.delete(k);
+    }
+  }
+  return true;
+}
+
+const VALID_FAV_DRIVER_RE = /^[A-Za-z0-9 .'\-]{1,40}$/;
+export function normalizeFavDriver(raw) {
+  if (raw == null || raw === "") return null;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!VALID_FAV_DRIVER_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+const SHARE_KINDS = Object.freeze({
+  standings: { cmd: "standings", title: "F1 Driver Standings", startapp: "standings" },
+  constructors: { cmd: "constructors", title: "F1 Constructor Standings", startapp: "standings" },
+  results: { cmd: "results", title: "F1 Latest Race Results", startapp: "results" },
+  quali: { cmd: "quali", title: "F1 Qualifying Results", startapp: "results" },
+  next: { cmd: "next", title: "F1 Next Race", startapp: "next" },
+  calendar: { cmd: "calendar", title: "F1 Calendar", startapp: "calendar" },
+});
 
 export function timingSafeEqualStr(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -116,28 +157,13 @@ async function handleApiShare(request, env, { fetchImpl = fetch, nowMs = Date.no
     }
 
     const kind = String(body?.kind || "standings").toLowerCase();
-    const cmdMap = {
-      standings: "standings",
-      constructors: "constructors",
-      results: "results",
-      quali: "quali",
-      next: "next",
-      calendar: "calendar",
-    };
-    const cmd = cmdMap[kind] || "standings";
-
-    let richHtml =
-      typeof body?.richHtml === "string" && body.richHtml.trim() ? body.richHtml.trim() : "";
-    let title = typeof body?.title === "string" && body.title.trim() ? body.title.trim() : "";
-
-    if (!richHtml) {
-      const rendered = await handleCommand(cmd, "", env, { fetchImpl, nowMs, chatType: "group" });
-      richHtml = rendered?.richHtml || "<p>🏎 F1 Updates</p>";
-      title = title || `F1 ${cmd[0].toUpperCase()}${cmd.slice(1)}`;
-    }
-
-    const startapp =
-      typeof body?.startapp === "string" && body.startapp.trim() ? body.startapp.trim() : kind;
+    const spec = SHARE_KINDS[kind] || SHARE_KINDS.standings;
+    const cmd = spec.cmd;
+    // Always render server-side from exported JSON; ignore caller-supplied richHtml, title, and startapp.
+    const rendered = await handleCommand(cmd, "", env, { fetchImpl, nowMs, chatType: "group" });
+    const richHtml = rendered?.richHtml || "<p>🏎 F1 Updates</p>";
+    const title = spec.title;
+    const startapp = spec.startapp;
     const directLink = `${(env?.MINI_APP_DIRECT_LINK || "https://t.me/jaqcusf1bot/dashboard").replace(/\?.*$/, "")}?startapp=${encodeURIComponent(startapp)}&mode=fullscreen`;
     const preparedPayload = {
       user_id: auth.user.id,
@@ -217,20 +243,24 @@ async function handleApiAlerts(request, env, { nowMs = Date.now() } = {}) {
     return jsonResponse({ ok: false, error: auth.error || "Unauthorized" }, 401, cors);
   }
 
+  if (!checkAlertsRateLimit(auth.user.id, nowMs)) {
+    return jsonResponse({ ok: false, error: "Too many requests" }, 429, cors);
+  }
+
   const kv = env?.ALERTS_KV;
   if (!kv) {
     return jsonResponse({ ok: false, error: "Alerts storage not configured" }, 503, cors);
   }
 
   const kvKey = `user:${auth.user.id}`;
+  const existingRaw = await kv.get(kvKey);
+  const existing = existingRaw ? JSON.parse(existingRaw) : { enabled: false, favourite_driver: null };
   if (request.method === "GET") {
-    const raw = await kv.get(kvKey);
-    const parsed = raw ? JSON.parse(raw) : { enabled: false, favourite_driver: null };
     return jsonResponse(
       {
         ok: true,
-        enabled: Boolean(parsed.enabled),
-        favourite_driver: parsed.favourite_driver || null,
+        enabled: Boolean(existing.enabled),
+        favourite_driver: existing.favourite_driver || null,
       },
       200,
       cors
@@ -238,10 +268,20 @@ async function handleApiAlerts(request, env, { nowMs = Date.now() } = {}) {
   }
 
   const enabled = Boolean(body?.enabled);
-  const favDriver = typeof body?.favourite_driver === "string" ? body.favourite_driver.trim() : null;
+  const favDriver = normalizeFavDriver(body?.favourite_driver);
+  if (favDriver === undefined) {
+    return jsonResponse({ ok: false, error: "Invalid favourite_driver" }, 400, cors);
+  }
   if (!enabled) {
-    await kv.delete(kvKey);
+    if (existingRaw !== null) {
+      await kv.delete(kvKey);
+    }
     return jsonResponse({ ok: true, enabled: false, favourite_driver: favDriver }, 200, cors);
+  }
+
+  // Skip unchanged KV writes to protect the 1,000 writes/day Free tier quota.
+  if (Boolean(existing.enabled) === true && (existing.favourite_driver || null) === favDriver) {
+    return jsonResponse({ ok: true, enabled: true, favourite_driver: favDriver, unchanged: true }, 200, cors);
   }
 
   const record = {
