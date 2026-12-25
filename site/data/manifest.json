@@ -1,6 +1,6 @@
 {
   "files": {
-    "calendar.json": "5390f0464237db49",
+    "calendar.json": "04e23dcef0f23045",
     "charts/2023/index.json": "7798388112f83c4b",
     "charts/2024/index.json": "9535edaf7714a6c7",
     "charts/2025/index.json": "381e72a774f4825e",
@@ -10,7 +10,7 @@
     "fia.json": "9bdfd8253d35e5c3",
     "last_race.json": "37f44a4b2a74fba2",
     "live.json": "9f6bbddda3fa53a4",
-    "next.json": "de563e4a7b7161b7",
+    "next.json": "911b393e771a80e4",
     "results/2021/1.json": "8a6f20dde305c56c",
     "results/2021/10.json": "f94f86cfc9ccc021",
     "results/2021/11.json": "aa7941c569cec1e0",
@@ -172,6 +172,6 @@
     "stats/2026.json": "c8d47257482907d9",
     "stats/seasons.json": "1c2d02a6ff21ae44"
   },
-  "updated_at": "2026-12-24T09:20:47Z",
-  "version": "93e55ac6b7acbb33"
+  "updated_at": "2026-12-25T09:45:45Z",
+  "version": "729f8216581c60fa"
 }
