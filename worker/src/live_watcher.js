@@ -11,12 +11,14 @@
  *   heavy work (charts, telemetry, strategy, results/standings, FIA PDFs, YouTube highlights).
  */
 
-import { dispatchWorkflow, PAUSE_KV_KEY } from "./scheduler.js";
+import { dispatchWithSkipRun, PAUSE_KV_KEY } from "./scheduler.js";
 import { normalizeDelivery, outboxBusy, outboxCounts, post, processOutbox, tgSend } from "./delivery.js";
 import { normalizeDriverName } from "./names.js";
 
 export const WATCH_LEAD_MINUTES = 75;
 export const WATCH_TAIL_MINUTES = 15;
+export const RED_FLAG_EXTENSION_MIN = 120; // Safety cap when waiting for date_end / CHEQUERED FLAG
+export const MAX_WATCHER_SESSION_KEYS = 20;
 export const TICK_INTERVAL_MS = 60 * 1000;
 export const MAX_SLEEP_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (reconciled by */5 cron)
 export const CALENDAR_REFRESH_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -389,12 +391,61 @@ function normalizeJolpicaSchedule(raw) {
 }
 
 /**
+ * Prune old seasons and excess per-session history from watcherState so DO storage stays bounded.
+ */
+export function pruneWatcherState(state, currentSeason, keepKey = null) {
+  const curSeasonNum = Number(currentSeason) || 0;
+  const mapNames = [
+    "sessionStatus",
+    "openf1SessionMap",
+    "lastRcDate",
+    "seenRcKeys",
+    "lastPitDate",
+    "seenPitKeys",
+    "lastPosDate",
+    "lastLeadDriver",
+    "dispatchedEnds",
+    "sessionEndDetected",
+  ];
+  let pruned = false;
+  for (const name of mapNames) {
+    const map = state[name];
+    if (!map || typeof map !== "object") continue;
+    const keys = Object.keys(map);
+    const keep = [];
+    for (const k of keys) {
+      if (k === keepKey) {
+        keep.push(k);
+        continue;
+      }
+      const m = /^(\d{4})-R\d+-/.exec(k);
+      if (m && curSeasonNum > 0 && Number(m[1]) < curSeasonNum) {
+        delete map[k];
+        pruned = true;
+      } else {
+        keep.push(k);
+      }
+    }
+    if (keep.length > MAX_WATCHER_SESSION_KEYS) {
+      // Drop oldest keys first while keeping keepKey
+      const removable = keep.filter((k) => k !== keepKey);
+      const dropCount = keep.length - MAX_WATCHER_SESSION_KEYS;
+      for (const k of removable.slice(0, dropCount)) {
+        delete map[k];
+        pruned = true;
+      }
+    }
+  }
+  return pruned;
+}
+
+/**
  * Core LiveWatcher tick logic (injectable storage/fetch/clock for replay tests).
  */
 export async function runLiveWatcherTick(
   storage,
   env,
-  { fetchImpl = fetch, nowMs = Date.now(), dispatchFn = dispatchWorkflow } = {}
+  { fetchImpl = fetch, nowMs = Date.now(), dispatchFn = dispatchWithSkipRun } = {}
 ) {
   const startWallMs = Date.now();
   const { trackedFetch, getCount } = createSubrequestTracker(fetchImpl);
@@ -414,6 +465,7 @@ export async function runLiveWatcherTick(
     lastPosDate: stored.lastPosDate || {},
     lastLeadDriver: stored.lastLeadDriver || {},
     dispatchedEnds: stored.dispatchedEnds || {},
+    sessionEndDetected: stored.sessionEndDetected || {},
     lastChannelDesc: stored.lastChannelDesc || "",
     descPermissionMissing: Boolean(stored.descPermissionMissing),
     delivery: normalizeDelivery(stored.delivery),
@@ -485,6 +537,9 @@ export async function runLiveWatcherTick(
 
   // 3. Determine active or next session
   const { active, next } = findSessionWindow(state.calendar, nowMs);
+  if (pruneWatcherState(state, state.calendar?.season || active?.season, active?.statusKey || null)) {
+    stateDirty = true;
+  }
 
   // If no session is active, sleep until next_session.windowStartMs (capped at 7 days)
   if (!active) {
@@ -529,6 +584,19 @@ export async function runLiveWatcherTick(
   const deltaMin = (active.startMs - nowMs) / 60_000;
   const isPlaceholder = active.isTestingPlaceholder;
   const entry = state.sessionStatus[statusKey] || null;
+  // Respect OpenF1 date_end / CHEQUERED FLAG: stay live past scheduled endMs while OpenF1 date_end is still in the future (up to RED_FLAG_EXTENSION_MIN).
+  const endDetectedAt = state.sessionEndDetected[statusKey] ? Date.parse(state.sessionEndDetected[statusKey]) : null;
+  const of1DateEndRaw = state.openf1SessionMap[statusKey]?.dateEnd;
+  const of1DateEnd = of1DateEndRaw ? Date.parse(of1DateEndRaw) : null;
+  const maxDelayedEndMs = active.endMs + RED_FLAG_EXTENSION_MIN * 60_000;
+  const hasEndedBySignal = Boolean(
+    (endDetectedAt && Number.isFinite(endDetectedAt) && nowMs >= endDetectedAt) ||
+    (of1DateEnd && Number.isFinite(of1DateEnd) && nowMs >= of1DateEnd)
+  );
+  const hasExplicitFutureDateEnd = Boolean(
+    of1DateEnd && Number.isFinite(of1DateEnd) && of1DateEnd > nowMs && nowMs < maxDelayedEndMs
+  );
+  const sessionEnded = hasEndedBySignal || (nowMs >= active.endMs && !hasExplicitFutureDateEnd);
 
   // Helper to update channel description once per transition
   async function maybeUpdateDesc(desc) {
@@ -606,7 +674,7 @@ export async function runLiveWatcherTick(
   }
 
   // Stage 2: During session -> LIVE pinned status + description + OpenF1 light live alerts
-  else if (deltaMin <= 0 && nowMs < active.endMs && !isPlaceholder) {
+  else if (deltaMin <= 0 && !sessionEnded && !isPlaceholder) {
     const elapsedSec = Math.max(0, (nowMs - active.startMs) / 1000);
     const minsIn = Math.max(0, Math.round(-deltaMin));
     const minsLeft = Math.max(0, active.durMin - minsIn);
@@ -706,8 +774,15 @@ export async function runLiveWatcherTick(
               };
             }
           }
-          of1Info = { sessionKey: sk, drivers };
+          of1Info = { sessionKey: sk, drivers, dateEnd: matched.date_end || null };
           state.openf1SessionMap[statusKey] = of1Info;
+          if (matched.date_end) {
+            const parsedEnd = Date.parse(matched.date_end);
+            if (Number.isFinite(parsedEnd) && parsedEnd <= nowMs && !state.sessionEndDetected[statusKey]) {
+              state.sessionEndDetected[statusKey] = new Date(parsedEnd).toISOString();
+              actions.push("openf1_date_end_detected");
+            }
+          }
           stateDirty = true;
           actions.push("openf1_session_matched");
         }
@@ -733,6 +808,13 @@ export async function runLiveWatcherTick(
           if (dt && dt > maxRcDate) maxRcDate = dt;
           const classified = classifyLiveRaceControl(ev);
           if (!classified || seenRc.has(classified.dedupKey)) continue;
+          if (classified.kind === "chequered" || /CHEQUERED\s+FLAG/i.test(String(ev?.message || ev?.flag || ""))) {
+            if (!state.sessionEndDetected[statusKey]) {
+              state.sessionEndDetected[statusKey] = dt || new Date(nowMs).toISOString();
+              stateDirty = true;
+              actions.push("openf1_chequered_flag_detected");
+            }
+          }
           seenRc.add(classified.dedupKey);
           const disableNotif = applyQuietHours(!classified.loud, nowMs);
           const sr = await post(dctx, classified.text, { silent: disableNotif, tag: `rc_${classified.kind}` });
@@ -823,7 +905,7 @@ export async function runLiveWatcherTick(
   }
 
   // Stage 3: Session ended -> edit to finished + unpin + dispatch short GitHub Actions job once
-  else if (nowMs >= active.endMs && !isPlaceholder) {
+  else if (sessionEnded && !isPlaceholder) {
     if (entry && entry.stage !== "finished" && entry.messageId != null && channelId) {
       const finText = formatSessionFinishedText(active.gpName, active.sessionKey);
       const editRes = await tgc(

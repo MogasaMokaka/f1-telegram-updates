@@ -185,6 +185,26 @@ export async function dispatchWorkflow(
 }
 
 /**
+ * Unified dispatch helper honoring SKIP_RUN_KV_KEY across all dispatch paths
+ * (cron scheduler, owner /run, and LiveWatcherDO session-end dispatch).
+ * Clears SKIP_RUN_KV_KEY only after GitHub accepts the dispatch (HTTP 204).
+ */
+export async function dispatchWithSkipRun(env, opts = {}) {
+  let skipRun = null;
+  if (env?.ALERTS_KV) {
+    skipRun = await env.ALERTS_KV.get(SKIP_RUN_KV_KEY).catch(() => null);
+  }
+  const mergedInputs = skipRun
+    ? { ...(opts.inputs || {}), skip_posts: "true" }
+    : opts.inputs || null;
+  const result = await dispatchWorkflow(env, { ...opts, inputs: mergedInputs });
+  if (skipRun && env?.ALERTS_KV) {
+    await env.ALERTS_KV.delete(SKIP_RUN_KV_KEY).catch(() => {});
+  }
+  return skipRun ? { ...result, skipPosts: true } : result;
+}
+
+/**
  * Send a silent Telegram channel alert for the heartbeat monitor.
  */
 export async function sendSilentChannelAlert(env, text, { fetchImpl = fetch } = {}) {
@@ -458,23 +478,14 @@ export async function runScheduledTick(
   }
 
   // First run after /resume: record what arrived during the pause as seen, post nothing.
-  let skipRun = null;
-  if (env?.ALERTS_KV) {
-    skipRun = await env.ALERTS_KV.get(SKIP_RUN_KV_KEY).catch(() => null);
-  }
   let dispatchResult;
   try {
-    dispatchResult = await dispatchWorkflow(env, {
+    dispatchResult = await dispatchWithSkipRun(env, {
       source,
       fetchImpl,
       sleepImpl,
       nowMs,
-      inputs: skipRun ? { skip_posts: "true" } : null,
     });
-    if (skipRun) {
-      await env.ALERTS_KV.delete(SKIP_RUN_KV_KEY).catch(() => {});
-      dispatchResult = { ...dispatchResult, skipPosts: true };
-    }
   } catch (err) {
     health.lastDispatchErrorAt = nowIso;
     health.lastDispatchError = shortError(err);

@@ -366,6 +366,17 @@ def has_openf1_window_active(
     return False
 
 
+def _effective_ready_after(
+    start_utc: datetime, dur_min: int, matched: dict[str, Any] | None = None
+) -> datetime:
+    """Use OpenF1 session date_end when available (handles red flags / rain delays)."""
+    if matched and matched.get("date_end"):
+        end_utc, has_t = _parse_iso_utc(str(matched["date_end"]))
+        if end_utc and has_t and end_utc > start_utc:
+            return end_utc + timedelta(minutes=5)
+    return start_utc + timedelta(minutes=dur_min + 5)
+
+
 def make_openf1_hook(
     *,
     send_rich_fn: Callable[..., SendResult] = send_rich_message,
@@ -561,6 +572,8 @@ def make_openf1_hook(
 
                 matched = match_openf1_session(all_sessions, start_utc, sess_key)
                 if not matched or not matched.get("session_key"):
+                    continue
+                if now_utc < _effective_ready_after(start_utc, dur_min, matched):
                     continue
                 s_key = int(matched["session_key"])
                 try:
