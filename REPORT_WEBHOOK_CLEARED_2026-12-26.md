@@ -46,4 +46,18 @@ The webhook state returned on 26 Dec (`"url": ""`, `"allowed_updates": ["message
 
 ## 5. Verification & Closeout
 
-*(Pending Phases 1–3)*
+All items closed:
+- **Phase 0 (investigation report):** commit `e45bc48`
+  - Repo, git history, GitHub Actions, and 6 local PC folders scanned: 0 matches for `deleteWebhook` / `getUpdates` / `logOut` or reused bot token.
+  - Most likely cause: external/uncommitted `deleteWebhook`, `setWebhook`, or `getUpdates` call after `setup_bot.mjs` previously registered `["message", "callback_query"]`.
+- **Phase 1 (guards & auto-repair):** commit `ad071b9`
+  - Added `tests/conftest.py` (strips real Telegram secrets from non-live pytest runs).
+  - Added CI guard in `.github/workflows/tests.yml` (blocks `deleteWebhook`/`getUpdates`/`logOut`/`setWebhook` outside `worker/scripts/setup_bot.mjs` and `worker/src/scheduler.js`).
+  - Added automatic `setWebhook` repair inside `checkWebhookHealth()` (`worker/src/scheduler.js`) with silent restored/failure alerts rate-limited to 6 h.
+  - Deployed Worker Version ID: `a7767dff-f050-409d-b790-503fe261d2df`.
+- **Phase 2 (tests & live proof):** commit `fbf6795`
+  - `worker/test/webhook_commands.test.js`: healthy no-op, empty-URL auto-repair + 6 h cooldown, failed-repair alert (`75 passed, 0 failed`).
+  - `tests/REGRESSIONS.md` row 50 updated; `tests/test_regressions_ledger.py` passed.
+  - `setup_bot.mjs` rehearsal left live webhook intact; live `/status` returned `HTTP 200 OK` (cleaned `3/3` messages).
+  - `getWebhookInfo`: `url` set, `pending_update_count: 0`, all 4 `allowed_updates`, no errors.
+- **Phase 3 (docs & push):** `AGENTS.md`, `HANDOVER.md`, and this report closed.

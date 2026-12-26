@@ -167,7 +167,7 @@ Scheduling is driven by the **Cloudflare Worker cron** (`f1-telegram-bot-worker`
 - **Inspecting Live Watcher status:** `GET /live/status` with `X-Dispatch-Secret` header.
 - **Heartbeat monitor:** If no `f1_bot.yml` run has succeeded in the last 20 minutes (and none is active), the Worker posts a silent `🛠 Bot status: no successful run for N min` alert to the channel, rate-limited to max once per hour via `ALERTS_KV` (`heartbeat:last_alert_at`). Only the cron tick runs it automatically; `POST /dispatch` runs it only with `?force_heartbeat=1`, and the 1-hour cooldown applies to forced tests too — call `?reset_heartbeat=1` first to re-test (and never test within a minute of a cron tick, since KV writes take up to ~60 s to reach other locations). The cooldown slot is claimed in KV before sending and released if the send fails.
 - **Command menus + webhook (safe re-set):** `cd worker && node scripts/setup_bot.mjs --live --webhook` (rehearsal without `--live`). Registers `allowed_updates: ["message", "callback_query", "inline_query", "chosen_inline_result"]` with `.env`'s `TELEGRAM_WEBHOOK_SECRET`. Never call `deleteWebhook` or `getUpdates` with the live bot token.
-- **Webhook self-check:** Once an hour the Worker cron calls `getWebhookInfo` and saves the result (no secrets) in `ALERTS_KV` under `webhook:health`. It alerts the channel silently (`🛠 Bot status: commands not reaching the Worker (<reason>)`, max once per 6 h) if the URL is empty/wrong, an error happened in the last 2 h, or `pending_update_count` keeps growing. Visible in `GET /health` (`webhook`) and owner `/status` (`Webhook`).
+- **Webhook self-check & auto-repair:** Once an hour the Worker cron calls `getWebhookInfo` and saves the result (no secrets) in `ALERTS_KV` under `webhook:health`. If the URL is empty or wrong, it automatically re-sets it once (`setWebhook` with the Worker's `TELEGRAM_WEBHOOK_SECRET` and all 4 `allowed_updates`) and posts ONE silent `🛠 Bot status: webhook was cleared and has been restored` (max once per 6 h); if repair fails, or an error happened in the last 2 h, or `pending_update_count` keeps growing, it alerts silently. Visible in `GET /health` (`webhook`) and owner `/status` (`Webhook`). Non-live pytest runs strip real Telegram credentials via `tests/conftest.py`, and CI (`tests.yml`) blocks `deleteWebhook`/`getUpdates`/`logOut`/`setWebhook` outside `setup_bot.mjs` and `scheduler.js`.
 - **Renewing `GITHUB_TOKEN`:** Create a new fine-grained PAT on GitHub scoped to `MogasaMokaka/f1-telegram-updates` with **Actions: Read and write**, then run:
   ```powershell
   cd worker; npx wrangler secret put GITHUB_TOKEN
@@ -205,7 +205,7 @@ gh run watch
 ## 8. Next Live Checkpoints
 
 **FROZEN (25 Dec 2026):** FROZEN: no changes until reviewed after 31 Dec 2026, except emergency fixes.
-- Live Worker version: `b0e6570a-3d24-4ea5-9c63-5675bcf44fbf` (deployed 26 Dec 2026; includes hourly webhook self-check + `inline_query`/`chosen_inline_result` webhook updates).
+- Live Worker version: `a7767dff-f050-409d-b790-503fe261d2df` (deployed 26 Dec 2026; includes hourly webhook self-check + auto-repair + `inline_query`/`chosen_inline_result` webhook updates).
 
 1. **24 February 2027 — Pre-Season Testing Day 1 (Sakhir):**
    - Season rollover automatically triggers from `2026` → `2027` (resets per-season round pointers, preserves 2026 pinned standings until Round 1 finishes).

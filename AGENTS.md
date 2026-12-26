@@ -12,7 +12,7 @@ These rules apply to every coding agent (Claude, Gemini, Codex, ...). `HANDOVER.
   Never push a `[skip ci]` commit as the newest commit on top of code or `site/` changes: GitHub then skips every workflow for that push (tests AND the Pages deploy). Push the change first, or run `gh workflow run pages.yml`.
 - Every bug fix gets a row in `tests/REGRESSIONS.md` naming its guarding test (CI fails if that test is renamed or removed).
 - **Deploy the Worker only with `cd worker && npm run deploy`.** It runs every test first and refuses to deploy when one fails. Never run `wrangler deploy` directly. No deploys while a session is live.
-- **Webhook & secret verification.** After any webhook or secret change, run the end-to-end command test (wrong secret must return 401; right secret must answer every command and button tap).
+- **Webhook & secret verification.** After any webhook or secret change, run the end-to-end command test (wrong secret must return 401; right secret must answer every command and button tap). Only `worker/scripts/setup_bot.mjs --live --webhook` (and the Worker's hourly `checkWebhookHealth` auto-repair) may call `setWebhook`. Never call `deleteWebhook`, `getUpdates`, or `logOut` with this bot's token.
 - 100% free: no paid plans. Workers Free: 10 ms CPU, 50 subrequests per run (the live watcher keeps 40), KV 1,000 writes/day: never write KV per button tap or per live tick (the cron writes one health record per 5-min tick).
 
 ## Secrets and privacy
