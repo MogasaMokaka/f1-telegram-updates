@@ -45,4 +45,14 @@ Phase 0 read-only diagnosis of why `@jaqcusf1bot` commands and button taps stopp
 
 ## 4. Verification & Closeout
 
-*(Pending Phases 1–4)*
+- **Phase 0 (diagnosis report):** commit `bc2192a`
+- **Phase 1 (hourly webhook self-check, `/health` & `/status` webhook status, `inline_query`/`chosen_inline_result` allowed updates, Worker deployed, `setWebhook` re-run):** commit `b57ac29`
+  - Live Worker Version ID: `b0e6570a-3d24-4ea5-9c63-5675bcf44fbf`
+  - Live `getWebhookInfo`: `url` set to Worker URL, `pending_update_count: 0`, `allowed_updates: ["message", "inline_query", "chosen_inline_result", "callback_query"]`, no errors.
+- **Phase 2 (E2E live test + regression test + `REGRESSIONS.md` row 50):** commit `192c43b`
+  - Wrong secret → `HTTP 401`.
+  - All 11 private-chat commands (`/start`, `/help`, `/menu`, `/next`, `/standings`, `/constructors`, `/results`, `/quali`, `/calendar`, `/driver ver`, `/status`) → `HTTP 200 OK` (created real messages `103–113`).
+  - All 13 button taps (`nx`, `sd:d`, `sd:c`, `rs:r`, `rs:q`, `rs:s`, `cl:0`, `cl:1`, `ce:1:0`, `fa:0`, `m:help`, `m:st`, `m:menu`) → `HTTP 200 OK` (edited message `103` in place).
+  - Cleanup: deleted all 13 messages (`102–114`, including start/end markers), `0` failures.
+  - Permanent tests: `worker/test/webhook_commands.test.js` (`74 passed, 0 failed`), `pytest` (`151 passed, 2 skipped`).
+- **Phase 3 (docs):** `AGENTS.md`, `HANDOVER.md`, and this report closed.
