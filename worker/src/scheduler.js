@@ -603,19 +603,55 @@ export async function checkWebhookHealth(
     lastErrorAt: lastErrorDate ? new Date(lastErrorDate * 1000).toISOString() : null,
     lastError: lastErrorMessage ? lastErrorMessage.slice(0, 160) : null,
     issue,
+    repaired: false,
   };
+
+  // Auto-repair: if the webhook URL is empty or wrong and we have the secret, re-set it once.
+  let repairMessage = null;
+  if (!fetchErr && (!actualNorm || actualNorm !== expectedNorm) && env?.TELEGRAM_WEBHOOK_SECRET) {
+    const targetUrl = String(env?.EXPECTED_WEBHOOK_URL || EXPECTED_WEBHOOK_URL);
+    try {
+      const repairRes = await fetchImpl(`https://api.telegram.org/bot${token}/setWebhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: targetUrl,
+          secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+          allowed_updates: ["message", "callback_query", "inline_query", "chosen_inline_result"],
+          drop_pending_updates: false,
+        }),
+      });
+      const repairBody = await repairRes.json().catch(() => ({}));
+      if (repairRes.ok && repairBody.ok) {
+        record.ok = true;
+        record.urlSet = true;
+        record.urlMatches = true;
+        record.issue = null;
+        record.repaired = true;
+        repairMessage = "🛠 <b>Bot status:</b> webhook was cleared and has been restored";
+      } else {
+        const desc = repairBody.description || `HTTP ${repairRes.status}`;
+        record.issue = `webhook repair failed: ${String(desc).slice(0, 120)}`;
+      }
+    } catch (err) {
+      record.issue = `webhook repair failed: ${String(err?.message || err).slice(0, 120)}`;
+    }
+  }
 
   if (kv) {
     await kv.put(WEBHOOK_HEALTH_KV_KEY, JSON.stringify(record)).catch(() => {});
   }
 
   let alerted = false;
-  if (!ok && channelId && kv && !paused) {
+  const shouldNotify = (!record.ok || record.repaired) && channelId && kv && !paused;
+  if (shouldNotify) {
     const rawAlert = await kv.get(WEBHOOK_ALERT_KV_KEY).catch(() => null);
     const lastAlertMs = rawAlert ? Number(rawAlert) : 0;
     if (!lastAlertMs || nowMs - lastAlertMs >= WEBHOOK_ALERT_COOLDOWN_MS) {
       await kv.put(WEBHOOK_ALERT_KV_KEY, String(nowMs)).catch(() => {});
-      const text = `🛠 <b>Bot status:</b> commands not reaching the Worker (${issue || "unknown"})`;
+      const text =
+        repairMessage ||
+        `🛠 <b>Bot status:</b> commands not reaching the Worker (${record.issue || "unknown"})`;
       try {
         const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
           method: "POST",

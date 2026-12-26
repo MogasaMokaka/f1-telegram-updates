@@ -42,6 +42,38 @@ jobs:
       - name: Mypy type check
         run: mypy bot
 
+      - name: Guard against forbidden Telegram webhook/polling calls
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+          pattern = re.compile(r"\b(deleteWebhook|getUpdates|logOut|setWebhook)\b")
+          allowed = {
+              pathlib.Path("worker/scripts/setup_bot.mjs"),
+              pathlib.Path("worker/src/scheduler.js"),
+          }
+          bad = []
+          for root in ("bot", "scripts", "worker/src", "worker/scripts"):
+              p = pathlib.Path(root)
+              if not p.exists():
+                  continue
+              for f in p.rglob("*"):
+                  if not f.is_file() or f.suffix not in {".py", ".js", ".mjs", ".ps1"}:
+                      continue
+                  if f in allowed:
+                      continue
+                  text = f.read_text(encoding="utf-8", errors="ignore")
+                  if pattern.search(text):
+                      bad.append(str(f))
+          # Also disallow deleteWebhook/getUpdates/logOut even inside scheduler.js
+          sched = pathlib.Path("worker/src/scheduler.js").read_text(encoding="utf-8")
+          if re.search(r"\b(deleteWebhook|getUpdates|logOut)\b", sched):
+              bad.append("worker/src/scheduler.js (forbidden call)")
+          if bad:
+              print("Forbidden Telegram webhook/polling call found in:", ", ".join(bad))
+              sys.exit(1)
+          print("Webhook guard OK")
+          PY
+
       - name: Run tests
         run: python -m pytest
 
