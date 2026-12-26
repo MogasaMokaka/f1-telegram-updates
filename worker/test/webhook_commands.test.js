@@ -167,13 +167,15 @@ test("webhook rejects wrong secret with 401 and answers every command with right
   }
 });
 
-test("checkWebhookHealth stays quiet when healthy and alerts silently once per 6h when empty/broken", async () => {
+test("checkWebhookHealth stays quiet when healthy, auto-repairs empty URL, and rate-limits alerts", async () => {
   const kv = makeKv();
   const env = makeEnv(kv);
   const alerts = [];
+  const repairs = [];
 
   const okFetch = async (url) => {
-    if (String(url).includes("getWebhookInfo")) {
+    const s = String(url);
+    if (s.includes("getWebhookInfo")) {
       return new Response(
         JSON.stringify({
           ok: true,
@@ -186,43 +188,86 @@ test("checkWebhookHealth stays quiet when healthy and alerts silently once per 6
         { status: 200 }
       );
     }
-    alerts.push(url);
+    if (s.includes("setWebhook")) repairs.push(url);
+    else alerts.push(url);
     return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
   };
 
   const t0 = Date.UTC(2026, 11, 26, 10, 0);
   const resOk = await checkWebhookHealth(env, { fetchImpl: okFetch, nowMs: t0 });
   assert.equal(resOk.ok, true);
+  assert.equal(resOk.repaired, false);
   assert.equal(resOk.alerted, false);
+  assert.equal(repairs.length, 0);
   assert.equal(alerts.length, 0);
 
   // Within 1h interval -> skipped
   const resSkip = await checkWebhookHealth(env, { fetchImpl: okFetch, nowMs: t0 + 10 * 60_000 });
   assert.equal(resSkip.checked, false);
 
-  // After 1h, webhook URL is empty -> alerts once
-  const emptyFetch = async (url, init = {}) => {
-    if (String(url).includes("getWebhookInfo")) {
+  // After 1h, webhook URL is empty -> auto-repairs once and sends silent restored alert
+  const emptyRepairOkFetch = async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes("getWebhookInfo")) {
       return new Response(
         JSON.stringify({ ok: true, result: { url: "", pending_update_count: 5 } }),
         { status: 200 }
       );
     }
+    if (s.includes("setWebhook")) {
+      repairs.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }
     alerts.push(JSON.parse(init.body));
     return new Response(JSON.stringify({ ok: true, result: { message_id: 2 } }), { status: 200 });
   };
-  const resBad = await checkWebhookHealth(env, { fetchImpl: emptyFetch, nowMs: t0 + 61 * 60_000 });
-  assert.equal(resBad.ok, false);
-  assert.equal(resBad.alerted, true);
+  const resRepaired = await checkWebhookHealth(env, { fetchImpl: emptyRepairOkFetch, nowMs: t0 + 61 * 60_000 });
+  assert.equal(resRepaired.ok, true);
+  assert.equal(resRepaired.repaired, true);
+  assert.equal(resRepaired.alerted, true);
+  assert.equal(repairs.length, 1);
+  assert.equal(repairs[0].url, EXPECTED_WEBHOOK_URL);
+  assert.equal(repairs[0].secret_token, env.TELEGRAM_WEBHOOK_SECRET);
+  assert.deepEqual(repairs[0].allowed_updates, ["message", "callback_query", "inline_query", "chosen_inline_result"]);
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].disable_notification, true);
-  assert.match(alerts[0].text, /commands not reaching the Worker/i);
+  assert.match(alerts[0].text, /webhook was cleared and has been restored/i);
 
   // 2h later still empty -> cooldown suppresses second alert
-  const resCooldown = await checkWebhookHealth(env, { fetchImpl: emptyFetch, nowMs: t0 + 180 * 60_000 });
-  assert.equal(resCooldown.ok, false);
+  const resCooldown = await checkWebhookHealth(env, { fetchImpl: emptyRepairOkFetch, nowMs: t0 + 180 * 60_000 });
+  assert.equal(resCooldown.repaired, true);
   assert.equal(resCooldown.alerted, false);
   assert.equal(alerts.length, 1);
   assert.ok(kv.store.has(WEBHOOK_HEALTH_KV_KEY));
   assert.ok(kv.store.has(WEBHOOK_ALERT_KV_KEY));
+});
+
+test("checkWebhookHealth alerts silently when auto-repair fails", async () => {
+  const kv = makeKv();
+  const env = makeEnv(kv);
+  const alerts = [];
+
+  const failRepairFetch = async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes("getWebhookInfo")) {
+      return new Response(
+        JSON.stringify({ ok: true, result: { url: "", pending_update_count: 3 } }),
+        { status: 200 }
+      );
+    }
+    if (s.includes("setWebhook")) {
+      return new Response(JSON.stringify({ ok: false, description: "Bad Request" }), { status: 400 });
+    }
+    alerts.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 3 } }), { status: 200 });
+  };
+
+  const resFail = await checkWebhookHealth(env, { fetchImpl: failRepairFetch, nowMs: Date.UTC(2026, 11, 26, 12, 0) });
+  assert.equal(resFail.ok, false);
+  assert.equal(resFail.repaired, false);
+  assert.equal(resFail.alerted, true);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].disable_notification, true);
+  assert.match(alerts[0].text, /commands not reaching the Worker/i);
+  assert.match(alerts[0].text, /repair failed/i);
 });
