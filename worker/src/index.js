@@ -11,10 +11,12 @@ import { validateTelegramInitData } from "./auth.js";
 import { handleCommand, parseCommand } from "./commands.js";
 import { ensureLiveWatcherArmed, LiveWatcherDO } from "./live_watcher.js";
 import {
+  checkWebhookHealth,
   DISPATCH_STALE_MINUTES,
   dispatchFailing,
   HEARTBEAT_KV_KEY,
   readHealth,
+  readWebhookHealth,
   resetHeartbeatCooldown,
   runScheduledTick,
   TICK_STALE_MINUTES,
@@ -382,6 +384,7 @@ export async function liveWatcherInfo(env) {
  */
 export async function buildHealth(env, nowMs = Date.now()) {
   const h = await readHealth(env);
+  const wh = await readWebhookHealth(env);
   const ageMin = (iso) => (iso ? Math.floor((nowMs - Date.parse(iso)) / 60_000) : null);
   const tickAge = ageMin(h.lastTickAt);
   const okAge = ageMin(h.lastDispatchOkAt);
@@ -415,6 +418,15 @@ export async function buildHealth(env, nowMs = Date.now()) {
       lastTickAt: live?.lastTickAt || null,
       nextSession: live?.nextSession ? { name: `${live.nextSession.gpName} ${live.nextSession.sessionKey}`, startAt: live.nextSession.startIso } : null,
       delivery: live?.delivery || null,
+    },
+    webhook: {
+      ok: wh.ok === undefined ? null : Boolean(wh.ok),
+      checkedAt: wh.checkedAt || null,
+      urlSet: wh.urlSet ?? null,
+      urlMatches: wh.urlMatches ?? null,
+      pendingCount: wh.pendingCount ?? null,
+      lastErrorAt: wh.lastErrorAt || null,
+      issue: wh.issue || null,
     },
     workerWatchdogAlertAt: workerAlertAt,
   };
@@ -595,6 +607,9 @@ export default {
       Promise.all([
         runScheduledTick(env, { source: "cron" }),
         ensureLiveWatcherArmed(env),
+        checkWebhookHealth(env).catch((err) => {
+          console.error(`[webhook] Self-check failed: ${err instanceof Error ? err.message : err}`);
+        }),
       ]).catch((err) => {
         console.error(`[cron] Scheduled tick failed: ${err instanceof Error ? err.message : err}`);
         throw err;

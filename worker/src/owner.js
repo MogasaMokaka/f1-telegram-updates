@@ -19,6 +19,7 @@ import {
   PAUSE_KV_KEY,
   readHealth,
   readPaused,
+  readWebhookHealth,
   SKIP_RUN_KV_KEY,
 } from "./scheduler.js";
 
@@ -79,13 +80,14 @@ function render(title, rows, extra = "") {
 }
 
 export async function buildStatus(env, { fetchImpl = fetch, nowMs = Date.now(), liveInfo = null } = {}) {
-  const [health, paused, runs, botState, live, watchdogRaw] = await Promise.all([
+  const [health, paused, runs, botState, live, watchdogRaw, wh] = await Promise.all([
     readHealth(env),
     readPaused(env),
     fetchWorkflowRuns(env, { fetchImpl, query: "per_page=5" }).catch(() => null),
     fetchBotState(env, fetchImpl),
     liveInfo ? liveInfo(env).catch(() => null) : Promise.resolve(null),
     env?.ALERTS_KV ? env.ALERTS_KV.get(HEARTBEAT_KV_KEY).catch(() => null) : Promise.resolve(null),
+    readWebhookHealth(env),
   ]);
   const rows = [];
   rows.push(["Paused", paused ? `yes, since ${eat(paused.at)}` : "no"]);
@@ -108,6 +110,11 @@ export async function buildStatus(env, { fetchImpl = fetch, nowMs = Date.now(), 
   rows.push(["Worker last tick", health.lastTickAt ? ago(health.lastTickAt, nowMs) : "never"]);
   const dispatchBad = health.lastDispatchErrorAt && (!health.lastDispatchOkAt || health.lastDispatchErrorAt > health.lastDispatchOkAt);
   rows.push(["Dispatch", dispatchBad ? `❌ ${health.lastDispatchError || "failing"}` : `✅ ${ago(health.lastDispatchOkAt, nowMs)}`]);
+  if (wh && wh.checkedAt) {
+    rows.push(["Webhook", wh.ok ? `✅ ok (pending ${wh.pendingCount ?? 0}), ${ago(wh.checkedAt, nowMs)}` : `❌ ${wh.issue || "error"}`]);
+  } else {
+    rows.push(["Webhook", "not checked yet"]);
+  }
   if (live?.ok) {
     rows.push(["Live watcher", `${live.mode || "?"}, next wake ${eat(live.nextAlarmMs)}`]);
     if (live.activeSession) rows.push(["Watching", `${live.activeSession.gpName} ${live.activeSession.sessionKey}`]);

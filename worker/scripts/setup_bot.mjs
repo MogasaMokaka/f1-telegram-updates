@@ -46,7 +46,7 @@ if (env.OWNER_ID) {
 }
 if (withWebhook) {
   if (!env.TELEGRAM_WEBHOOK_SECRET) throw new Error("TELEGRAM_WEBHOOK_SECRET missing in .env");
-  plan.push(["setWebhook", { url: WORKER_URL, secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message", "callback_query"], drop_pending_updates: false }]);
+  plan.push(["setWebhook", { url: WORKER_URL, secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message", "callback_query", "inline_query", "chosen_inline_result"], drop_pending_updates: false }]);
 }
 
 for (const [method, payload] of plan) {

@@ -505,3 +505,139 @@ export async function runScheduledTick(
     heartbeat,
   };
 }
+
+export const WEBHOOK_HEALTH_KV_KEY = "webhook:health";
+export const WEBHOOK_ALERT_KV_KEY = "webhook:last_alert_at";
+export const EXPECTED_WEBHOOK_URL = "https://f1-telegram-bot-worker.f1-telegram-bot-worker.workers.dev/";
+export const WEBHOOK_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+export const WEBHOOK_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const WEBHOOK_ERROR_RECENT_SEC = 2 * 60 * 60;
+
+/** Read saved webhook health record from KV (never contains secrets). */
+export async function readWebhookHealth(env) {
+  const kv = env?.ALERTS_KV;
+  if (!kv) return {};
+  try {
+    const raw = await kv.get(WEBHOOK_HEALTH_KV_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Hourly webhook self-check: calls getWebhookInfo at most once per hour.
+ * Alerts silently to the channel (max once per 6h) if the URL is empty/wrong,
+ * a recent error occurred, or pending_update_count keeps growing.
+ */
+export async function checkWebhookHealth(
+  env,
+  { fetchImpl = fetch, nowMs = Date.now(), force = false } = {}
+) {
+  const kv = env?.ALERTS_KV;
+  const token = env?.TELEGRAM_BOT_TOKEN;
+  const channelId = env?.TELEGRAM_CHANNEL_ID;
+  if (!token) return { checked: false, reason: "no_token", ok: false };
+
+  const paused = await readPaused(env);
+  if (paused && !force) return { checked: false, reason: "paused", ok: true };
+
+  const prev = await readWebhookHealth(env);
+  const prevCheckedMs = prev.checkedAt ? Date.parse(prev.checkedAt) : 0;
+  if (!force && prevCheckedMs && nowMs - prevCheckedMs < WEBHOOK_CHECK_INTERVAL_MS) {
+    return { checked: false, reason: "interval_not_elapsed", ...prev };
+  }
+
+  let info = null;
+  let fetchErr = null;
+  try {
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
+      method: "GET",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.ok && body.result) {
+      info = body.result;
+    } else {
+      fetchErr = body.description || `HTTP ${res.status}`;
+    }
+  } catch (err) {
+    fetchErr = String(err?.message || err);
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const expectedNorm = String(env?.EXPECTED_WEBHOOK_URL || EXPECTED_WEBHOOK_URL).replace(/\/+$/, "");
+  let ok = true;
+  let issue = null;
+  const actualUrl = String(info?.url || "");
+  const actualNorm = actualUrl.replace(/\/+$/, "");
+  const pending = Number(info?.pending_update_count || 0);
+  const prevPending = Number(prev.pendingCount || 0);
+  const lastErrorDate = Number(info?.last_error_date || 0);
+  const lastErrorMessage = info?.last_error_message ? String(info.last_error_message) : null;
+  const nowSec = Math.floor(nowMs / 1000);
+
+  if (fetchErr) {
+    ok = false;
+    issue = `getWebhookInfo failed: ${fetchErr}`;
+  } else if (!actualNorm) {
+    ok = false;
+    issue = "webhook URL is empty";
+  } else if (actualNorm !== expectedNorm) {
+    ok = false;
+    issue = "webhook URL mismatch";
+  } else if (lastErrorDate && nowSec - lastErrorDate < WEBHOOK_ERROR_RECENT_SEC) {
+    ok = false;
+    issue = lastErrorMessage ? `error: ${lastErrorMessage.slice(0, 120)}` : "recent webhook error";
+  } else if (pending > 5 && pending > prevPending) {
+    ok = false;
+    issue = `pending updates growing (${prevPending} -> ${pending})`;
+  }
+
+  const record = {
+    ok,
+    checkedAt: nowIso,
+    urlSet: Boolean(actualNorm),
+    urlMatches: actualNorm === expectedNorm,
+    pendingCount: pending,
+    allowedUpdates: Array.isArray(info?.allowed_updates) ? info.allowed_updates : [],
+    lastErrorAt: lastErrorDate ? new Date(lastErrorDate * 1000).toISOString() : null,
+    lastError: lastErrorMessage ? lastErrorMessage.slice(0, 160) : null,
+    issue,
+  };
+
+  if (kv) {
+    await kv.put(WEBHOOK_HEALTH_KV_KEY, JSON.stringify(record)).catch(() => {});
+  }
+
+  let alerted = false;
+  if (!ok && channelId && kv && !paused) {
+    const rawAlert = await kv.get(WEBHOOK_ALERT_KV_KEY).catch(() => null);
+    const lastAlertMs = rawAlert ? Number(rawAlert) : 0;
+    if (!lastAlertMs || nowMs - lastAlertMs >= WEBHOOK_ALERT_COOLDOWN_MS) {
+      await kv.put(WEBHOOK_ALERT_KV_KEY, String(nowMs)).catch(() => {});
+      const text = `🛠 <b>Bot status:</b> commands not reaching the Worker (${issue || "unknown"})`;
+      try {
+        const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: channelId,
+            text,
+            parse_mode: "HTML",
+            disable_notification: true,
+          }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && body.ok) {
+          alerted = true;
+        } else {
+          await kv.delete(WEBHOOK_ALERT_KV_KEY).catch(() => {});
+        }
+      } catch {
+        await kv.delete(WEBHOOK_ALERT_KV_KEY).catch(() => {});
+      }
+    }
+  }
+
+  return { checked: true, ...record, alerted };
+}
