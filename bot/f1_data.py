@@ -462,7 +462,7 @@ def fetch_season_calendar(
     retries: int = DEFAULT_RETRIES,
     session: requests.Session | None = None,
 ) -> dict[str, Any]:
-    """Fetch a season calendar from BOTH Jolpica and sportstimes/f1 and merge them."""
+    """Fetch a season calendar using fixed priority: full Jolpica, else sportstimes/f1."""
     jolpica_cal: dict[str, Any] | None = None
     sportstimes_cal: dict[str, Any] | None = None
     last_err: F1DataError | None = None
@@ -475,6 +475,12 @@ def fetch_season_calendar(
     except F1DataError as exc:
         last_err = exc
 
+    j_events = jolpica_cal.get("events", []) if jolpica_cal else []
+    j_is_full = len(j_events) >= 18
+
+    if j_is_full and jolpica_cal is not None:
+        return jolpica_cal
+
     try:
         st_raw = fetch_sportstimes_calendar(
             season, timeout=timeout, retries=retries, session=session
@@ -485,12 +491,13 @@ def fetch_season_calendar(
     except F1DataError as exc:
         last_err = exc
 
-    if jolpica_cal is None and sportstimes_cal is None:
-        if last_err is not None:
-            raise last_err
-        return {"season": str(season), "source": "merged", "events": []}
-
-    return merge_season_calendars(jolpica_cal, sportstimes_cal)
+    if sportstimes_cal is not None:
+        return sportstimes_cal
+    if jolpica_cal is not None:
+        return jolpica_cal
+    if last_err is not None:
+        raise last_err
+    return {"season": str(season), "source": "sportstimes", "events": []}
 
 
 def fetch_last_race_results(

@@ -6,8 +6,8 @@
   - [DRY-RUN] season_review_constructors_chart
   - [DRY-RUN] season_review_stats
   - [DRY-RUN] season_review_highlights
-  - [DRY-RUN] next_race [LOUD] (155 chars)
-  - [DRY-RUN] calendar [LOUD] (885 chars)
+  - [DRY-RUN] next_race [SILENT] (155 chars)
+  - [DRY-RUN] calendar [SILENT] (885 chars)
   - [DRY-RUN] channel_description [SILENT] (🏎 F1 Updates · Next: Bahrain GP (Sprint) in 95d · Leader: ANT 442 pts)
 Timings: calendar=0.00s | jolpica=0.00s | fia=0.00s | youtube=0.00s | openf1=0.00s(skipped) | total=0.30s
 ========================================================================
@@ -132,7 +132,7 @@ Williams    SAI vs ALB  1–0  1–0</pre>
 ⚠️ <b>Penalty Points (Tracked since Dec 2026):</b> No penalty points recorded yet.
 
 ========================================================================
-SIM/DRY POST #8 [next_race] [LOUD] — 155 chars | rich=177 chars
+SIM/DRY POST #8 [next_race] [SILENT] — 155 chars | rich=177 chars
 ========================================================================
 🏁 <b>The 2026 F1 season is over.</b>
 🗓 <b>Next Event: 2027 Bahrain Grand Prix (Round 1)</b>
@@ -141,7 +141,7 @@ SIM/DRY POST #8 [next_race] [LOUD] — 155 chars | rich=177 chars
 <i>Session times TBC</i>
 
 ========================================================================
-SIM/DRY POST #9 [calendar] [LOUD] — 885 chars | rich=2463 chars
+SIM/DRY POST #9 [calendar] [SILENT] — 885 chars | rich=2463 chars
 ========================================================================
 📅 <b>2027 Formula 1 Calendar (24 Rounds)</b>
 

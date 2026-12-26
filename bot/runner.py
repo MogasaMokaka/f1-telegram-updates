@@ -148,6 +148,12 @@ from bot.runner_helpers import (
     _bump_health_post as _bump_health_post,
 )
 from bot.runner_helpers import (
+    _calendar_has_upcoming_event as _calendar_has_upcoming_event,
+)
+from bot.runner_helpers import (
+    _calendar_season_int as _calendar_season_int,
+)
+from bot.runner_helpers import (
     _extract_race_ref as _extract_race_ref,
 )
 from bot.runner_helpers import (
@@ -175,6 +181,9 @@ from bot.runner_helpers import (
     _update_pinned_standings_with_title as _update_pinned_standings_with_title,
 )
 from bot.runner_helpers import (
+    resolve_active_calendar_with_source as resolve_active_calendar_with_source,
+)
+from bot.runner_helpers import (
     send_rate_limited_bot_status as send_rate_limited_bot_status,
 )
 from bot.season_review import build_season_review_bundle, send_season_review_sequence
@@ -189,6 +198,7 @@ from bot.state import (
     DEFAULT_STATE_PATH,
     BotState,
     RoundRef,
+    calendar_events_signature,
     compute_calendar_hashes,
     is_newer_round,
     is_source_due,
@@ -417,6 +427,10 @@ def run_poll(
                 gate_state.source_last_checked[k] = str(v)
         if gate_state.cached_active_calendar is None and local_cache.get("cached_active_calendar"):
             gate_state.cached_active_calendar = local_cache["cached_active_calendar"]
+        if not gate_state.cached_season_calendars and isinstance(
+            local_cache.get("cached_season_calendars"), dict
+        ):
+            gate_state.cached_season_calendars = dict(local_cache["cached_season_calendars"])
 
     # Source-isolated fetches with Part B fast-run gating and per-step timing
     current_schedule = None
@@ -435,11 +449,14 @@ def run_poll(
     # 1. Calendar (checked on EVERY run — every 5 min — so schedule/TBC changes sync immediately)
     t0 = time.monotonic()
     cal_due = not _budget_exceeded()
+    cal_is_fresh = False
+    cal_fetch_failed = False
     if cal_due:
         try:
             current_schedule = fetch_schedule_fn("current")
         except F1DataError as exc:
             jolpica_ok = False
+            cal_fetch_failed = True
             logger.warning("Could not fetch current schedule: %s", exc)
             report.errors.append(str(exc))
 
@@ -451,16 +468,25 @@ def run_poll(
         try:
             next_season_calendar = fetch_calendar_fn(next_season)
         except F1DataError as exc:
+            cal_fetch_failed = True
             logger.warning("Could not fetch %s calendar: %s", next_season, exc)
 
-        active_cal = _resolve_active_calendar(current_schedule, next_season_calendar, now_utc)
-        if active_cal:
+        active_cal, cal_is_fresh = resolve_active_calendar_with_source(
+            current_schedule,
+            next_season_calendar,
+            now_utc,
+            cached_active_calendar=gate_state.cached_active_calendar,
+            cached_season_calendars=gate_state.cached_season_calendars,
+        )
+        if active_cal and cal_is_fresh:
             checked_sources_now.append("calendar")
-        elif gate_state.cached_active_calendar:
+        elif active_cal is None and gate_state.cached_active_calendar:
             active_cal = gate_state.cached_active_calendar
+            cal_is_fresh = False
         report.step_timings["calendar"] = f"{time.monotonic() - t0:.2f}s"
     else:
         active_cal = gate_state.cached_active_calendar
+        cal_is_fresh = False
         season_str = str((active_cal or {}).get("season") or "")
         report.step_timings["calendar"] = "0.00s(cached)"
 
@@ -744,15 +770,43 @@ def run_poll(
             _bump_health_post(state, silent=True)
             report.posts_sent.append(f"{label} [SILENT] (message_id={res.message_id})")
 
+    def _post_content_hash_key(post: TelegramPost) -> str:
+        import hashlib as _hashlib
+
+        digest = _hashlib.sha256(post.text.encode("utf-8")).hexdigest()[:16]
+        return f"{post.post_type}:{digest}"
+
+    def _is_recent_duplicate(post: TelegramPost) -> bool:
+        hkey = _post_content_hash_key(post)
+        prev_iso = state.recent_post_hashes.get(hkey)
+        if not prev_iso:
+            return False
+        try:
+            prev_dt = datetime.fromisoformat(str(prev_iso).replace("Z", "+00:00")).astimezone(UTC)
+            return (now_utc - prev_dt).total_seconds() < 7 * 86400
+        except ValueError:
+            return False
+
     def _emit_posts_with_id(
         posts: list[TelegramPost],
         *,
         delay_between: float = 0.0,
         reply_to_message_id: int | None = None,
+        skip_dedup: bool = False,
     ) -> tuple[bool, int | None]:
         if not posts:
             return False, None
         prepared = [apply_quiet_hours(_prefix_post(p, message_prefix), now_utc) for p in posts]
+        if not skip_dedup:
+            filtered: list[TelegramPost] = []
+            for p in prepared:
+                if _is_recent_duplicate(p):
+                    logger.warning("Safety net suppressed duplicate %s within 7 days.", p.post_type)
+                    continue
+                filtered.append(p)
+            if not filtered:
+                return True, None
+            prepared = filtered
         if dry_run:
             for p in prepared:
                 notif = "SILENT" if p.disable_notification else "LOUD"
@@ -768,6 +822,9 @@ def run_poll(
             delay_between_posts=delay_between,
             reply_to_message_id=reply_to_message_id,
         )
+        if ok_to_mark and not had_err and not skip_dedup:
+            for p in prepared:
+                state.recent_post_hashes[_post_content_hash_key(p)] = now_iso
         report.posts_sent.extend(logs)
         if had_err:
             report.errors.append(f"Failed to send {prepared[0].post_type}.")
@@ -2055,7 +2112,8 @@ def run_poll(
                 report.errors.append(str(exc))
 
     # Phase 6C: Detect TBC -> confirmed session times & confirmed time changes
-    if cal_due and active_cal and state.cached_active_calendar:
+    # Only compare fresh same-season calendars (never failed/partial fallbacks).
+    if cal_due and cal_is_fresh and active_cal and state.cached_active_calendar:
         confirmed_evs, sched_changes = diff_calendars(state.cached_active_calendar, active_cal)
         if confirmed_evs:
             conf_post = format_session_times_confirmed_post(confirmed_evs)
@@ -2068,23 +2126,129 @@ def run_poll(
                 state.cached_active_calendar = active_cal
                 state_changed = True
 
-    # Calendar hash changed (skip if replay baseline locks calendar)
+    # Calendar hash changed (skip if replay baseline locks calendar, fetch failed/cached,
+    # season regressed backwards, pure source switch with identical events, or within 24h cooldown).
+    prev_cal = state.cached_active_calendar
+    prev_cal_season_int = _calendar_season_int(prev_cal)
+    active_cal_season_int = _calendar_season_int(active_cal)
+    same_events_sig = bool(
+        prev_cal
+        and active_cal
+        and calendar_events_signature(prev_cal) is not None
+        and calendar_events_signature(prev_cal) == calendar_events_signature(active_cal)
+    )
+    cal_season_regressed = bool(
+        prev_cal_season_int
+        and active_cal_season_int
+        and active_cal_season_int < prev_cal_season_int
+    )
+    cal_post_cooldown_ok = True
+    if state.last_calendar_post_at:
+        try:
+            last_cp_dt = datetime.fromisoformat(
+                str(state.last_calendar_post_at).replace("Z", "+00:00")
+            ).astimezone(UTC)
+            if (now_utc - last_cp_dt).total_seconds() < 86400:
+                cal_post_cooldown_ok = False
+        except ValueError:
+            pass
     if (
         not skip_calendar_change_check
+        and cal_is_fresh
+        and not cal_fetch_failed
+        and not cal_season_regressed
         and cal_hash
         and cal_hash != state.calendar_hash
         and active_cal
     ):
-        cal_posts: list[TelegramPost] = []
-        cal_posts.extend(
-            format_next_race_post(current_schedule or active_cal, next_season_calendar, now=now_utc)
-        )
-        if cal_struct_hash != state.calendar_structure_hash:
-            cal_posts.extend(format_calendar_post(active_cal))
-        if _emit_posts(cal_posts):
+        if same_events_sig:
+            # Pure source switch or cosmetic diff with identical rounds/dates: update silently.
             state.calendar_hash = cal_hash
             state.calendar_structure_hash = cal_struct_hash
+            state.cached_active_calendar = active_cal
             state_changed = True
+        elif cal_post_cooldown_ok:
+            # Never say "calendar not yet published" when active_cal or cached next season exists.
+            effective_next_cal = next_season_calendar
+            if effective_next_cal is None and active_cal:
+                if prev_cal_season_int and active_cal_season_int > prev_cal_season_int:
+                    effective_next_cal = active_cal
+                else:
+                    next_key = str(
+                        _calendar_season_int(
+                            {
+                                "season": str(
+                                    (current_schedule or {})
+                                    .get("MRData", {})
+                                    .get("RaceTable", {})
+                                    .get("season")
+                                    or ""
+                                )
+                            }
+                        )
+                        + 1
+                    )
+                    effective_next_cal = state.cached_season_calendars.get(next_key)
+            current_has_upcoming = bool(
+                active_cal
+                and _calendar_has_upcoming_event(active_cal, now_utc)
+                and (
+                    not current_schedule
+                    or _calendar_season_int(active_cal)
+                    == _calendar_season_int(
+                        {
+                            "season": str(
+                                current_schedule.get("MRData", {})
+                                .get("RaceTable", {})
+                                .get("season")
+                                or ""
+                            )
+                        }
+                    )
+                )
+            )
+            # Pass (current_schedule, effective_next_cal) when we have both so off-season posts
+            # keep the "season is over" header alongside the real next event; never pass
+            # next_season_calendar=None with the finished season schedule.
+            if (
+                current_schedule
+                and effective_next_cal
+                and _calendar_season_int(effective_next_cal)
+                > _calendar_season_int(
+                    {
+                        "season": str(
+                            current_schedule.get("MRData", {}).get("RaceTable", {}).get("season")
+                            or ""
+                        )
+                    }
+                )
+            ):
+                schedule_for_next: dict[str, Any] = current_schedule
+                next_for_post: dict[str, Any] | None = effective_next_cal
+            else:
+                schedule_for_next = active_cal
+                next_for_post = None
+            cal_posts: list[TelegramPost] = []
+            cal_posts.extend(format_next_race_post(schedule_for_next, next_for_post, now=now_utc))
+            if cal_struct_hash != state.calendar_structure_hash:
+                cal_posts.extend(format_calendar_post(active_cal))
+            # Off-season calendar updates are silent.
+            if not current_has_upcoming:
+                cal_posts = [
+                    TelegramPost(
+                        post_type=p.post_type,
+                        text=p.text,
+                        rich_html=p.rich_html,
+                        disable_notification=True,
+                    )
+                    for p in cal_posts
+                ]
+            if _emit_posts(cal_posts):
+                state.calendar_hash = cal_hash
+                state.calendar_structure_hash = cal_struct_hash
+                state.cached_active_calendar = active_cal
+                state.last_calendar_post_at = now_iso
+                state_changed = True
 
     # Part A #3 & #4: FIA documents (skip deleted laps; dedup by identity; group incidents)
     seen_set = set(state.posted_fia_docs)
@@ -2553,25 +2717,35 @@ def run_poll(
 
         leader_code: str | None = None
         leader_pts: str | None = None
+        leader_fetch_ok = False
         try:
             ds_desc = fetch_driver_standings_fn()
+            leader_fetch_ok = True
             d_lists = ds_desc.get("MRData", {}).get("StandingsTable", {}).get("StandingsLists", [])
             if d_lists and d_lists[0].get("DriverStandings"):
                 top_d = d_lists[0]["DriverStandings"][0]
                 leader_code = _format_driver_code(top_d.get("Driver", {}))
                 leader_pts = str(top_d.get("points") or "")
         except F1DataError:
-            pass
+            leader_fetch_ok = False
 
-        new_desc = build_channel_description(
-            live_gp=live_gp_name,
-            live_session=live_sess_lbl,
-            next_gp=next_gp_name,
-            next_is_sprint=next_is_sprint,
-            days_until=days_until_next,
-            leader_code=leader_code,
-            leader_pts=leader_pts,
-        )
+        # Never drop the leader from the channel description due to a transient fetch error.
+        if (
+            not leader_fetch_ok
+            and state.last_channel_description
+            and "Leader:" in state.last_channel_description
+        ):
+            new_desc = ""
+        else:
+            new_desc = build_channel_description(
+                live_gp=live_gp_name,
+                live_session=live_sess_lbl,
+                next_gp=next_gp_name,
+                next_is_sprint=next_is_sprint,
+                days_until=days_until_next,
+                leader_code=leader_code,
+                leader_pts=leader_pts,
+            )
         if new_desc and new_desc != state.last_channel_description:
             if dry_run:
                 report.posts_sent.append(f"[DRY-RUN] channel_description [SILENT] ({new_desc})")
@@ -2606,8 +2780,14 @@ def run_poll(
     if checked_sources_now:
         for src in checked_sources_now:
             state.source_last_checked[src] = now_iso
-        if active_cal and "calendar" in checked_sources_now:
-            state.cached_active_calendar = active_cal
+        if active_cal and cal_is_fresh and "calendar" in checked_sources_now:
+            act_season_key = str(active_cal.get("season") or "")
+            prev_season_int = _calendar_season_int(state.cached_active_calendar)
+            act_season_int = _calendar_season_int(active_cal)
+            if not (prev_season_int and act_season_int and act_season_int < prev_season_int):
+                state.cached_active_calendar = active_cal
+                if act_season_key and active_cal.get("events"):
+                    state.cached_season_calendars[act_season_key] = active_cal
         if initial_state_override is None and state_path == DEFAULT_STATE_PATH:
             try:
                 import json as _json
@@ -2617,8 +2797,9 @@ def run_poll(
                 for src in checked_sources_now:
                     slc[src] = now_iso
                 merged_lc["source_last_checked"] = slc
-                if active_cal and "calendar" in checked_sources_now:
+                if active_cal and cal_is_fresh and "calendar" in checked_sources_now:
                     merged_lc["cached_active_calendar"] = active_cal
+                    merged_lc["cached_season_calendars"] = dict(state.cached_season_calendars)
                 run_cache_path.write_text(_json.dumps(merged_lc, indent=2), encoding="utf-8")
             except Exception:
                 pass

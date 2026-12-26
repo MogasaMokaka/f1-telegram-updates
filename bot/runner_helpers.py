@@ -118,22 +118,97 @@ def _parse_ymd(val: str | None) -> date | None:
         return None
 
 
+def _calendar_has_upcoming_event(cal: dict[str, Any] | None, now_utc: datetime) -> bool:
+    if not cal:
+        return False
+    today_ymd = now_utc.strftime("%Y-%m-%d")
+    for ev in cal.get("events", []):
+        end_str = ev.get("end_date") or ev.get("start_date") or ""
+        if end_str >= today_ymd:
+            return True
+    return False
+
+
+def _calendar_season_int(cal: dict[str, Any] | None) -> int:
+    if not cal:
+        return 0
+    s = str(cal.get("season") or "")
+    return int(s) if s.isdigit() else 0
+
+
+def resolve_active_calendar_with_source(
+    current_schedule_raw: dict[str, Any] | None,
+    next_season_calendar: dict[str, Any] | None,
+    now_utc: datetime,
+    *,
+    cached_active_calendar: dict[str, Any] | None = None,
+    cached_season_calendars: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Resolve the active calendar without ever falling back to an older finished season.
+
+    Returns (calendar, is_fresh) where is_fresh is True only when the returned calendar
+    came from a fresh fetch in this run (not a cache fallback).
+    """
+    current_cal: dict[str, Any] | None = (
+        normalize_jolpica_schedule(current_schedule_raw) if current_schedule_raw else None
+    )
+    if current_cal and _calendar_has_upcoming_event(current_cal, now_utc):
+        return current_cal, True
+
+    if next_season_calendar and next_season_calendar.get("events"):
+        return next_season_calendar, True
+
+    # Current season is finished and fresh next-season fetch failed or was empty.
+    # Reuse cached calendar for a newer season; NEVER fall back to the finished older season.
+    cur_season_int = _calendar_season_int(current_cal)
+    per_season = cached_season_calendars or {}
+    next_key = str(cur_season_int + 1) if cur_season_int else str(now_utc.year + 1)
+    cached_next = per_season.get(next_key)
+    if cached_next and cached_next.get("events"):
+        return cached_next, False
+
+    if (
+        cached_active_calendar
+        and cached_active_calendar.get("events")
+        and _calendar_season_int(cached_active_calendar) > cur_season_int
+    ):
+        return cached_active_calendar, False
+
+    # Check any cached season newer than the finished current season
+    newer_candidates = [
+        cal
+        for cal in per_season.values()
+        if isinstance(cal, dict)
+        and cal.get("events")
+        and _calendar_season_int(cal) > cur_season_int
+    ]
+    if newer_candidates:
+        newer_candidates.sort(key=_calendar_season_int, reverse=True)
+        return newer_candidates[0], False
+
+    if current_cal and current_cal.get("events"):
+        return current_cal, True
+    if cached_active_calendar and cached_active_calendar.get("events"):
+        return cached_active_calendar, False
+    return None, False
+
+
 def _resolve_active_calendar(
     current_schedule_raw: dict[str, Any] | None,
     next_season_calendar: dict[str, Any] | None,
     now_utc: datetime,
+    *,
+    cached_active_calendar: dict[str, Any] | None = None,
+    cached_season_calendars: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    if current_schedule_raw:
-        current_cal = normalize_jolpica_schedule(current_schedule_raw)
-        for ev in current_cal.get("events", []):
-            end_str = ev.get("end_date") or ev.get("start_date") or ""
-            if end_str >= now_utc.strftime("%Y-%m-%d"):
-                return current_cal
-    if next_season_calendar and next_season_calendar.get("events"):
-        return next_season_calendar
-    if current_schedule_raw:
-        return normalize_jolpica_schedule(current_schedule_raw)
-    return None
+    cal, _ = resolve_active_calendar_with_source(
+        current_schedule_raw,
+        next_season_calendar,
+        now_utc,
+        cached_active_calendar=cached_active_calendar,
+        cached_season_calendars=cached_season_calendars,
+    )
+    return cal
 
 
 def _apply_prefix_to_html(html_text: str, prefix: str) -> str:

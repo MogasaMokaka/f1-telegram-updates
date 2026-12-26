@@ -82,6 +82,9 @@ class BotState:
     # Polish 4: fast-run source gating & caches
     source_last_checked: dict[str, str] = field(default_factory=dict)
     cached_active_calendar: dict[str, Any] | None = None
+    cached_season_calendars: dict[str, dict[str, Any]] = field(default_factory=dict)
+    last_calendar_post_at: str | None = None
+    recent_post_hashes: dict[str, str] = field(default_factory=dict)
     cached_per_round_standings: dict[str, Any] = field(default_factory=dict)
     # Final polish: 13-month pruning timestamps
     fia_doc_timestamps: dict[str, str] = field(default_factory=dict)
@@ -157,6 +160,11 @@ class BotState:
             "last_penalty_summary_month": self.last_penalty_summary_month,
             "source_last_checked": dict(self.source_last_checked),
             "cached_active_calendar": self.cached_active_calendar,
+            "cached_season_calendars": {
+                str(k): dict(v) for k, v in self.cached_season_calendars.items()
+            },
+            "last_calendar_post_at": self.last_calendar_post_at,
+            "recent_post_hashes": dict(self.recent_post_hashes),
             "cached_per_round_standings": dict(self.cached_per_round_standings),
             "fia_doc_timestamps": dict(self.fia_doc_timestamps),
             "youtube_video_timestamps": dict(self.youtube_video_timestamps),
@@ -245,6 +253,15 @@ class BotState:
                 str(k): str(v) for k, v in (data.get("source_last_checked") or {}).items()
             },
             cached_active_calendar=data.get("cached_active_calendar"),
+            cached_season_calendars={
+                str(k): dict(v)
+                for k, v in (data.get("cached_season_calendars") or {}).items()
+                if isinstance(v, dict)
+            },
+            last_calendar_post_at=data.get("last_calendar_post_at"),
+            recent_post_hashes={
+                str(k): str(v) for k, v in (data.get("recent_post_hashes") or {}).items()
+            },
             cached_per_round_standings=dict(data.get("cached_per_round_standings") or {}),
             fia_doc_timestamps={
                 str(k): str(v) for k, v in (data.get("fia_doc_timestamps") or {}).items()
@@ -368,6 +385,20 @@ def prune_old_state(
                 empty_drivers.append(drv)
     for drv in empty_drivers:
         state.penalty_points.pop(drv, None)
+
+    # 4. Prune 7-day content-hash safety net entries older than 14 days
+    hash_cutoff = now_utc.astimezone(UTC) - timedelta(days=14)
+    stale_hashes: list[str] = []
+    for hkey, hts in state.recent_post_hashes.items():
+        try:
+            hdt = datetime.fromisoformat(str(hts).replace("Z", "+00:00")).astimezone(UTC)
+            if hdt < hash_cutoff:
+                stale_hashes.append(hkey)
+        except ValueError:
+            stale_hashes.append(hkey)
+    for hkey in stale_hashes:
+        state.recent_post_hashes.pop(hkey, None)
+        removed += 1
 
     return removed
 
@@ -534,6 +565,31 @@ def compute_calendar_hashes(calendar: dict[str, Any]) -> tuple[str, str]:
         json.dumps(structure_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     return full_hash, structure_hash
+
+
+def calendar_events_signature(calendar: dict[str, Any] | None) -> str | None:
+    """Source-agnostic signature of a calendar's season, rounds, names, dates, and sprint flags."""
+    if not calendar or not calendar.get("events"):
+        return None
+    season = str(calendar.get("season") or "")
+    items = []
+    for ev in calendar.get("events") or []:
+        name_norm = str(ev.get("name") or "").strip().lower()
+        name_norm = name_norm.removesuffix(" grand prix").strip()
+        items.append(
+            {
+                "round": ev.get("round"),
+                "name": name_norm,
+                "start_date": str(ev.get("start_date") or "")[:10],
+                "end_date": str(ev.get("end_date") or "")[:10],
+                "is_sprint": bool(ev.get("is_sprint")),
+            }
+        )
+    items.sort(key=lambda x: (str(x["start_date"]), x["round"] if x["round"] is not None else 999))
+    payload = {"season": season, "events": items}
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def should_run_weekly_keepalive(state: BotState, now: datetime | None = None) -> bool:
