@@ -79,4 +79,21 @@ Deleted **14** repeated/wrong messages via `bot.telegram.delete_message` (all ve
 
 ## 6. Fixes Applied
 
-*(Pending Phases 2–5)*
+All items closed:
+- **Phase 0 (diagnosis report):** commit `571b713`
+- **Phase 1 (channel cleanup — 14 repeats deleted, kept `384` & `385`):** commit `f2d02de`
+- **Phase 2 (root-cause fixes):** commit `b1b8c19`
+  - Per-season cache `cached_season_calendars` + `resolve_active_calendar_with_source`: never falls back to an older finished season; failed/partial fetch is never treated as a calendar change.
+  - Fixed source priority in `fetch_season_calendar` (full Jolpica >= 18 events, else `sportstimes`).
+  - Source-agnostic `calendar_events_signature`: source switches with identical rounds/dates/sprint flags never post.
+  - Off-season calendar/next-race updates are silent and rate-limited to max 1 per 24 h (`last_calendar_post_at`).
+  - `format_next_race_post` receives the known next season calendar instead of `None` when active.
+  - `channel_description` never drops `· Leader:` when Jolpica driver standings fail transiently.
+  - General 7-day content-hash dedup safety net (`recent_post_hashes`, pruned after 14 days).
+- **Phase 3 (tests, replay & `REGRESSIONS.md` rows 47–49):** commit `68cb1dd`
+  - 48h (576 × 5-min runs) flaky 2027 fetch test: 0 posts, stable `calendar_hash`.
+  - Real calendar change (round moved): 1 silent update + 24h cooldown enforced.
+  - Source switch with identical events: 0 posts.
+  - Rollover simulations (`2027-02-24`, `2027-03-12`, `2027-03-14`): all passed.
+  - Dec 20–26 failure sequence replay: 0 repeat posts, leader description preserved.
+- **Phase 4 (docs update):** `AGENTS.md`, `HANDOVER.md`, and this report closed.

@@ -20,6 +20,7 @@ These rules apply to every coding agent (Claude, Gemini, Codex, ...). `HANDOVER.
 
 ## Data rules
 - **Strict per season.** A season-X item only ever uses season-X data (standings, stats, charts, FIA car-number map). Never fall back to X-1. Clients (Worker, Mini App) never map car numbers themselves: they show the exported fields.
+- **Failed fetches keep last good data.** A failed or partial fetch keeps the last good saved data and never causes a post or a state flip. Never fall back to an older, finished season once a newer season's calendar is known.
 - **FIA identity dedup.** One FIA document = `season|gp-slug|doc:N`. A renamed URL is recorded silently; a changed PDF text posts one silent `🔄 Updated:` reply, never a re-post. Decisions with several rulings show every ruling, and "What it means" follows the final one (`rejected`, `not admissible`, `dismissed`, `no further action` are a "no").
 
 ## Posting rules
