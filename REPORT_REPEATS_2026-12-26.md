@@ -71,7 +71,11 @@ None of the 25 Dec audit error-raising changes caused the repeat posts; the cale
 
 ## 5. Phase 1 Channel Deletions
 
-*(Pending Phase 1)*
+Deleted **14** repeated/wrong messages via `bot.telegram.delete_message` (all verified `ok=True`, `failed=0`):
+- **Wrong 2027→2026 flips deleted (8):** `382`, `383`, `386`, `387`, `390`, `391`, `394`, `395`
+- **Duplicate 2026→2027 flips deleted (6):** `388`, `389`, `392`, `393`, `396`, `397`
+- **Kept (first correct copies):** `384` (`next_race` — 2027 Bahrain GP), `385` (`calendar` — 2027 calendar table)
+- **Untouched:** `381` (weekly countdown), all earlier results, standings, FIA docs, season review, and pinned messages.
 
 ## 6. Fixes Applied
 
