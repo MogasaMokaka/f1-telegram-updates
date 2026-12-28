@@ -170,10 +170,10 @@
   },
   "last_sprint_qualifying": null,
   "last_sprint": null,
-  "calendar_hash": "8e13b2379b585ca6ca99f76c6837c8478f10b869cd1d622437a4eedd51c0f432",
+  "calendar_hash": "e84838ecd5f2e719d44250221126bc92bdb0b7ab48b916ec834a364df9ceefb3",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-28T16:20:42Z",
+  "last_run": "2026-12-28T20:25:46Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -288,7 +288,13 @@
     395,
     396,
     397,
-    398
+    398,
+    399,
+    400,
+    401,
+    402,
+    403,
+    404
   ],
   "error_alert_timestamps": {},
   "source_status": {
@@ -306,9 +312,9 @@
     }
   },
   "health_stats": {
-    "runs": 2,
+    "runs": 3,
     "posts_loud": 0,
-    "posts_silent": 0,
+    "posts_silent": 6,
     "errors": 0
   },
   "last_health_post_date": "2026-12-28",
@@ -320,10 +326,10 @@
   "penalty_points": {},
   "last_penalty_summary_month": null,
   "source_last_checked": {
-    "calendar": "2026-12-28T16:20:42Z",
+    "calendar": "2026-12-28T20:25:46Z",
     "jolpica": "2026-12-28T14:40:45Z",
-    "fia": "2026-12-28T16:20:42Z",
-    "youtube": "2026-12-28T16:20:42Z"
+    "fia": "2026-12-28T20:25:46Z",
+    "youtube": "2026-12-28T20:25:46Z"
   },
   "cached_active_calendar": {
     "season": "2027",
@@ -432,8 +438,8 @@
         "is_sprint": false,
         "tbc": false,
         "sessions": {
-          "fp1": "2027-04-16T04:30:00Z",
-          "fp2": "2027-04-16T08:00:00Z",
+          "fp1": "2027-04-16T05:30:00Z",
+          "fp2": "2027-04-16T09:00:00Z",
           "fp3": "2027-04-17T04:30:00Z",
           "qualifying": "2027-04-17T08:00:00Z",
           "gp": "2027-04-18T07:00:00Z"
@@ -454,8 +460,8 @@
         "is_sprint": false,
         "tbc": false,
         "sessions": {
-          "fp1": "2027-04-30T16:30:00Z",
-          "fp2": "2027-04-30T20:00:00Z",
+          "fp1": "2027-04-30T17:30:00Z",
+          "fp2": "2027-04-30T21:00:00Z",
           "fp3": "2027-05-01T16:30:00Z",
           "qualifying": "2027-05-01T20:00:00Z",
           "gp": "2027-05-02T20:00:00Z"
@@ -762,8 +768,8 @@
         "is_sprint": false,
         "tbc": false,
         "sessions": {
-          "fp1": "2027-10-29T18:30:00Z",
-          "fp2": "2027-10-29T22:00:00Z",
+          "fp1": "2027-10-29T17:30:00Z",
+          "fp2": "2027-10-29T21:00:00Z",
           "fp3": "2027-10-30T17:30:00Z",
           "qualifying": "2027-10-30T21:00:00Z",
           "gp": "2027-10-31T20:00:00Z"
@@ -967,8 +973,8 @@
           "is_sprint": false,
           "tbc": false,
           "sessions": {
-            "fp1": "2027-04-16T04:30:00Z",
-            "fp2": "2027-04-16T08:00:00Z",
+            "fp1": "2027-04-16T05:30:00Z",
+            "fp2": "2027-04-16T09:00:00Z",
             "fp3": "2027-04-17T04:30:00Z",
             "qualifying": "2027-04-17T08:00:00Z",
             "gp": "2027-04-18T07:00:00Z"
@@ -989,8 +995,8 @@
           "is_sprint": false,
           "tbc": false,
           "sessions": {
-            "fp1": "2027-04-30T16:30:00Z",
-            "fp2": "2027-04-30T20:00:00Z",
+            "fp1": "2027-04-30T17:30:00Z",
+            "fp2": "2027-04-30T21:00:00Z",
             "fp3": "2027-05-01T16:30:00Z",
             "qualifying": "2027-05-01T20:00:00Z",
             "gp": "2027-05-02T20:00:00Z"
@@ -1297,8 +1303,8 @@
           "is_sprint": false,
           "tbc": false,
           "sessions": {
-            "fp1": "2027-10-29T18:30:00Z",
-            "fp2": "2027-10-29T22:00:00Z",
+            "fp1": "2027-10-29T17:30:00Z",
+            "fp2": "2027-10-29T21:00:00Z",
             "fp3": "2027-10-30T17:30:00Z",
             "qualifying": "2027-10-30T21:00:00Z",
             "gp": "2027-10-31T20:00:00Z"
@@ -1397,7 +1403,13 @@
   },
   "last_calendar_post_at": null,
   "recent_post_hashes": {
-    "countdown:0fb315257fe4fda2": "2026-12-28T06:00:50Z"
+    "countdown:0fb315257fe4fda2": "2026-12-28T06:00:50Z",
+    "schedule_change:cb308f0c9dc7aa54": "2026-12-28T20:25:46Z",
+    "schedule_change:6456afc00893a462": "2026-12-28T20:25:46Z",
+    "schedule_change:6b26cecca41722e0": "2026-12-28T20:25:46Z",
+    "schedule_change:1aa9578223eaafab": "2026-12-28T20:25:46Z",
+    "schedule_change:cf7e0b7db9df00f7": "2026-12-28T20:25:46Z",
+    "schedule_change:4042d0ca95795e3c": "2026-12-28T20:25:46Z"
   },
   "cached_per_round_standings": {},
   "fia_doc_timestamps": {

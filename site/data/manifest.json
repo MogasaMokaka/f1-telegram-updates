@@ -1,6 +1,6 @@
 {
   "files": {
-    "calendar.json": "5390f0464237db49",
+    "calendar.json": "af8657a3a1f5b48b",
     "charts/2023/index.json": "7798388112f83c4b",
     "charts/2024/index.json": "9535edaf7714a6c7",
     "charts/2025/index.json": "381e72a774f4825e",
@@ -172,6 +172,6 @@
     "stats/2026.json": "c8d47257482907d9",
     "stats/seasons.json": "1c2d02a6ff21ae44"
   },
-  "updated_at": "2026-12-25T20:25:45Z",
-  "version": "93e55ac6b7acbb33"
+  "updated_at": "2026-12-28T20:25:46Z",
+  "version": "83a1b316933cc430"
 }
