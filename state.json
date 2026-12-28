@@ -173,7 +173,7 @@
   "calendar_hash": "8e13b2379b585ca6ca99f76c6837c8478f10b869cd1d622437a4eedd51c0f432",
   "calendar_structure_hash": "0328882aa23ae507f29983a01aa6609a6eccd26faac57fb6c331cae7fc97764e",
   "last_weekly_post_date": null,
-  "last_run": "2026-12-28T06:00:50Z",
+  "last_run": "2026-12-28T14:40:45Z",
   "posted_reminders": [],
   "posted_live": [],
   "posted_previews": [],
@@ -251,7 +251,8 @@
     "xC3LhWtsA8Q",
     "LZUPitQpFK4",
     "-alshl-fGt0",
-    "mU-B9I7pnGc"
+    "mU-B9I7pnGc",
+    "vnwEspcRmQg"
   ],
   "youtube_shorts_cache": {},
   "sent_message_ids": [
@@ -304,7 +305,7 @@
     }
   },
   "health_stats": {
-    "runs": 0,
+    "runs": 1,
     "posts_loud": 0,
     "posts_silent": 0,
     "errors": 0
@@ -318,10 +319,10 @@
   "penalty_points": {},
   "last_penalty_summary_month": null,
   "source_last_checked": {
-    "calendar": "2026-12-28T06:00:50Z",
-    "jolpica": "2026-12-28T06:00:50Z",
-    "fia": "2026-12-28T06:00:50Z",
-    "youtube": "2026-12-28T06:00:50Z"
+    "calendar": "2026-12-28T14:40:45Z",
+    "jolpica": "2026-12-28T14:40:45Z",
+    "fia": "2026-12-28T14:40:45Z",
+    "youtube": "2026-12-28T14:40:45Z"
   },
   "cached_active_calendar": {
     "season": "2027",
@@ -1527,7 +1528,8 @@
     "xC3LhWtsA8Q": "2026-12-24T11:15:47Z",
     "LZUPitQpFK4": "2026-12-24T17:15:58Z",
     "-alshl-fGt0": "2026-12-26T15:10:40Z",
-    "mU-B9I7pnGc": "2026-12-27T15:16:03Z"
+    "mU-B9I7pnGc": "2026-12-27T15:16:03Z",
+    "vnwEspcRmQg": "2026-12-28T14:40:45Z"
   },
   "posted_season_reviews": [
     "2026"
