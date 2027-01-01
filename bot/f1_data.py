@@ -90,6 +90,10 @@ class F1DataError(RuntimeError):
     """Raised when fetching or parsing F1 data fails."""
 
 
+class NoRaceYetError(F1DataError):
+    """Jolpica answered, but the new season has no finished race yet (1 January until round 1)."""
+
+
 def _parse_retry_after(header_val: str | None) -> float | None:
     """Parse HTTP Retry-After header (seconds or HTTP-date) clamped to [0.5, 30.0]s."""
     if not header_val:
@@ -163,6 +167,8 @@ def _fetch_json_url(
                     )
                     exp_wait = min(15.0, 2.0 * (2 ** (attempt - 1)))
                     sleep_seconds = max(ra, exp_wait) if ra is not None else exp_wait
+            elif response.status_code == 404 and "Race round not found" in response.text:
+                raise NoRaceYetError(f"No finished race yet for {url}.")
             elif not response.ok:
                 raise F1DataError(
                     f"API returned HTTP {response.status_code} for {url}: "
