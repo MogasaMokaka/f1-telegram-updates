@@ -55,6 +55,7 @@ from bot.extras import (
 )
 from bot.f1_data import (
     F1DataError,
+    NoRaceYetError,
     estimate_current_lap,
     fetch_circuit_lap_stats,
     fetch_circuit_last_year_history,
@@ -512,6 +513,8 @@ def run_poll(
     if jolpica_due and not _budget_exceeded():
         try:
             last_race_data = fetch_race_fn()
+        except NoRaceYetError:
+            logger.info("No race result yet this season")
         except F1DataError as exc:
             jolpica_ok = False
             logger.warning("Could not fetch last race results: %s", exc)
@@ -519,16 +522,22 @@ def run_poll(
 
         try:
             last_quali_data = fetch_qualifying_fn()
+        except NoRaceYetError:
+            logger.info("No qualifying result yet this season")
         except F1DataError as exc:
             logger.warning("Could not fetch last qualifying results: %s", exc)
 
         try:
             last_sq_data = fetch_sprint_qualifying_fn()
+        except NoRaceYetError:
+            logger.info("No sprint qualifying result yet this season")
         except F1DataError as exc:
             logger.warning("Could not fetch last sprint qualifying results: %s", exc)
 
         try:
             last_sprint_data = fetch_sprint_fn()
+        except NoRaceYetError:
+            logger.info("No sprint result yet this season")
         except F1DataError as exc:
             logger.warning("Could not fetch last sprint results: %s", exc)
 
