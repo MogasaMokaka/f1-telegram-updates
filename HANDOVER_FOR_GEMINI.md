@@ -73,3 +73,7 @@ There are no dedicated servers to manage — everything runs on free serverless/
 - **Protect secrets & state:** Never commit `.env`, tokens, or secret IDs. Keep automated `state.json` commits separate (`[skip ci]`).
 - **Pause cleanly when needed:** `/pause` in the bot's private chat (owner only); `/resume` continues without posting what happened meanwhile.
 - **Deploy safely:** `cd worker && npm run deploy` only (tests first).
+
+## Freeze notice (2027-01-01)
+
+FROZEN from 1 Jan 2027 until the March 2027 review. Emergency fixes only. F1: pre-season check around 15 Feb 2027, before testing on 24 Feb.

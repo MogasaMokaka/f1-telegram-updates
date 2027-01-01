@@ -204,7 +204,7 @@ gh run watch
 
 ## 8. Next Live Checkpoints
 
-**FROZEN (25 Dec 2026):** FROZEN: no changes until reviewed after 31 Dec 2026, except emergency fixes.
+**FROZEN from 1 Jan 2027 until the March 2027 review. Emergency fixes only. F1: pre-season check around 15 Feb 2027, before testing on 24 Feb.**
 - Live Worker version: `a7767dff-f050-409d-b790-503fe261d2df` (deployed 26 Dec 2026; includes hourly webhook self-check + auto-repair + `inline_query`/`chosen_inline_result` webhook updates).
 
 1. **24 February 2027 — Pre-Season Testing Day 1 (Sakhir):**
@@ -217,9 +217,13 @@ gh run watch
 
 ## Freeze notice (2026-12-25)
 
-All audit fixes done on 2026-12-25. FROZEN: no changes until reviewed after 31 Dec 2026, except emergency fixes.
+All audit fixes done on 2026-12-25.
 
 - Merged PR: #9 (`7b6bfea`, `audit-fixes-2026-12-25`).
 - Verified live: `f1_bot.yml` run `51769368325` succeeded, `season_stats.json` / `stats/2026.json` intact (2539.0 pts, 23 poles), `fia.json` has 0 all-caps surnames, live Pages `manifest.json` matches (`93e55ac6b7acbb33`), Worker `/health` is `ok: true` (sleeping until 2027-02-24).
 - Pending manual Cloudflare step (no `CLOUDFLARE_API_TOKEN` in remote VM): `cd worker && npm run deploy`.
 - Deferred follow-ups: exclusive `LiveWatcherDO` ownership of pinned status/description with Python fallback, `/api/alerts` in-memory rate limit & favourite-driver sync, server-side `/api/share` rendering, OpenF1 `date_end`/`CHEQUERED FLAG` end detection, unified `SKIP_RUN_KV_KEY` across all dispatch paths, `watcherState` pruning, and H2H partial-fetch cache guard.
+
+## Freeze notice (2027-01-01)
+
+FROZEN from 1 Jan 2027 until the March 2027 review. Emergency fixes only. F1: pre-season check around 15 Feb 2027, before testing on 24 Feb.
